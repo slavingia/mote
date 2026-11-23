@@ -28,7 +28,8 @@ S, I, O = {"type": "string"}, {"type": "integer"}, {"type": "object"}
 SCHEMAS = [
     _schema("bash", "Run a shell command. The working directory persists between calls. "
             "Long output is cut in the middle and saved in full to a file. "
-            "Start long-running processes with nohup and a log file.",
+            "Start long-running processes with nohup and a log file. "
+            "Calls in one reply run at the same time: chain dependent commands with &&.",
             ["cmd"], cmd=S, timeout={**I, "description": "seconds, default 120"}),
     _schema("read", "Read a text file (300 lines from `offset` unless `limit` is given) or view an image.",
             ["path"], path=S, offset={**I, "description": "first line, 1-based"}, limit=I),
