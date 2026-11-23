@@ -13,7 +13,8 @@ broad rules first and exceptions after.
 
 - read, edit: the pattern is matched against the absolute path. `*` stays inside one
   folder, `**` crosses folders.
-- bash: matched against each part of the command (split on && || ; | &). A path named
+- bash: matched against each command the line runs (split on && || ; | & ( ) {, and also
+  inside $(...), backticks, eval, sh -c and find -exec). A path named
   in a command must also pass the read rules, so `cat ~/.ssh/id_rsa` asks even if
   `cat *` is allowed.
 - mcp: matched against `server.tool`. Listing a server's tools is `server.` and
@@ -26,6 +27,7 @@ allow it is written to permissions/pending.txt; approve by moving the line.
 import fnmatch
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -71,9 +73,10 @@ deny  bash sudo*
 
 
 def split(cmd):
-    """Cut a command line into its parts at && || ; | & and newlines, leaving quoted text alone
-    (the | in grep "a\\|b" is not a pipe) and not mistaking 2>&1 or &> for a separator."""
-    parts, cur, quote, i = [], "", "", 0
+    """Cut a command line into the commands it runs, at && || ; | & ( ) { and newlines, leaving quoted
+    text and $(...) alone (the | in grep "a\\|b" is not a pipe) and not mistaking 2>&1 or &> for a
+    separator. Grammar words go, so `if x; then sudo ls; fi` is the parts `x` and `sudo ls`."""
+    parts, cur, quote, sub, i = [], "", "", 0, 0
     while i < len(cmd):
         c = cmd[i]
         if quote:
@@ -86,19 +89,76 @@ def split(cmd):
             continue
         elif c in "'\"":
             quote = c
+        elif sub or (c == "(" and cur[-1:] in ("$", "<", ">")):  # a substitution: commands() looks inside
+            sub += (c == "(") - (c == ")")
         elif cmd[i:i + 2] in ("&&", "||"):
             parts, cur, i = parts + [cur], "", i + 2
             continue
-        elif c in ";|\n" or (c == "&" and cmd[i - 1:i] not in (">", "&") and cmd[i + 1:i + 2] != ">"):
+        elif (c in ";|\n()" or (c == "&" and cmd[i - 1:i] not in (">", "&") and cmd[i + 1:i + 2] != ">")
+              or (c == "{" and cmd[i + 1:i + 2] in ("", " ", "\t", "\n")
+                  and re.fullmatch(r"\s*((function|coproc)\s+\S+\s+)?", cur))):
             parts, cur, i = parts + [cur], "", i + 1
             continue
         cur, i = cur + c, i + 1
-    return [p.strip() for p in parts + [cur] if p.strip()]
+    return [p for p in (GRAMMAR.sub("", p).strip() for p in parts + [cur]) if p]
+
+
+GRAMMAR = re.compile(r"^(\s*(if|then|else|elif|fi|do|done|while|until|esac|coproc|!|\{|\})(?=\s|$))+")
+SUBST = re.compile(r"[$<>]\(([^()]*)\)|`([^`]*)`")
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+
+
+def mask(cmd):
+    """The command with single-quoted text blanked: nothing in it runs."""
+    out, quote, esc = "", "", False
+    for c in cmd:
+        if esc:
+            esc = False
+        elif c == "\\" and quote != "'":
+            esc = True
+        elif c in "'\"" and quote in ("", c):
+            quote, out = ("" if quote else c), out + c
+            continue
+        out += "_" if quote == "'" else c
+    return out
+
+
+def inner(part):
+    """Command text a part runs as a string: eval, sh -c, find -exec."""
+    try:
+        words = shlex.split(normalize(part))
+    except ValueError:
+        return []
+    if words[:1] == ["eval"]:
+        return [" ".join(words[1:])]
+    if words[:1] and words[0] in SHELLS:
+        return [words[i + 1] for i in range(1, len(words) - 1) if re.fullmatch(r"-\w*c\w*", words[i])][:1]
+    out = []
+    for i, w in enumerate(words):
+        if w in ("-exec", "-execdir", "-ok", "-okdir"):
+            rest = words[i + 1:]
+            out.append(" ".join(rest[:next((j for j, x in enumerate(rest) if x in (";", "+")), len(rest))]))
+    return out
+
+
+def commands(cmd, depth=0):
+    """Every command a line runs, as far as text can tell, including inside $(...), `...` and strings."""
+    parts, rest = split(cmd), mask(cmd)
+    if depth > 8:
+        return parts
+    while m := SUBST.search(rest):  # innermost first, so nesting unfolds
+        parts += commands(m.group(1) if m.group(1) is not None else m.group(2), depth + 1)
+        rest = rest[:m.start()] + "_" + rest[m.end():]
+    for p in list(parts):
+        for text in inner(p):
+            parts += commands(text, depth + 1)
+    return list(dict.fromkeys(parts))
 
 META = re.compile(r"\$\(|`|<\(|>")  # substitution or redirection: a wildcard rule can't vouch for these
 HARMLESS = re.compile(r"\d*>&\d+|\d*>>?\s*/dev/null|&>\s*/dev/null")  # 2>&1 and friends write no file
 RUNNERS = {"python", "python3", "node", "npx", "uv", "uvx", "bash", "sh", "zsh", "ruby", "perl", "env", "xargs"}
-WRAPPERS = {"command", "exec", "env", "nohup", "time", "builtin"}
+WRAPPERS = {"command", "exec", "env", "nohup", "time", "builtin", "nice", "timeout", "xargs", "stdbuf",
+            "caffeinate", "setsid", "ionice"}
 
 
 def init():
@@ -141,10 +201,11 @@ def path_pattern(pattern):
 
 
 def normalize(segment):
-    """`FOO=1 command /usr/bin/sudo ls` is still sudo."""
-    words = segment.split()
-    while words and (re.fullmatch(r"\w+=\S*", words[0]) or words[0] in WRAPPERS):
-        words.pop(0)
+    """`FOO=1 command /usr/bin/sudo ls` and `timeout -s 9 5 sudo ls` are still sudo."""
+    words, wrapped = segment.split(), False
+    while words and (re.fullmatch(r"\w+=\S*", words[0]) or words[0] in WRAPPERS
+                     or wrapped and re.fullmatch(r"-\S*|[\d.]+[smhd]?|\{\}", words[0])):
+        wrapped = words.pop(0) in WRAPPERS or wrapped
     if words:
         words[0] = os.path.basename(words[0])
     return " ".join(words)
@@ -196,9 +257,16 @@ class Perms:
             return verdict
         # Allowed by a wildcard rule (not by name, and not by a role whose default is allow):
         # the wildcard can't vouch for a substitution or a write to a file.
-        if verdict == "allow" and exact is False and META.search(HARMLESS.sub("", target)):
-            verdict = "ask"
+        try:
+            plain = normalize(" ".join(shlex.split(target)))  # s"u"do and \\sudo are sudo
+        except ValueError:
+            plain = normalize(target)
+        if verdict == "allow" and exact is False and (META.search(HARMLESS.sub("", target)) or plain[:1] == "$"):
+            verdict = "ask"  # nor for a program named by a variable
         stricter = [self._match("bash", normalize(target))[0]] if normalize(target) != target else []
+        unquoted, hit = self._match("bash", plain)
+        if hit is not None:  # only a rule counts here: the default must not undo an exact quoted rule
+            stricter.append(unquoted)
         for word in target.split():  # a path in a command answers to the read rules as well
             word = word.strip("'\"")
             if word.startswith(("~", "/")) or "/" in word or word.endswith(".env"):
@@ -207,7 +275,7 @@ class Perms:
 
     def targets(self, tool, args, cwd):
         if tool == "bash":
-            return split(str(args.get("cmd", "")))
+            return commands(str(args.get("cmd", "")))
         if tool in ("read", "edit"):
             return [resolve(str(args.get("path", "")), cwd)]
         if tool == "mcp":
