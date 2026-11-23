@@ -32,6 +32,49 @@ For anything of that kind it expects a connector or a shell command.
 The token figures are measurements from one real Hermes install running Claude Opus 5.5,
 not general claims.
 
+## Benchmark against Hermes
+
+Six real requests taken from one team's Hermes history, each run once on Hermes and once
+on mote (2026-11-23).
+
+- **Same inputs.** Same model (Claude Opus 5.5, medium effort), same soul, same memory,
+  and all 103 of the Hermes install's skills copied over unchanged.
+- **Same starting point.** Each agent worked in its own throwaway clone of the repo as it
+  stood just before the original request, with dependencies installed.
+- **Nothing left the machine.** Pushing, GitHub, team-chat posting and writes outside the
+  benchmark folder were blocked for both.
+- **Graded without names.** A separate model scored each pair of reports and diffs from
+  1 to 5 without being told which agent produced which.
+
+| Request | Tokens sent: Hermes | mote | Cost: Hermes | mote | Time: Hermes | mote | Grade: Hermes | mote |
+|---|---:|---:|---:|---:|---:|---:|:---:|:---:|
+| Short Q&A from account data, no tools | 28K | 8K | $0.15 | $0.05 | 9s | 7s | 5 | 5 |
+| "How do I share the app with a teammate?" (answer from the repo) | 187K | 71K | $0.46 | $0.17 | 23s | 20s | 4 | 3 |
+| Image viewer: pinch to zoom by default | 797K | 278K | $1.21 | $0.45 | 199s | 97s | 3 | 4 |
+| Profile: replace two links with an edit icon | 789K | 282K | $0.92 | $0.36 | 97s | 111s | 4 | 4 |
+| Bug: Send takes two taps after dictating | 1,228K | 408K | $1.06 | $0.54 | 301s | 603s | 4 | 5 |
+| Large Expo app: scroll to the first form error | 6,305K | 1,903K | $19.43 | $1.25 | 44 min | 6 min | 3 | 4 |
+| **Total** | **9,333K** | **2,950K** | **$23.23** | **$2.81** | **54 min** | **20 min** | **3.8** | **4.2** |
+
+Without the last request, where Hermes re-compacted its context many times, the totals
+are $3.80 against $1.57 and 3,028K tokens against 1,047K.
+
+Read these with care:
+
+- **One run per request.** Differences of a grade point or a few seconds are noise.
+- **The grades understate Hermes' reports.** Its console output was captured with diffs
+  mixed in, and the grader marked that down. On the code itself the two were close: the
+  dictation fix was the same change in both, and on the last request mote covered every
+  form variant where Hermes covered two.
+- **Hermes' tokens are undercounted, if anything.** Calls it makes to a helper model for
+  compression are not in its session totals.
+- **The benchmark found a mote bug.** mote first refused to run tests because it read
+  `2>&1` as writing a file. That was fixed and mote's four code requests were rerun; the
+  "share" answer was not, and the grader faulted it for a search that the bug had blocked.
+- **Where mote's tokens go now.** Listing 103 skills takes the fixed cost from 1.7K to
+  8.2K tokens per request, and after that it is accumulated shell output.
+- Cost is at list prices: $4 in, $20 out, $0.20 cache read, $5 cache write per million.
+
 ```
 mote                      chat
 mote "do this"            one prompt, then exit (piped stdin is appended)

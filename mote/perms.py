@@ -68,8 +68,35 @@ allow bash mote recall *
 deny  bash sudo*
 """
 
-SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||\n|(?<![>&])&(?![&>]))\s*")
+
+
+def split(cmd):
+    """Cut a command line into its parts at && || ; | & and newlines, leaving quoted text alone
+    (the | in grep "a\\|b" is not a pipe) and not mistaking 2>&1 or &> for a separator."""
+    parts, cur, quote, i = [], "", "", 0
+    while i < len(cmd):
+        c = cmd[i]
+        if quote:
+            if c == "\\" and quote == '"' and i + 1 < len(cmd):
+                cur, i = cur + cmd[i:i + 2], i + 2
+                continue
+            quote = "" if c == quote else quote
+        elif c == "\\" and i + 1 < len(cmd):
+            cur, i = cur + cmd[i:i + 2], i + 2
+            continue
+        elif c in "'\"":
+            quote = c
+        elif cmd[i:i + 2] in ("&&", "||"):
+            parts, cur, i = parts + [cur], "", i + 2
+            continue
+        elif c in ";|\n" or (c == "&" and cmd[i - 1:i] not in (">", "&") and cmd[i + 1:i + 2] != ">"):
+            parts, cur, i = parts + [cur], "", i + 1
+            continue
+        cur, i = cur + c, i + 1
+    return [p.strip() for p in parts + [cur] if p.strip()]
+
 META = re.compile(r"\$\(|`|<\(|>")  # substitution or redirection: a wildcard rule can't vouch for these
+HARMLESS = re.compile(r"\d*>&\d+|\d*>>?\s*/dev/null|&>\s*/dev/null")  # 2>&1 and friends write no file
 RUNNERS = {"python", "python3", "node", "npx", "uv", "uvx", "bash", "sh", "zsh", "ruby", "perl", "env", "xargs"}
 WRAPPERS = {"command", "exec", "env", "nohup", "time", "builtin"}
 
@@ -153,7 +180,7 @@ class Perms:
 
     def _match(self, tool, target):
         default, rules = self.rules()
-        verdict, exact = default, False
+        verdict, exact = default, None  # exact: None = no rule matched, the role's default applies
         for action, rule_tool, pattern in rules:
             if rule_tool != tool:
                 continue
@@ -167,7 +194,9 @@ class Perms:
         verdict, exact = self._match(tool, target)
         if tool != "bash":
             return verdict
-        if verdict == "allow" and not exact and META.search(target):
+        # Allowed by a wildcard rule (not by name, and not by a role whose default is allow):
+        # the wildcard can't vouch for a substitution or a write to a file.
+        if verdict == "allow" and exact is False and META.search(HARMLESS.sub("", target)):
             verdict = "ask"
         stricter = [self._match("bash", normalize(target))[0]] if normalize(target) != target else []
         for word in target.split():  # a path in a command answers to the read rules as well
@@ -178,7 +207,7 @@ class Perms:
 
     def targets(self, tool, args, cwd):
         if tool == "bash":
-            return [s for s in SPLIT.split(str(args.get("cmd", "")).strip()) if s]
+            return split(str(args.get("cmd", "")))
         if tool in ("read", "edit"):
             return [resolve(str(args.get("path", "")), cwd)]
         if tool == "mcp":
