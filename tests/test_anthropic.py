@@ -41,7 +41,16 @@ class StubClient:
         return _Stream(self.msg, self.error)
 
 
-def message(stop="tool_use"):
+# A real usage object of a request in which the API compacted: the top level counts the final pass only.
+COMPACTED = {"input_tokens": 2, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 57496, "output_tokens": 190,
+             "iterations": [
+                 {"type": "compaction", "input_tokens": 46, "cache_creation_input_tokens": 11546,
+                  "cache_read_input_tokens": 45950, "output_tokens": 928},
+                 {"type": "message", "input_tokens": 2, "cache_creation_input_tokens": 0,
+                  "cache_read_input_tokens": 57496, "output_tokens": 190}]}
+
+
+def message(stop="tool_use", usage=None):
     return BetaMessage.model_validate({
         "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
         "stop_reason": stop, "stop_sequence": None,
@@ -50,8 +59,8 @@ def message(stop="tool_use"):
             {"type": "text", "text": "Reading it."},
             {"type": "tool_use", "id": "toolu_1", "name": "read", "input": {"path": "pyproject.toml"}},
         ],
-        "usage": {"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 30,
-                  "cache_creation_input_tokens": None},
+        "usage": usage or {"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 30,
+                           "cache_creation_input_tokens": None},
     })
 
 
@@ -97,7 +106,20 @@ class AnthropicProvider(unittest.TestCase):
         self.assertEqual(r.content, expected)
         self.assertEqual(r.content, [b.to_dict(mode="json", exclude_none=True) for b in msg.content])
         self.assertEqual((r.stop, r.usage), ("tool_use", {"in": 100, "out": 20, "read": 30, "write": 0}))
+        self.assertEqual(r.context, 130)
         self.assertEqual(streamed, ["Reading it."])
+
+    def test_usage_counts_the_compaction_pass(self):
+        msg = message(usage=COMPACTED)
+        self.assertEqual([i.type for i in msg.usage.iterations], ["compaction", "message"])  # the SDK keeps them
+        r = self.request(msg)[0]
+        self.assertEqual(r.usage, {"in": 48, "write": 11546, "read": 103446, "out": 1118})
+        self.assertEqual(r.context, 57498)  # the final pass, not the billed sum
+
+    def test_usage_with_one_message_iteration_is_the_top_level(self):
+        msg = message(usage={**COMPACTED, "iterations": COMPACTED["iterations"][1:]})
+        r = self.request(msg)[0]
+        self.assertEqual((r.usage, r.context), ({"in": 2, "write": 0, "read": 57496, "out": 190}, 57498))
 
     def test_stop_reasons(self):
         for sdk, plain in (("end_turn", "end"), ("stop_sequence", "end"), ("tool_use", "tool_use"),

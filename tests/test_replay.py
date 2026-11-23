@@ -327,6 +327,21 @@ class Replay(unittest.TestCase):
         self.assertEqual(sent[:3], a.messages)
         self.assertTrue(all(set(m) == {"role", "content"} for m in sent))  # a marker is never sent as a message
 
+    def test_context_is_the_final_pass_and_usage_the_billed_sum(self):
+        # A request in which the API compacted: billed 5,000 tokens, but the model read 300 on the final pass.
+        a = self.agent([reply(text("one"), usage=(1000, 50, 3000, 1000), context=300)], cfg=self.OWN)
+        spent = self.turn(a, "first")
+        self.assertEqual(a.context, 300)
+        self.assertEqual(dict(spent), {"in": 1000, "out": 50, "read": 3000, "write": 1000})
+        self.assertEqual(a.total, spent)
+        usage = [json.loads(line) for line in a.path.with_suffix(".usage").read_text().splitlines()]
+        self.assertEqual(usage, [{"in": 1000, "out": 50, "read": 3000, "write": 1000}])
+        self.assertTrue(a.report(spent).endswith("context 300"))
+        self.fake.script = [reply(text("two"))]  # 300 is below the threshold: no own compaction
+        self.turn(a, "second")
+        self.assertEqual(len(self.fake.requests), 2)
+        self.assertEqual(a.context, 10)  # a reply without context falls back to in + read + write
+
     def test_api_compaction_mode_never_compacts_in_the_loop(self):
         a = self.agent([reply(text("one"), usage=(5000, 5, 0, 0))], cfg={**self.OWN, "compaction": "api"})
         self.turn(a, "first " + self.BIG)

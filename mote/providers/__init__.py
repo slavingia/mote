@@ -12,7 +12,8 @@ Every other block (thinking with its signature, compaction, ...) is opaque to th
 provider that made it, which gets it back unchanged on the next request.
 
 A provider has a `name` (stored in the session header) and
-`request(system, messages, tools, cfg, on_text) -> Reply`, and raises the errors below.
+`request(system, messages, tools, cfg, on_text) -> Reply`, and raises the errors below. The usage in a
+Reply is what the request is billed for, every sampling pass of it; context is the size of the final pass.
 """
 from typing import NamedTuple
 
@@ -22,7 +23,8 @@ LOOP_BLOCKS = {"text", "tool_use", "tool_result", "image"}
 class Reply(NamedTuple):
     content: list  # blocks to store and send back
     stop: str  # "end", "tool_use", "max_tokens", "refusal" or "pause"
-    usage: dict  # in, out, read, write
+    usage: dict  # in, out, read, write: everything billed for the request
+    context: int = None  # tokens the final pass read, if the usage holds more passes; else in + read + write
 
 
 class ProviderError(Exception):

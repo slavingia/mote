@@ -151,7 +151,7 @@ class Agent:
         self.total.update(used)
         with self.path.with_suffix(".usage").open("a") as f:  # one line per request, for cost accounting
             f.write(json.dumps(used) + "\n")
-        self.context = used["in"] + used["read"] + used["write"]
+        self.context = used["in"] + used["read"] + used["write"] if reply.context is None else reply.context
         return reply
 
     def turn(self, text, label=None):
