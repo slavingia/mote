@@ -1,0 +1,13 @@
+[project]
+name = "mote"
+version = "0.1.0"
+description = "A small, token-frugal single agent: a soul, memory, skills, git, and a tiny MCP client."
+requires-python = ">=3.10"
+dependencies = ["anthropic[vertex]"]
+
+[project.scripts]
+mote = "mote.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

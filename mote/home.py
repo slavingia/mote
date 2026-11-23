@@ -1,0 +1,182 @@
+"""The agent's home: a git repo holding its soul, memory, skills and connectors."""
+import json
+import os
+import platform
+import re
+import subprocess
+import time
+from datetime import date
+from pathlib import Path
+
+HOME = Path(os.environ.get("MOTE_HOME", "~/.mote")).expanduser().resolve()
+SRC = Path(__file__).resolve().parent.parent
+
+DEFAULTS = {
+    "provider": "anthropic",  # "anthropic" or "vertex"
+    "vertex_project": "",
+    "vertex_region": "global",
+    "model": "claude-opus-5-5",
+    "effort": "medium",  # low | medium | high | xhigh | max
+    "fallback_model": "",  # model to retry on if the main one declines a request
+    "max_tokens": 32000,
+    "compact_at": 100000,  # input tokens at which the API summarises older context
+    "memory_in_prompt": 4000,  # chars of MEMORY.md carried in every request; the rest is recalled by search
+    "output_cap": 8000,  # max chars of one tool result
+    "learn_after": 8,  # reflect and update skills after a turn with this many tool calls (0 = never)
+}
+
+SOUL = """You are mote, a personal agent. Be direct. Match the length of a reply to the weight of the ask. Report what changed, what is verified and what is left; skip the story of how you got there. When unsure, say so.
+"""
+
+
+def git(*args, check=False):
+    return subprocess.run(
+        ["git", "-C", str(HOME), "-c", "user.name=mote", "-c", "user.email=mote@localhost", *args],
+        capture_output=True, text=True, check=check,
+    )
+
+
+def init():
+    """Create the home if missing. Safe to call every start."""
+    if (HOME / ".git").exists():
+        return False
+    for d in ("skills", "connectors", "sessions", "spill"):
+        (HOME / d).mkdir(parents=True, exist_ok=True)
+    defaults = {
+        "SOUL.md": SOUL,
+        "MEMORY.md": "",
+        "config.json": json.dumps(DEFAULTS, indent=2) + "\n",
+        "mcp.json": json.dumps({"mcpServers": {}}, indent=2) + "\n",
+        ".gitignore": "sessions/\nspill/\n__pycache__/\npermissions/pending.txt\n.env\n*.env\n",
+    }
+    for name, text in defaults.items():
+        if not (HOME / name).exists():
+            (HOME / name).write_text(text)
+    git("init", "-q", check=True)
+    commit("init")
+    return True
+
+
+def ignore_secrets():
+    """Homes made before secrets existed: make sure they can never be committed."""
+    path = HOME / ".gitignore"
+    text = path.read_text() if path.exists() else ""
+    if "*.env" not in text:
+        path.write_text(text.rstrip("\n") + "\n.env\n*.env\n")
+        commit("never commit secrets")
+
+
+def config():
+    try:
+        return {**DEFAULTS, **json.loads((HOME / "config.json").read_text())}
+    except FileNotFoundError:
+        return dict(DEFAULTS)
+
+
+def commit(message):
+    """Commit everything changed in the home. Returns the changed paths, or []."""
+    git("add", "-A")
+    git("rm", "--cached", "-r", "-q", "--ignore-unmatch", "--", "*.env")  # whatever .gitignore says
+    changed = git("diff", "--cached", "--name-only").stdout.splitlines()
+    if changed:
+        git("commit", "-qm", message)
+    return changed
+
+
+KEEP = {"init", "default permission rules", "never commit secrets"}  # setup commits that undo skips
+
+
+def undo(n=1):
+    """Take back the agent's last n changes, newest first, each with a new commit so nothing
+    is lost. Asking again steps further back. Returns (subjects undone, problem or "")."""
+    commit("changes made outside a session")
+    undone = []
+    for _ in range(n):
+        log = git("log", "--format=%H%x00%s%x00%b%x01").stdout
+        entries = [e.strip("\n").split("\x00") for e in log.split("\x01") if e.strip()]
+        reverted = {h for e in entries for h in re.findall(r"This reverts commit ([0-9a-f]{40})", e[2])}
+        target = next((e for e in entries if e[0] not in reverted and e[1] not in KEEP
+                       and not e[1].startswith("Revert ")), None)
+        if not target:
+            return undone, "nothing left to undo"
+        result = git("revert", "--no-edit", target[0])
+        if result.returncode:
+            git("revert", "--abort")
+            return undone, f"could not undo \"{target[1]}\": later changes touch the same lines"
+        undone.append(target[1])
+    return undone, ""
+
+
+def skills():
+    """[(name, one-line description)] for every skill in the home."""
+    out = []
+    for path in sorted((HOME / "skills").glob("*/SKILL.md")):
+        m = re.search(r"^description:\s*(.+)$", path.read_text(errors="replace")[:2000], re.M)
+        out.append((path.parent.name, (m.group(1).strip().strip("\"'") if m else "")[:160]))
+    return out
+
+
+def read(name, cap=None):
+    try:
+        text = (HOME / name).read_text(errors="replace").strip()
+    except FileNotFoundError:
+        return ""
+    return text[:cap] if cap else text
+
+
+def memory(shown):
+    text = read("MEMORY.md")
+    if len(text) <= shown:
+        return text or "(empty)"
+    return f"{text[:shown]}\n[{len(text) - shown} more chars in MEMORY.md; `mote recall <words>` when something might be there]"
+
+
+def system_prompt(cfg, cwd, servers):
+    """Built once per session and then frozen, so the prompt cache holds."""
+    skill_lines = "\n".join(f"- {n}: {d}" for n, d in skills()) or "(none yet)"
+    return f"""{read("SOUL.md")}
+
+# Harness
+You run in mote, a small single-agent harness with four tools: bash, read, edit, mcp.
+
+{HOME} is your home. It is a git repo and the harness commits every change you make there, so the user can review and undo anything. Changing these files, with the edit tool, is how you get better over time:
+- MEMORY.md: durable facts about the user and their environment that would change what you do in a later session. Add one when you learn it, correct what has gone stale. Task progress does not belong there. It can grow without limit, but only its first {cfg["memory_in_prompt"]} chars are shown below, so keep what matters in every session at the top and use `mote recall` for the rest.
+- skills/<name>/: what you know about one subject, as long as it needs to be, a book if the subject deserves one. SKILL.md starts with frontmatter lines `name:` and a one-line `description:`, then a short contents list pointing at sections or sibling files. Before a task a listed skill covers, read its opening, then pull the part you need with `mote recall <words>` (best-matching sections across memory and skills) or grep; never read a long skill end to end. Give sections headings, since recall cuts at them. When something in it turns out wrong, correct it where it stands in the same session, so it stays true and does not just get longer.
+- connectors/<name>.py: a new MCP server, written like {SRC}/examples/connector.py. It runs as code, so writing one needs the user's approval; after that it is callable through the mcp tool. Its credentials go in connectors/<name>.env.
+- Secrets sit beside what uses them, in a `.env` file inside a skill's folder (a subfolder holds a higher tier). The secrets of every folder you are allowed to read are already in the environment of your shell commands; use them as $NAME. You never see the values and they are masked in output. If a credential is missing, ask the user to run `mote secret <folder> <NAME>`; never ask them to paste one into the chat.
+- SOUL.md: your identity and voice. Change it only when the user asks.
+- sessions/*.jsonl: past transcripts. Grep them when the user refers to earlier work.
+Edits to these files reach this prompt at the start of the next session. Your own source code is the git repo at {SRC}; ask before changing it.
+
+What you may do is set by the user's rules in {HOME}/permissions. When an action is denied or declined, do not reach for the same effect another way; say what you need.
+
+Everything a tool returns is re-read on every later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, and independent calls in the same step.
+
+# Memory
+{memory(cfg["memory_in_prompt"])}
+
+# Skills
+{skill_lines}
+
+# Connectors
+{", ".join(servers) or "(none)"}
+
+# Environment
+cwd {cwd} · {platform.system()} {platform.machine()} · {date.today().isoformat()}
+"""
+
+
+def new_session_path():
+    return HOME / "sessions" / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.urandom(2).hex()}.jsonl"
+
+
+def last_session():
+    paths = sorted((HOME / "sessions").glob("*.jsonl"))
+    return paths[-1] if paths else None
+
+
+def sweep_spill(days=7):
+    cutoff = time.time() - days * 86400
+    for p in (HOME / "spill").glob("*"):
+        if p.stat().st_mtime < cutoff:
+            p.unlink(missing_ok=True)

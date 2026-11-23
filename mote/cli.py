@@ -1,0 +1,175 @@
+"""mote            chat
+mote "do this"  run one prompt and exit (stdin is appended if piped)
+mote -c         continue the last session
+
+mote log [n]    what the agent changed about itself
+mote diff [rev] show one of those changes (default: the latest)
+mote undo [n]   revert the last n changes
+mote mcp [server [tool [json-args]]]   list or call connectors without spending tokens
+mote rules [role]   show a role's permission rules and anything waiting for approval
+mote recall <words>          the sections of memory and skills that best match
+mote secret                  list which folders hold which secrets (names only)
+mote secret <folder> <NAME>  store one; you are prompted, so it never passes through the model
+mote home       print the home directory
+"""
+import argparse
+import getpass
+import json
+import select
+import sys
+
+from . import home, mcp, perms, secrets
+from .recall import recall
+from .perms import Perms
+
+LEARN = ("Before moving on, look back over the work above. If you worked out a procedure you would want next "
+         "time, hit a dead end worth avoiding, or were corrected, create or fix the skill that covers it, and "
+         "put any durable fact about me or my setup in MEMORY.md. Replace text instead of appending. "
+         "The bar is high: keep only what would change how you act in a different session, and most turns "
+         "leave nothing. Reply with one line saying what you changed, or `nothing to keep`.")
+
+
+def undo_report(n):
+    undone, problem = home.undo(n)
+    lines = [f"undid: {subject}" for subject in undone] + ([problem] if problem else [])
+    return "\n".join(lines)
+
+
+def is_command(argv):
+    """`mote undo` is a command; `mote undo the last change` is a prompt."""
+    n, number = len(argv) - 1, len(argv) == 2 and argv[1].isdigit()
+    return {"home": n == 0, "log": n == 0 or number, "undo": n == 0 or number, "diff": n <= 1, "rules": n <= 1,
+            "secret": n in (0, 2), "mcp": True, "recall": n >= 1}.get(argv[0], False)
+
+
+def manage(cmd, rest):
+    if cmd == "home":
+        print(home.HOME)
+    elif cmd == "recall":
+        print(recall(" ".join(rest)))
+    elif cmd == "secret":
+        if len(rest) == 2:
+            path = secrets.store(rest[0], rest[1], getpass.getpass(f"{rest[1]}: "))
+            print(f"saved in {path}")
+        else:
+            for f in sorted(secrets.files()):
+                print(f"{f.relative_to(home.HOME)}: {', '.join(secrets.parse(f)) or '(empty)'}")
+    elif cmd == "rules":
+        p = Perms(rest[0] if rest else "owner")
+        print(f"# {p.file}\n{p.file.read_text() if p.file.exists() else '(no file: this role can do nothing)'}")
+        pending = perms.DIR / "pending.txt"
+        if pending.exists() and pending.read_text().strip():
+            print(f"# waiting for approval ({pending}); move a line into a rules file to grant it\n{pending.read_text()}")
+    elif cmd == "log":
+        print(home.git("log", f"-{rest[0] if rest else 15}", "--format=%h %ad %s", "--date=short", "--stat").stdout, end="")
+    elif cmd == "diff":
+        print(home.git("show", rest[0] if rest else "HEAD").stdout, end="")
+    elif cmd == "undo":
+        report = undo_report(int(rest[0]) if rest else 1)
+        print(report)
+        return 0 if report.startswith("undid") and "could not" not in report else 1
+    elif cmd == "mcp":
+        name, tool = (rest + [None, None])[:2]
+        args = json.loads(rest[2]) if len(rest) > 2 else ({} if tool else None)
+        text, err = mcp.use(name, tool, args)
+        print(text)
+        mcp.close_all()
+        return 1 if err else 0
+    return 0
+
+
+def run_turn(agent, text):
+    import anthropic
+    try:
+        used = agent.turn(text)
+        after = agent.cfg["learn_after"]
+        if after and agent.calls >= after:  # self-improvement, only after real work
+            agent.note("  reflecting")
+            used.update(agent.turn(LEARN, label="reflection"))
+        agent.note(f"  {agent.report(used)}")
+        return 0
+    except (KeyboardInterrupt, EOFError):
+        agent.note("\n  interrupted")
+    except anthropic.AuthenticationError as e:
+        agent.note(f"  not signed in to the model provider: {e.message}")
+    except anthropic.RateLimitError:
+        agent.note("  rate limited after retries; wait a moment and send again")
+    except anthropic.APIStatusError as e:
+        agent.note(f"  API error {e.status_code}: {e.message}")
+    except anthropic.APIConnectionError:
+        agent.note("  could not reach the model provider")
+    return 1
+
+
+def repl(agent):
+    try:
+        import readline  # noqa: F401  (line editing and history)
+    except ImportError:
+        pass
+    agent.note(f"mote · {agent.cfg['model']} · {agent.cfg['effort']} · /new /undo /cost /exit")
+    while True:
+        try:
+            text = input("\n› ").strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if not text:
+            continue
+        if text in ("/exit", "/quit"):
+            break
+        if text == "/new":
+            agent = type(agent)(agent.cfg, yolo=agent.ctx.perms.yolo, role=agent.ctx.perms.role)
+        elif text == "/undo":
+            agent.note("  " + undo_report(1))
+        elif text == "/cost":
+            agent.note(f"  session: {agent.report(agent.total)}")
+        else:
+            run_turn(agent, text)
+    if agent.total:
+        agent.note(f"session: {agent.report(agent.total)}")
+
+
+def main():
+    argv = sys.argv[1:]
+    created = home.init()
+    perms.init()
+    home.ignore_secrets()
+    if argv and is_command(argv):
+        sys.exit(manage(argv[0], argv[1:]))
+
+    p = argparse.ArgumentParser(prog="mote", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("prompt", nargs="*")
+    p.add_argument("-c", "--continue", dest="cont", action="store_true", help="continue the last session")
+    p.add_argument("-m", "--model")
+    p.add_argument("-e", "--effort")
+    p.add_argument("--role", default="owner", help="permission role: uses permissions/<role>.rules")
+    p.add_argument("--yolo", action="store_true", help="treat `ask` as `allow` (deny rules still hold)")
+    a = p.parse_args(argv)
+
+    from .agent import Agent  # the model SDK is half a second to import; commands above never pay it
+    cfg = home.config()
+    cfg.update({k: v for k, v in (("model", a.model), ("effort", a.effort)) if v})
+    home.sweep_spill()
+    if created:
+        print(f"Created {home.HOME}. Edit SOUL.md and config.json there.", file=sys.stderr)
+
+    prompt = " ".join(a.prompt)
+    # Piped input is appended. With a prompt already given, don't wait on a stdin that has
+    # nothing to say (cron and other launchers often leave one open forever).
+    if not sys.stdin.isatty() and (not prompt or select.select([sys.stdin], [], [], 0.3)[0]):
+        prompt = (prompt + "\n\n" + sys.stdin.read()).strip()
+    interactive = sys.stdin.isatty() and not prompt
+    agent = Agent(cfg, resume=home.last_session() if a.cont else None,
+                  interactive=sys.stdin.isatty(), yolo=a.yolo, role=a.role)
+    try:
+        if interactive:
+            repl(agent)
+        elif prompt:
+            sys.exit(run_turn(agent, prompt))
+        else:
+            p.print_help()
+    finally:
+        mcp.close_all()
+
+
+if __name__ == "__main__":
+    main()
