@@ -26,6 +26,13 @@ class Provider:
         self.fallback = anthropic.BetaFallbackState() if cfg["fallback_model"] else contextlib.nullcontext()
 
     def request(self, system, messages, tools, cfg, on_text):
+        compact = {} if cfg["compaction"] == "own" else {  # "own": the loop compacts, the API must not
+            "betas": ["compact-2026-01-12"],
+            "context_management": {"edits": [{
+                "type": "compact_20260112",
+                "trigger": {"type": "input_tokens", "value": cfg["compact_at"]},
+            }]},
+        }
         try:
             with self.fallback, self.client.beta.messages.stream(
                 model=cfg["model"],
@@ -36,11 +43,7 @@ class Provider:
                 cache_control={"type": "ephemeral"},  # moves the cache point to the end of the conversation
                 thinking={"type": "adaptive"},
                 output_config={"effort": cfg["effort"]},
-                betas=["compact-2026-01-12"],
-                context_management={"edits": [{
-                    "type": "compact_20260112",
-                    "trigger": {"type": "input_tokens", "value": cfg["compact_at"]},
-                }]},
+                **compact,
             ) as stream:
                 for text in stream.text_stream:
                     on_text(text)

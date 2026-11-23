@@ -26,6 +26,51 @@ def fmt(n):
     return f"{n / 1000:.1f}k" if n >= 1000 else str(n)
 
 
+SUMMARISE = ("Do not call any tool now. The conversation above is about to be cut down to a summary and its most "
+             "recent part, so write the summary you will continue the work from.{update} Use these headings: "
+             "## Goal (the user's requests, word for word where short), ## Constraints, ## Progress (done, in "
+             "progress, blocked), ## Key decisions, ## Next steps, ## Critical context (facts, values, names and "
+             "answers found so far that later work needs), ## Files (read; changed). Be terse but keep exact "
+             "values. Reply with the summary only.")
+UPDATE = (" The summary at the start of the conversation covers what came before it: write one new summary that "
+          "covers both. Replace it, do not append to it, and keep what still matters from it.")
+SUMMARY = "The earlier conversation was compacted. Its summary:\n\n"
+
+
+def summary_message(text):
+    return {"role": "user", "content": SUMMARY + text}
+
+
+def is_prompt(m):
+    """A user message that answers no tool call: history can be cut just before it without splitting a pair."""
+    return m["role"] == "user" and not (isinstance(m["content"], list)
+                                        and any(b.get("type") == "tool_result" for b in m["content"]))
+
+
+def tail(messages, budget, start=0):
+    """How many of the last messages to keep word for word: within budget tokens (chars/4), from a clean cut."""
+    keep, size = 0, 0
+    for i in range(len(messages) - 1, start - 1, -1):
+        size += len(json.dumps(messages[i]["content"])) // 4
+        if size > budget:
+            break
+        if is_prompt(messages[i]):
+            keep = len(messages) - i
+    return keep
+
+
+def view(lines):
+    """The history the model sees, from a session file's lines: a marker swaps older messages for a summary."""
+    messages, summary = [], None
+    for line in lines:
+        if "compacted" in line:
+            summary = line["compacted"]
+            messages = [summary_message(summary)] + (messages[-line["keep"]:] if line["keep"] else [])
+        else:
+            messages.append(line)
+    return messages, summary
+
+
 class Agent:
     def __init__(self, cfg, resume=None, interactive=True, yolo=False, role="owner", provider=None):
         self.cfg = cfg
@@ -34,10 +79,12 @@ class Agent:
         self.total = Counter()
         self.start_cwd = self.ctx.cwd
         self.context = 0  # tokens the model read on the latest request
+        self.summary = None  # the latest own compaction's summary
         if resume:
             # Reuse the stored prompt byte for byte: history is only ever appended to.
             lines = [json.loads(line) for line in resume.read_text().splitlines()]
-            self.path, self.system, self.messages = resume, lines[0]["system"], lines[1:]
+            self.path, self.system = resume, lines[0]["system"]
+            self.messages, self.summary = view(lines[1:])
             if lines[0].get("provider", self.provider.name) != self.provider.name:
                 self.messages = providers.portable(self.messages)  # its opaque blocks mean nothing to this one
             if os.path.isdir(lines[0].get("cwd", "")):
@@ -63,21 +110,41 @@ class Agent:
 
     def _add(self, message):
         self.messages.append(message)
+        self._write(message)
+
+    def _write(self, line):
         if not self.path.exists():
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps({"system": self.system, "model": self.cfg["model"],
                                              "provider": self.provider.name, "cwd": self.start_cwd}) + "\n")
         with self.path.open("a") as f:
-            f.write(json.dumps(message) + "\n")
+            f.write(json.dumps(line) + "\n")
 
-    def _request(self):
+    def _compact(self):
+        """Ask for a summary on the cached conversation, then keep it and the recent tail. Returns the usage."""
+        ask = SUMMARISE.format(update=UPDATE if self.summary else "")
+        reply = self._request(self.messages + [{"role": "user", "content": ask}], quiet=True)
+        summary = "\n".join(b["text"] for b in reply.content if b["type"] == "text").strip()
+        if not summary or any(b["type"] == "tool_use" for b in reply.content):  # its calls are never run
+            self.note("  compaction skipped: the reply was not a summary")
+            return reply.usage
+        keep = tail(self.messages, self.cfg["keep_recent"], start=1 if self.summary else 0)
+        dropped = len(self.messages) - keep
+        self.summary = summary
+        self.messages = [summary_message(summary)] + (self.messages[-keep:] if keep else [])
+        self._write({"compacted": summary, "keep": keep})  # append-only: resume replays this marker
+        self.note(f"  compacted {dropped} messages at {fmt(self.context)} context; kept {keep}")
+        return reply.usage
+
+    def _request(self, messages=None, quiet=False):
         wrote = []
 
         def on_text(text):
-            print(text, end="", flush=True)
-            wrote.append(True)
+            if not quiet:
+                print(text, end="", flush=True)
+                wrote.append(True)
 
-        reply = self.provider.request(self.system, self.messages, tools.SCHEMAS, self.cfg, on_text)
+        reply = self.provider.request(self.system, messages or self.messages, tools.SCHEMAS, self.cfg, on_text)
         if wrote:
             print(flush=True)
         used = reply.usage
@@ -94,6 +161,8 @@ class Agent:
         self._add({"role": "user", "content": text})
         try:
             while True:
+                if self.cfg["compaction"] == "own" and self.context >= self.cfg["compact_at"]:
+                    spent.update(self._compact())
                 reply = self._request()
                 spent.update(reply.usage)
                 if reply.content:

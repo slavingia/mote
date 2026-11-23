@@ -11,7 +11,7 @@ from mote import providers
 from mote.providers.anthropic import Provider
 
 CFG = {"provider": "anthropic", "model": "claude-opus-5-5", "max_tokens": 32000, "effort": "medium",
-       "compact_at": 100000, "fallback_model": ""}
+       "compact_at": 100000, "fallback_model": "", "compaction": "api"}
 
 
 class _Stream:
@@ -82,6 +82,11 @@ class AnthropicProvider(unittest.TestCase):
             "context_management": {"edits": [{"type": "compact_20260112",
                                                "trigger": {"type": "input_tokens", "value": 100000}}]},
         }])
+
+    def test_own_compaction_sends_no_compaction_beta(self):
+        self.request(cfg={**CFG, "compaction": "own"})
+        self.assertNotIn("betas", self.client.requests[0])
+        self.assertNotIn("context_management", self.client.requests[0])
 
     def test_reply_becomes_plain_blocks(self):
         msg = message()
