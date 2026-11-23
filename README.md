@@ -182,6 +182,8 @@ allow mcp  servant.read_*
   (`server.`) is checked too.
 - Connector files, `mcp.json`, `.env` files and the home's `.gitignore` ask before an
   edit by default, because they run as code, hold secrets, or decide what git ignores.
+- The home's `.git` can run commands, so whatever the rules say, the edit tool never writes
+  there and a command that names it always asks, like a change to the rules.
 - At a prompt: once, always, no, never. "Always" and "never" append a line to the file.
 - When nobody is there (cron, a pipe), `ask` means no: the action is refused and the rule
   that would allow it is appended to `permissions/pending.txt`. Approve by moving the line
