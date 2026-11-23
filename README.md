@@ -5,6 +5,33 @@ and a home directory under git that holds everything it knows about itself.
 
 About 1,400 lines of Python. One dependency (`anthropic`).
 
+## How it differs from Hermes
+
+mote keeps the idea that makes [Hermes Agent](https://github.com/NousResearch/hermes-agent)
+good, an agent that improves itself by rewriting its own skills, and drops most of the rest.
+
+| | Hermes | mote |
+|---|---|---|
+| Size | Hundreds of files; the CLI alone is 16,000 lines | About 1,400 lines in 9 files |
+| Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
+| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 1.7K tokens; about 8K with 103 skills listed |
+| Agents | Subagents and delegation | One agent, one conversation |
+| MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
+| Skills | Loaded whole on every use, however large they have grown | Any length, read in pieces: at most 8,000 chars per read, with `mote recall` to find the section |
+| Self-improvement | Skill and memory updates | The same, plus every change is a git commit you can read and undo |
+| State | SQLite database, config and backups spread over the home | Plain files in one git repo; transcripts as JSONL |
+| Approvals | Dangerous-command prompts | Per-role rule files: allow, ask, deny; once, always, never |
+| Secrets | `.env` and external vaults | A `.env` beside the skill that uses it; the folder you may read is the secret you hold; values never shown to the model |
+| Context growth | Its own compressor with a helper model | The API's built-in compaction |
+| Models | Many providers | Claude, through the Anthropic API or Vertex |
+
+What mote does not have: a messaging gateway (Telegram, Slack and so on), scheduled jobs,
+subagents, a browser tool, voice, image generation, or support for other model providers.
+For anything of that kind it expects a connector or a shell command.
+
+The token figures are measurements from one real Hermes install running Claude Opus 5.5,
+not general claims.
+
 ```
 mote                      chat
 mote "do this"            one prompt, then exit (piped stdin is appended)
