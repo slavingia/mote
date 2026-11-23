@@ -68,6 +68,10 @@ class Agent:
     def note(self, text):
         print(f"\033[2m{text}\033[0m", file=sys.stderr, flush=True)
 
+    def _started(self, name, args):
+        self.calls += 1
+        self.note(f"  {tools.summary(name, args)}")
+
     def _add(self, message):
         self.messages.append(message)
         if not self.path.exists():
@@ -132,13 +136,11 @@ class Agent:
                     break
                 results = []
                 try:
-                    for call in calls:
-                        if msg.stop_reason != "tool_use":  # cut off mid-call: the input can't be trusted
-                            out, err = "Not run: the reply was cut off before this call was complete.", True
-                        else:
-                            self.calls += 1
-                            self.note(f"  {tools.summary(call.name, call.input)}")
-                            out, err = tools.run(call.name, call.input, self.ctx)
+                    if msg.stop_reason != "tool_use":  # cut off mid-call: the input can't be trusted
+                        outs = [("Not run: the reply was cut off before this call was complete.", True)] * len(calls)
+                    else:
+                        outs = tools.batch([(c.name, c.input) for c in calls], self.ctx, self._started)
+                    for call, (out, err) in zip(calls, outs):
                         results.append({"type": "tool_result", "tool_use_id": call.id,
                                         "content": out, "is_error": err})
                 finally:  # every call gets an answer, even on Ctrl-C, or the history is invalid
