@@ -227,7 +227,9 @@ def expand(w, cwd, env):
 
 def shell_env(cmd):
     """The variables bash will see. One the command names bare (HOME=x, read HOME) may change, so is unknown."""
-    env = {**{k: v for k, v in os.environ.items() if k != "OLDPWD"}, "PWD": "", "CDPATH": os.environ.get("CDPATH", "")}
+    from . import secrets  # a secret's name is known and its value is no path: `curl -H "Bearer $TOKEN"` must not ask
+    env = {**{n: "_" for f in secrets.files() for n in secrets.parse(f)},
+           **{k: v for k, v in os.environ.items() if k != "OLDPWD"}, "PWD": "", "CDPATH": os.environ.get("CDPATH", "")}
     return {k: v for k, v in env.items() if not re.search(rf"(?<![$\w{{]){re.escape(k)}\b", cmd)}
 
 

@@ -98,6 +98,12 @@ class PathsInCommands(unittest.TestCase):
         out, err = tools.run("bash", {"cmd": "head key"}, c)
         self.assertNotIn("TOPSECRET", out)
 
+    def test_a_secret_name_is_a_known_variable(self):
+        from mote import secrets
+        secrets.store(".", "PATHS_TOKEN", "s3cretvalue")
+        self.assertTrue(self.p.check("bash", {"cmd": 'echo "Bearer $PATHS_TOKEN"'}, f"{T}/work")[0])
+        self.assertFalse(self.p.check("bash", {"cmd": 'echo "Bearer $PATHS_NOT_A_SECRET"'}, f"{T}/work")[0])
+
     def test_end_to_end_cd_and_bare_word_is_refused(self):
         out, err = tools.run("bash", {"cmd": f"cd {T}/secret && head key"}, self.ctx())
         self.assertTrue(err)
