@@ -122,6 +122,9 @@ Markdown headings) across memory and skills. It is plain word matching over the 
 no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `MEMORY.md` is always in mind, the rest
 is searched. Cost follows what is recalled, not what is known.
 
+A skill that is rarely needed can say `listed: false` in its frontmatter. It stays on disk
+and `mote recall` still finds it, but the prompt shows only a count of such skills, not their lines.
+
 ## Secrets
 
 A secret lives in the folder of the knowledge that uses it, and being allowed to read
