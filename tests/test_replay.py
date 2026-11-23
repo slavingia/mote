@@ -1,4 +1,4 @@
-"""Replay tests: the whole loop against a scripted fake client. No API, no key."""
+"""Replay tests: the whole loop against a scripted fake provider. No API, no key."""
 import contextlib
 import io
 import json
@@ -13,7 +13,7 @@ os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
 
 from mote import home, perms, secrets  # noqa: E402
 from mote.agent import Agent  # noqa: E402
-from fake import FakeClient, call, reply, text  # noqa: E402
+from fake import FakeProvider, call, reply, text  # noqa: E402
 
 home.init()
 perms.init()
@@ -28,8 +28,8 @@ class Replay(unittest.TestCase):
         (perms.DIR / "pending.txt").unlink(missing_ok=True)
 
     def agent(self, script, role="replay", resume=None):
-        self.fake = FakeClient(script)
-        a = Agent(CFG, resume=resume, interactive=False, role=role, client=self.fake)
+        self.fake = FakeProvider(script)
+        a = Agent(CFG, resume=resume, interactive=False, role=role, provider=self.fake)
         a.ctx.cwd = self.cwd
         return a
 
@@ -193,8 +193,41 @@ class Replay(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text().splitlines()[-1]), repaired)
         self.turn(a, "continue")
         sent = self.fake.requests[0]
-        self.assertEqual(sent["system"][0]["text"], "stored prompt")
+        self.assertEqual(sent["system"], "stored prompt")
         self.assertEqual(sent["messages"][2:], [repaired, {"role": "user", "content": "continue"}])
+
+    def stored(self, provider):
+        """A session whose assistant turn carries blocks only its provider can read."""
+        path = home.HOME / "sessions" / f"replay-{provider}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.history = [
+            {"role": "user", "content": "start"},
+            {"role": "assistant", "content": [{"type": "compaction", "content": "summary"}]},
+            {"role": "assistant", "content": [{"type": "thinking", "thinking": "hm", "signature": "sig"},
+                                              {"type": "text", "text": "hi"}]}]
+        path.write_text("\n".join(json.dumps(x) for x in (
+            {"system": "p", "model": CFG["model"], "provider": provider, "cwd": self.cwd}, *self.history)) + "\n")
+        return path
+
+    def test_resume_on_the_same_provider_sends_every_block_back(self):
+        a = self.agent([reply(text("back"))], resume=self.stored("fake"))
+        self.turn(a, "continue")
+        self.assertEqual(self.fake.requests[0]["messages"][:3], self.history)
+
+    def test_resume_on_another_provider_drops_its_opaque_blocks(self):
+        path = self.stored("other")
+        a = self.agent([reply(text("back"))], resume=path)
+        self.turn(a, "continue")
+        self.assertEqual(self.fake.requests[0]["messages"], [
+            {"role": "user", "content": "start"},
+            {"role": "assistant", "content": [{"type": "text", "text": "hi"}]},
+            {"role": "user", "content": "continue"}])
+        self.assertIn('"signature": "sig"', path.read_text())  # the file keeps them
+
+    def test_new_session_header_names_the_provider(self):
+        a = self.agent([reply(text("hello"))])
+        self.turn(a, "hi")
+        self.assertEqual(json.loads(a.path.read_text().splitlines()[0])["provider"], "fake")
 
 
 if __name__ == "__main__":

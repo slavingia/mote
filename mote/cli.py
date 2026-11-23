@@ -18,7 +18,7 @@ import json
 import select
 import sys
 
-from . import home, mcp, perms, secrets
+from . import home, mcp, perms, providers, secrets
 from .recall import recall
 from .perms import Perms
 
@@ -79,7 +79,6 @@ def manage(cmd, rest):
 
 
 def run_turn(agent, text):
-    import anthropic
     try:
         used = agent.turn(text)
         after = agent.cfg["learn_after"]
@@ -90,13 +89,13 @@ def run_turn(agent, text):
         return 0
     except (KeyboardInterrupt, EOFError):
         agent.note("\n  interrupted")
-    except anthropic.AuthenticationError as e:
+    except providers.AuthError as e:
         agent.note(f"  not signed in to the model provider: {e.message}")
-    except anthropic.RateLimitError:
+    except providers.RateLimited:
         agent.note("  rate limited after retries; wait a moment and send again")
-    except anthropic.APIStatusError as e:
-        agent.note(f"  API error {e.status_code}: {e.message}")
-    except anthropic.APIConnectionError:
+    except providers.StatusError as e:
+        agent.note(f"  API error {e.status}: {e.message}")
+    except providers.Unreachable:
         agent.note("  could not reach the model provider")
     return 1
 

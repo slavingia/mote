@@ -1,0 +1,65 @@
+"""Model providers. One file per provider; the loop speaks one plain message format and each file translates.
+
+The format is the transcript as stored in a session file: a list of {"role": "user"|"assistant", "content"},
+where content is a string or a list of blocks (plain dicts). The loop relies on these blocks only:
+
+    {"type": "text", "text"}
+    {"type": "tool_use", "id", "name", "input"}
+    {"type": "tool_result", "tool_use_id", "content", "is_error"}
+    {"type": "image", ...}   (passed through, never read)
+
+Every other block (thinking with its signature, compaction, ...) is opaque to the loop. It belongs to the
+provider that made it, which gets it back unchanged on the next request.
+
+A provider has a `name` (stored in the session header) and
+`request(system, messages, tools, cfg, on_text) -> Reply`, and raises the errors below.
+"""
+from typing import NamedTuple
+
+LOOP_BLOCKS = {"text", "tool_use", "tool_result", "image"}
+
+
+class Reply(NamedTuple):
+    content: list  # blocks to store and send back
+    stop: str  # "end", "tool_use", "max_tokens", "refusal" or "pause"
+    usage: dict  # in, out, read, write
+
+
+class ProviderError(Exception):
+    def __init__(self, message=""):
+        super().__init__(message)
+        self.message = message
+
+
+class AuthError(ProviderError):
+    pass
+
+
+class RateLimited(ProviderError):
+    pass
+
+
+class StatusError(ProviderError):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+class Unreachable(ProviderError):
+    pass
+
+
+def get(cfg):
+    from .anthropic import Provider  # "anthropic" and "vertex" both; the SDK import is slow, so only here
+    return Provider(cfg)
+
+
+def portable(messages):
+    """The history without the blocks another provider could not read."""
+    out = []
+    for m in messages:
+        if isinstance(m["content"], list):
+            m = {**m, "content": [b for b in m["content"] if b.get("type") in LOOP_BLOCKS]}
+        if m["content"]:
+            out.append(m)
+    return out
