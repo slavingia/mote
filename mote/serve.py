@@ -37,12 +37,13 @@ def prompt(body):
     return "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip(), images
 
 
-def answer(text, images, user, role, provider=None, on_text=None):
+def answer(text, images, user, role, provider=None, on_text=None, model=None):
     """One turn. Returns (ok, the answer or the reason it failed, the agent)."""
     from .agent import Agent
     from .cli import run_turn
     path, notes = session(user), []
-    agent = Agent(home.config(), resume=path if path.exists() else None, interactive=False, role=role, provider=provider)
+    cfg = home.config()
+    agent = Agent(home.choose(cfg, model if model in cfg["models"] else None), resume=path if path.exists() else None, interactive=False, role=role, provider=provider)
     agent.path = path
     agent.sink = lambda e: notes.append(e["text"]) if e["type"] == "note" else on_text and e["type"] == "text" and on_text(e["text"])
     ok = run_turn(agent, text, images) == 0
@@ -116,7 +117,7 @@ def handler(key, role, provider=None):
                 return self.fail(400, "invalid_request_error", "no user message with text or a picture")
             user = body.get("user") or (body.get("metadata") or {}).get("user_id")
             if not body.get("stream"):
-                ok, said, agent = answer(text, images, user, role, provider)
+                ok, said, agent = answer(text, images, user, role, provider, model=body.get("model"))
                 return self.send(200, reply(claude, agent, said)) if ok else self.fail(502, "api_error", said)
 
             def write(**step):  # a client that went away must not stop the turn
@@ -129,7 +130,7 @@ def handler(key, role, provider=None):
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
             write()
-            ok, said, agent = answer(text, images, user, role, provider, lambda piece: write(text=piece))
+            ok, said, agent = answer(text, images, user, role, provider, lambda piece: write(text=piece), body.get("model"))
             write(done=reply(claude, agent, said)) if ok else write(error=said)
 
         def log_message(self, *args):  # no line per request on stderr

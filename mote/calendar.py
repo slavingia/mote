@@ -119,6 +119,7 @@ def perform(name, keys, prompt, role="owner", provider=None):
     from .cli import run_turn
     cfg = home.config()
     cfg.update({k: v for k, v in keys.items() if isinstance(home.DEFAULTS.get(k), str)})
+    cfg = home.choose(cfg, keys.get("model"))
     ok, said, session, command = True, "", "", keys.get("run")
     if command:
         ctx = tools.Ctx(cwd=str(home.HOME), cfg=cfg, perms=Perms(role, interactive=False))

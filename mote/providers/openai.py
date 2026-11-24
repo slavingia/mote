@@ -36,7 +36,7 @@ class Provider:
             body["tools"] = [{"type": "function", "function": {
                 "name": t["name"], "description": t.get("description", ""),
                 "parameters": t.get("input_schema", {"type": "object"})}} for t in tools]
-        key = os.environ.get("OPENAI_API_KEY")  # a local server needs none
+        key = os.environ.get(cfg.get("key") or "OPENAI_API_KEY")  # a local server needs none
         headers = {"content-type": "application/json", "user-agent": "mote",
                    **({"authorization": f"Bearer {key}"} if key else {})}
         url = (cfg.get("base_url") or os.environ.get("OPENAI_BASE_URL") or URL).rstrip("/") + "/chat/completions"

@@ -183,7 +183,7 @@ Say which of these orders need a person today. Answer [SILENT] if none does.
   events. `fail` is the URL for a failure; without it, a failure goes to `to`.
 - An event with nothing to say sends nothing: no output, or an answer with `[SILENT]` in it.
 - Each other key is a text setting of `config.json` for this event only: `model`, `provider`,
-  `base_url`, `effort`.
+  `base_url`, `effort`. A `model` that is a name in `models` brings the provider of that name.
 
 `mote calendar run` runs the events that are due, one after another, and exits. mote has no
 process that is always up: cron, launchd or a client calls this command each minute.
@@ -411,7 +411,7 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 
 ## Config
 
-`~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `request`, `prices`, `vertex_project`,
+`~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `key`, `models`, `request`, `prices`, `vertex_project`,
 `vertex_region`, `model`, `effort`, `fallback_model` (retry there if the main model
 declines a request), `max_tokens`, `compact_at`, `compaction` (`own` or `api`), `keep_recent`, `body_in_prompt`, `output_cap`,
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time), `learn_after`,
@@ -425,6 +425,31 @@ declines a request), `max_tokens`, `compact_at`, `compaction` (`own` or `api`), 
 `own`, which is the default. mote sends no `max_tokens` and no effort to these servers by
 default; `request` adds fields to each request, such as `{"reasoning_effort": "medium"}`.
 For the cost line, give `prices` as `[input, output, cached input]` in $ per million tokens.
+
+### Several providers
+
+`models` in `config.json` gives a name to each other model, with the settings that differ from
+the main ones. A name can be on another provider, at another address, with another key:
+
+```json
+{
+  "provider": "vertex", "vertex_project": "my-project", "model": "claude-opus-5-5",
+  "models": {
+    "deepseek": {"provider": "openai", "base_url": "https://api.fireworks.ai/inference/v1",
+                 "model": "accounts/fireworks/models/deepseek-v4", "key": "FIREWORKS_API_KEY"},
+    "gpt": {"provider": "openai", "base_url": "https://openrouter.ai/api/v1",
+            "model": "openai/gpt-5", "key": "OPENROUTER_API_KEY"}
+  }
+}
+```
+
+- `mote -m deepseek "..."` uses that entry for one run. So does `model: deepseek` in a calendar
+  event, and `"model": "deepseek"` in a request to `mote serve`. `mote serve` reads only the names
+  in the list; any other model name in a request is not read.
+- `-m` with a name that is not in the list is a model of the main provider, as before.
+- `key` is the name of the environment variable that holds the API key of that server. Without
+  it, the key is `OPENAI_API_KEY`. No shell command of the agent gets these variables.
+- An entry can hold any setting: `prices`, `request`, `effort`.
 
 ## Development
 
@@ -443,4 +468,4 @@ metadata server of a Google Cloud machine. A user login works; other credential 
 `tests/test_anthropic.py` checks that provider's request, stream reading, retries and fallback against recorded
 event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
 written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, `mote shot` and a home with no git.
-193 tests, about 18 seconds.
+196 tests, about 18 seconds.

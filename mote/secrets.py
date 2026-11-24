@@ -19,12 +19,18 @@ import re
 import subprocess
 from pathlib import Path
 
-from .home import HOME
+from .home import HOME, config
 
 POINTER = re.compile(r"\$\((.+)\)\Z", re.S)
 PROVIDER = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "MOTE_KEY")  # the harness's own credentials stay with the harness
 SENSITIVE = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL", re.I)
 followed = {}  # value -> name, for every pointer followed in this process, so its output is masked too
+
+
+def harness():
+    """The names of the harness's own credentials: the fixed ones, and each key that config.json names."""
+    cfg = config()
+    return {*PROVIDER, cfg["key"], *(m.get("key") for m in cfg["models"].values())}
 
 
 def parse(path):
@@ -99,7 +105,8 @@ class Secrets:
 
     def env(self, cmd):
         """Environment for one shell command. A pointer is followed only when the command uses $NAME."""
-        out = {k: v for k, v in os.environ.items() if k not in PROVIDER}
+        kept = harness()
+        out = {k: v for k, v in os.environ.items() if k not in kept}
         for name, value in self.held().items():
             if not POINTER.match(value):
                 out[name] = value
@@ -117,7 +124,8 @@ class Secrets:
         pairs = set(followed.copy().items())  # a parallel call may follow a pointer meanwhile
         for f in files():
             pairs |= {(v, k) for k, v in parse(f).items() if len(v) >= 4 and not POINTER.match(v)}
-        pairs |= {(v, k) for k, v in os.environ.items() if len(v) >= 8 and (k in PROVIDER or SENSITIVE.search(k))}
+        kept = harness()
+        pairs |= {(v, k) for k, v in os.environ.items() if len(v) >= 8 and (k in kept or SENSITIVE.search(k))}
         for value, name in sorted(pairs, key=lambda p: -len(p[0])):
             text = text.replace(value, f"${name}")
         return text
