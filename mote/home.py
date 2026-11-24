@@ -31,6 +31,7 @@ DEFAULTS = {
     "output_cap": 8000,  # max chars of one tool result
     "parallel": True,  # run the tool calls of one reply at the same time; false runs them in the order written
     "learn_after": 8,  # reflect and update skills after a turn with this many tool calls (0 = never)
+    "whisper": "",  # the command of whisper.cpp with its model, for `mote listen`: "whisper-cli -m ~/models/ggml-base.en.bin"
     "to": "",  # the URL that gets what a calendar event said; an event's own `to:` wins
 }
 

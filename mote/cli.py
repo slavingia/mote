@@ -14,7 +14,9 @@ mote undo [n]   revert the last n changes
 mote mcp [server [tool [json-args]]]   list or call connectors without spending tokens
 mote recall <words>          the sections of memory, skills and problems that best match
 mote fetch <url>             a web page as plain text
-mote shot <url> [file.png]   a web page as a picture, made by the Chrome on this machine
+mote see <url> [file.png]    a web page as a picture, made by the Chrome on this machine
+mote listen <file|url>       the words in a sound or a video, by the whisper.cpp on this machine
+mote watch <file|url> [n]    a video as n pictures (default 8) and the words of its sound, by ffmpeg
 mote secret                  list which folders hold which secrets (names only)
 mote secret <folder> <NAME>  store one; you are prompted, so it never passes through the model
 mote home       print the home directory
@@ -45,11 +47,16 @@ def undo_report(n):
     return "\n".join(lines)
 
 
+def is_media(word):
+    return word.startswith(("http://", "https://")) or os.path.isfile(word)
+
+
 def is_command(argv):
     """`mote undo` is a command; `mote undo the last change` is a prompt."""
     n, number = len(argv) - 1, len(argv) == 2 and argv[1].isdigit()
     return {"home": n == 0, "log": n == 0 or number, "undo": n == 0 or number, "diff": n <= 1,
-            "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1, "shot": n in (1, 2), "git": n == 0,
+            "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1, "see": n in (1, 2), "git": n == 0,
+            "listen": n == 1 and is_media(argv[1]), "watch": n in (1, 2) and is_media(argv[1]) and (n == 1 or argv[2].isdigit()),
             "calendar": n == 0 or argv[1:] == ["run"],
             "serve": n == 0 or n == 1 and argv[1].rpartition(":")[2].isdigit()}.get(argv[0], False)
 
@@ -66,12 +73,15 @@ def manage(cmd, rest):
         except Exception as e:  # no network, a bad address, an HTTP error
             print(f"could not fetch {rest[0]}: {e}", file=sys.stderr)
             return 1
-    elif cmd == "shot":
-        from .fetch import shot
+    elif cmd in ("see", "listen", "watch"):
+        from . import senses
+        spill, whisper = home.HOME / "spill", home.config()["whisper"]
         try:
-            print(shot(rest[0], rest[1] if len(rest) > 1 else home.HOME / "spill" / f"shot-{os.getpid()}.png"))
-        except Exception as e:  # no browser, no network, a page that never loads
-            print(f"could not take a picture of {rest[0]}: {e}", file=sys.stderr)
+            print(senses.see(rest[0], rest[1] if len(rest) > 1 else spill / f"see-{os.getpid()}.png") if cmd == "see"
+                  else senses.listen(rest[0], whisper, spill) if cmd == "listen"
+                  else senses.watch(rest[0], whisper, spill, *rest[1:]))
+        except Exception as e:  # no program for it, no network, a file that is not what it says
+            print(f"could not {cmd} {rest[0]}: {e}", file=sys.stderr)
             return 1
     elif cmd == "calendar":
         from . import calendar
