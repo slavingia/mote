@@ -296,6 +296,17 @@ class OldHome(unittest.TestCase):
         self.assertEqual(out.strip(), "9 False User prefers tabs.")
         self.assertEqual(sorted(p.name for p in Path(old).glob("*.md")), ["BODY.md"])
 
+    def test_undo_steps_over_the_rename(self):
+        """The rename comes back at each start, so an undo of it would never get past it."""
+        old = tempfile.mkdtemp()
+        env = {**os.environ, "MOTE_HOME": old}
+        code = ("from mote import home; home.HOME.joinpath('MEMORY.md').write_text('one\\n'); "
+                "home.HOME.joinpath('config.json').write_text('{}'); home.track(); "
+                "home.HOME.joinpath('MEMORY.md').write_text('two\\n'); home.commit('learned two'); "
+                "home.init(); print(home.undo(), home.HOME.joinpath('BODY.md').read_text())")
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+        self.assertEqual(out.stdout.strip(), "(['learned two'], '') one", out.stderr)
+
 
 class StartingBody(unittest.TestCase):
     def test_the_body_in_the_repo_names_every_command(self):

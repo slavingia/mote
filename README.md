@@ -434,4 +434,4 @@ metadata server of a Google Cloud machine. A user login works; other credential 
 `tests/test_anthropic.py` checks that provider's request, stream reading, retries and fallback against recorded
 event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
 written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, `mote shot` and a home with no git.
-187 tests, about 18 seconds.
+188 tests, about 18 seconds.

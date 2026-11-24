@@ -119,7 +119,7 @@ def commit(message):
     return changed
 
 
-KEEP = {"init", "default permission rules", "never commit secrets"}  # setup commits that undo skips
+KEEP = {"init", "default permission rules", "never commit secrets", "MEMORY.md is now BODY.md"}  # setup commits that undo skips
 
 
 def undo(n=1):

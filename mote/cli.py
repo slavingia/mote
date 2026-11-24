@@ -52,7 +52,8 @@ def is_command(argv):
     n, number = len(argv) - 1, len(argv) == 2 and argv[1].isdigit()
     return {"home": n == 0, "log": n == 0 or number, "undo": n == 0 or number, "diff": n <= 1, "rules": n <= 1,
             "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1, "shot": n in (1, 2), "git": n == 0,
-            "calendar": n == 0 or argv[1] == "run" and n <= 2, "serve": n <= 2}.get(argv[0], False)
+            "calendar": n == 0 or argv[1] == "run" and n <= 2,
+            "serve": n == 0 or n <= 2 and argv[1].rpartition(":")[2].isdigit()}.get(argv[0], False)
 
 
 def manage(cmd, rest):
