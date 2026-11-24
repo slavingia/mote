@@ -163,7 +163,7 @@ itself when you ask for a reminder or for work on a schedule.
 when: 0 9 * * 1-5
 run: ./scripts/open-orders.sh
 to: https://team.example/v1/chat/completions
-model: claude-sonnet-5-5
+model: deepseek
 ---
 Say which of these orders need a person today. Answer [SILENT] if none does.
 ```
@@ -177,8 +177,8 @@ Say which of these orders need a person today. Answer [SILENT] if none does.
 - `to` is the URL that gets what the event said. `to` in `config.json` is the default for all
   events. `fail` is the URL for a failure; without it, a failure goes to `to`.
 - An event with nothing to say sends nothing: no output, or an answer with `[SILENT]` in it.
-- Each other key is a text setting of `config.json` for this event only: `model`, `provider`,
-  `base_url`, `effort`. A `model` that is a name in `models` brings the provider of that name.
+- `model` is a name from `models` in `config.json`, so an event can run on another provider.
+  A name that is not there makes the event fail. `effort` can be set for one event too.
 
 `mote calendar run` runs the events that are due, one after another, and exits. mote has no
 process that is always up: cron, launchd or a client calls this command each minute.
@@ -258,7 +258,7 @@ curl localhost:8642/v1/chat/completions -H "Authorization: Bearer $MOTE_KEY" \
   (its tool calls) is in `mote --json`, not here.
 - The agent keeps its own history. Requests with the same `user` (OpenAI) or `metadata.user_id`
   (Claude) are one session. A request with neither is a new session. Earlier messages, the system
-  prompt, the model and the tools of a request are not read.
+  prompt and the tools of a request are not read. The `model` is: see "Several providers".
 - Every request needs the key, as `Authorization: Bearer` or `x-api-key`. With no `MOTE_KEY` the
   server does not start. The key is never given to shell commands.
 - One request runs at a time. A second one waits.
@@ -408,9 +408,14 @@ the main ones. A name can be on another provider, at another address, with anoth
 ```
 
 - `mote -m deepseek "..."` uses that entry for one run. So does `model: deepseek` in a calendar
-  event, and `"model": "deepseek"` in a request to `mote serve`. `mote serve` reads only the names
-  in the list; any other model name in a request is not read.
-- `-m` with a name that is not in the list is a model of the main provider, as before.
+  event, and `"model": "deepseek"` in a request to `mote serve`.
+- A name that mote does not know is an error, in all three places: `mote -m` stops, the calendar
+  event fails, and `mote serve` answers 404. The names it knows are the main `model`, the names in
+  `models`, and `auto`. mote never runs another model than the one asked for without a word.
+- `auto`, or no name, is the main model. A client of `mote serve` that must send a model and does
+  not care which sends `auto`.
+- For one more model of the main provider, add an entry with only its name:
+  `"sonnet": {"model": "claude-sonnet-5-5"}`.
 - `key` is the name of the environment variable that holds the API key of that server. Without
   it, the key is `OPENAI_API_KEY`. No shell command of the agent gets these variables.
 - An entry can hold any setting: `prices`, `request`, `effort`.
@@ -432,4 +437,4 @@ metadata server of a Google Cloud machine. A user login works; other credential 
 `tests/test_anthropic.py` checks that provider's request, stream reading, retries and fallback against recorded
 event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
 written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, `mote shot` and a home with no git.
-147 tests, about 16 seconds. One of them fails when mote grows past 2,700 lines.
+149 tests, about 16 seconds. One of them fails when mote grows past 2,700 lines.

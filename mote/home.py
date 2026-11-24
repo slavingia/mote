@@ -122,8 +122,15 @@ def commit(message):
 
 
 def choose(cfg, model):
-    """The config for one run with this model. A name from `models` brings all its settings: provider, address, key."""
-    return {**cfg, "model": model, **cfg["models"].get(model, {})} if model else cfg
+    """The config for one run with this model. A name from `models` brings all its settings: provider, address, key.
+    No name, or `auto`, is the main model. Any other name fails: a run on another model than the one asked for,
+    with no word about it, is worse than no run."""
+    if not model or model in ("auto", cfg["model"]):
+        return cfg
+    if model not in cfg["models"]:
+        raise LookupError(f"no model {model!r}. The names are: {', '.join(['auto', cfg['model'], *cfg['models']])}. "
+                          "Add it to `models` in config.json")
+    return {**cfg, "model": model, **cfg["models"][model]}
 
 
 KEEP = {"init", "default permission rules", "never commit secrets", "MEMORY.md is now BODY.md"}  # setup commits that undo skips
