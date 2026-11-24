@@ -86,6 +86,21 @@ class PathsInCommands(unittest.TestCase):
                 self.assertFalse(one.check("bash", {"cmd": cmd}, T)[0])
         self.assertTrue(one.check("bash", {"cmd": "cd work >/dev/null; head notes.*"}, T)[0])
 
+    def test_a_tilde_with_no_such_user_does_not_crash_the_check(self):
+        # Found by benchmarks/commands.py in real commands: text after a ~ in a heredoc or a perl script.
+        for cmd in ("echo ~nosuchuser_zz/x", "head ~nosuchuser_zz", "perl -e 's/a/~nosuchuser_zz/'"):
+            with self.subTest(cmd):
+                self.p.check("bash", {"cmd": cmd}, f"{T}/work")
+        self.assertTrue(self.p.check("read", {"path": "~nosuchuser_zz/notes"}, T)[0])
+        self.assertTrue(tools.run("read", {"path": "~nosuchuser_zz/notes"}, self.ctx())[1])  # no such file, and no crash
+
+    def test_default_rules_allow_a_pipe_into_bare_head_tail_and_wc(self):
+        # Found by benchmarks/commands.py: `| head` was the one safe form that asked in 2,160 real commands.
+        owner = perms.Perms("owner", interactive=False)
+        for cmd in ("git log --oneline | head", "ls -la | tail", "grep -rn foo . | wc"):
+            with self.subTest(cmd):
+                self.assertTrue(owner.check("bash", {"cmd": cmd}, f"{T}/work")[0])
+
     def test_ordinary_commands_keep_their_verdict(self):
         for cmd in ORDINARY:
             with self.subTest(cmd):

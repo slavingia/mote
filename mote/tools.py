@@ -81,7 +81,7 @@ def clip(text, ctx):
 
 
 def _path(p, ctx):
-    return (Path(ctx.cwd) / Path(p).expanduser()).resolve()
+    return (Path(ctx.cwd) / os.path.expanduser(p)).resolve()
 
 
 def bash(ctx, cmd, timeout=120, guard=True, env=None):
