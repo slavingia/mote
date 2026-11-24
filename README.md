@@ -122,6 +122,9 @@ Markdown headings) across memory and skills. It is plain word matching over the 
 no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `MEMORY.md` is always in mind, the rest
 is searched. Cost follows what is recalled, not what is known.
 
+A skill that is rarely needed can say `listed: false` in its frontmatter. It stays on disk
+and `mote recall` still finds it, but the prompt shows only a count of such skills, not their lines.
+
 ## Secrets
 
 A secret lives in the folder of the knowledge that uses it, and being allowed to read
@@ -178,11 +181,14 @@ allow mcp  servant.read_*
   it exactly. A path named in a command must also pass the `read` rules, so
   `cat ~/.ssh/id_rsa` asks even when `cat *` is allowed. Words are read as bash expands them (quotes, `~`, `$VAR`,
   globs, braces, an earlier `cd`); `cd ~/.ssh` asks too, and a word it can't work out asks. `command sudo`, `/usr/bin/sudo`
-  and `FOO=1 sudo` are all still `sudo`.
+  and `FOO=1 sudo` are all still `sudo`. A wildcard rule does not cover an option that runs
+  code or writes a file (`rg --pre`, `git diff --output`), or a longer name (`ls*` is not `lsof`).
 - `mcp` patterns match `server.tool`. Starting a server runs code, so listing its tools
   (`server.`) is checked too.
 - Connector files, `mcp.json`, `.env` files and the home's `.gitignore` ask before an
   edit by default, because they run as code, hold secrets, or decide what git ignores.
+- The home's `.git` can run commands, so whatever the rules say, the edit tool never writes
+  there and a command that names it always asks, like a change to the rules.
 - At a prompt: once, always, no, never. "Always" and "never" append a line to the file.
 - When nobody is there (cron, a pipe), `ask` means no: the action is refused and the rule
   that would allow it is appended to `permissions/pending.txt`. Approve by moving the line
@@ -243,3 +249,5 @@ uv venv && uv pip install -e .
 .venv/bin/python -m unittest discover tests     # offline, no model calls
 MOTE_HOME=/tmp/scratch mote "hello"             # a throwaway home
 ```
+
+`tests/test_replay.py` runs the whole loop against `tests/fake.py`, a client that plays back scripted replies.
