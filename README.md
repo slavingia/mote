@@ -22,7 +22,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 | State | SQLite database, config and backups spread over the home | Plain files in one git repo; transcripts as JSONL |
 | Approvals | Dangerous-command prompts | Per-role rule files: allow, ask, deny; once, always, never |
 | Secrets | `.env` and external vaults | A `.env` beside the skill that uses it; the folder you may read is the secret you hold; values never shown to the model |
-| Context growth | Its own compressor with a helper model | The API's built-in compaction |
+| Context growth | Its own compressor with a helper model | The API's built-in compaction, or its own summary on the cached conversation |
 | Models | Many providers | Claude, through the Anthropic API or Vertex |
 
 What mote does not have: a messaging gateway (Telegram, Slack and so on), scheduled jobs,
@@ -235,14 +235,17 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
 - Long tool output is cut in the middle; the full text goes to a file the agent can grep.
-- At `compact_at` input tokens (default 100k) the API summarises older context.
+- At `compact_at` input tokens (default 100k) older context is summarised. With `compaction: "api"` the API
+  does it. With `"own"` mote asks the model for a structured summary as one more request on the cached
+  conversation, then keeps that summary and the last `keep_recent` tokens word for word, cut only before a
+  user message, so no tool call loses its result. The session file gets a marker line and stays append-only.
 - Every turn prints what it cost: `in · cached · out · $ · context`.
 
 ## Config
 
 `~/.mote/config.json`: `provider` (`anthropic` or `vertex`), `vertex_project`,
 `vertex_region`, `model`, `effort`, `fallback_model` (retry there if the main model
-declines a request), `max_tokens`, `compact_at`, `memory_in_prompt`, `output_cap`,
+declines a request), `max_tokens`, `compact_at`, `compaction` (`api` or `own`), `keep_recent`, `memory_in_prompt`, `output_cap`,
 `learn_after`.
 
 ## Development

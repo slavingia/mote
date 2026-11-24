@@ -19,7 +19,9 @@ DEFAULTS = {
     "effort": "medium",  # low | medium | high | xhigh | max
     "fallback_model": "",  # model to retry on if the main one declines a request
     "max_tokens": 32000,
-    "compact_at": 100000,  # input tokens at which the API summarises older context
+    "compact_at": 100000,  # input tokens at which older context is summarised
+    "compaction": "api",  # "api": the API's compaction beta; "own": mote asks the model for a summary itself
+    "keep_recent": 20000,  # "own": tokens of recent conversation kept word for word (estimated as chars/4)
     "memory_in_prompt": 4000,  # chars of MEMORY.md carried in every request; the rest is recalled by search
     "output_cap": 8000,  # max chars of one tool result
     "learn_after": 8,  # reflect and update skills after a turn with this many tool calls (0 = never)

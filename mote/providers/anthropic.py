@@ -26,6 +26,13 @@ class Provider:
         self.fallback = anthropic.BetaFallbackState() if cfg["fallback_model"] else contextlib.nullcontext()
 
     def request(self, system, messages, tools, cfg, on_text):
+        compact = {} if cfg["compaction"] == "own" else {  # "own": the loop compacts, the API must not
+            "betas": ["compact-2026-01-12"],
+            "context_management": {"edits": [{
+                "type": "compact_20260112",
+                "trigger": {"type": "input_tokens", "value": cfg["compact_at"]},
+            }]},
+        }
         try:
             with self.fallback, self.client.beta.messages.stream(
                 model=cfg["model"],
@@ -36,11 +43,7 @@ class Provider:
                 cache_control={"type": "ephemeral"},  # moves the cache point to the end of the conversation
                 thinking={"type": "adaptive"},
                 output_config={"effort": cfg["effort"]},
-                betas=["compact-2026-01-12"],
-                context_management={"edits": [{
-                    "type": "compact_20260112",
-                    "trigger": {"type": "input_tokens", "value": cfg["compact_at"]},
-                }]},
+                **compact,
             ) as stream:
                 for text in stream.text_stream:
                     on_text(text)
@@ -53,7 +56,13 @@ class Provider:
             raise StatusError(e.status_code, e.message) from e
         except anthropic.APIConnectionError as e:
             raise Unreachable(e.message) from e
-        u = msg.usage
+        final = plain(msg.usage)  # the top-level fields count the final pass only
+        # Server-side compaction is a pass of its own: it is billed, but only listed in iterations.
+        passes = [plain(i) for i in msg.usage.iterations or []] or [final]
         return Reply([b.to_dict(mode="json", exclude_none=True) for b in msg.content], STOP.get(msg.stop_reason, "end"),
-                     {"in": u.input_tokens, "out": u.output_tokens,
-                      "read": u.cache_read_input_tokens or 0, "write": u.cache_creation_input_tokens or 0})
+                     {k: sum(p[k] for p in passes) for k in final}, final["in"] + final["read"] + final["write"])
+
+
+def plain(u):
+    return {"in": u.input_tokens or 0, "out": u.output_tokens or 0,
+            "read": u.cache_read_input_tokens or 0, "write": u.cache_creation_input_tokens or 0}

@@ -12,7 +12,7 @@ from pathlib import Path
 os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
 
 from mote import home, perms, secrets  # noqa: E402
-from mote.agent import Agent  # noqa: E402
+from mote.agent import SUMMARY, UPDATE, Agent  # noqa: E402
 from fake import FakeProvider, call, reply, text  # noqa: E402
 from mote import tools  # noqa: E402
 
@@ -28,9 +28,9 @@ class Replay(unittest.TestCase):
         (perms.DIR / "strict.rules").write_text("default deny\nallow read **\ndeny bash rm *\nask bash touch *\n")
         (perms.DIR / "pending.txt").unlink(missing_ok=True)
 
-    def agent(self, script, role="replay", resume=None):
+    def agent(self, script, role="replay", resume=None, cfg=CFG):
         self.fake = FakeProvider(script)
-        a = Agent(CFG, resume=resume, interactive=False, role=role, provider=self.fake)
+        a = Agent(cfg, resume=resume, interactive=False, role=role, provider=self.fake)
         a.ctx.cwd = self.cwd
         return a
 
@@ -257,6 +257,128 @@ class Replay(unittest.TestCase):
         a = self.agent([reply(text("hello"))])
         self.turn(a, "hi")
         self.assertEqual(json.loads(a.path.read_text().splitlines()[0])["provider"], "fake")
+
+
+    # Own compaction. Context is in + read + write of the latest request; the threshold here is 1,000 tokens.
+    OWN = {**CFG, "compaction": "own", "compact_at": 1000, "keep_recent": 1500}
+    BIG = "x" * 4000  # about 1,000 tokens by the chars/4 estimate
+
+    def assert_pairs_intact(self, messages):
+        for i, m in enumerate(messages):
+            if m["role"] == "user" and isinstance(m["content"], list):
+                ids = {b["id"] for b in messages[i - 1]["content"] if b.get("type") == "tool_use"} if i else set()
+                for b in m["content"]:
+                    if b.get("type") == "tool_result":
+                        self.assertIn(b["tool_use_id"], ids, "a tool_result lost its tool_use")
+
+    def three_turns(self):
+        """Turns of about 1,000 tokens each; the third starts at the threshold, so it compacts first."""
+        a = self.agent([reply(text("one"), usage=(999, 5, 0, 0)), reply(text("two"), usage=(1000, 5, 0, 0)),
+                        reply(text("SUMMARY-1"), usage=(10, 5, 990, 0)), reply(text("three"))], cfg=self.OWN)
+        for prompt in ("first " + self.BIG, "second " + self.BIG, "third " + self.BIG):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                a.turn(prompt)
+        return a
+
+    def test_own_compaction_fires_at_the_threshold_and_not_below(self):
+        a = self.three_turns()
+        sent = self.fake.requests
+        self.assertEqual(len(sent), 4)  # one, two, the summary request, three
+        self.assertEqual(sent[1]["messages"][0]["content"], "first " + self.BIG)  # 999: not compacted
+        ask = sent[2]["messages"]
+        self.assertEqual(ask[:-1], sent[1]["messages"] + [{"role": "assistant", "content": [text("two")]},
+                                                          {"role": "user", "content": "third " + self.BIG}])
+        self.assertIn("## Goal", ask[-1]["content"])
+        self.assertNotIn(UPDATE, ask[-1]["content"])
+        self.assertEqual(sent[2]["tools"], sent[1]["tools"])  # same prefix: the summary request reads the cache
+        self.assertEqual(sent[3]["messages"], [{"role": "user", "content": SUMMARY + "SUMMARY-1"},
+                                               {"role": "user", "content": "third " + self.BIG}])
+        self.assertEqual(a.total["read"], 990)  # the summary request is counted
+        self.assertEqual(len(a.path.with_suffix(".usage").read_text().splitlines()), 4)
+
+    def test_second_compaction_updates_the_summary(self):
+        a = self.three_turns()
+        self.fake.script = [reply(text("SUMMARY-2")), reply(text("four"))]
+        a.context = 1000
+        self.turn(a, "fourth " + self.BIG)
+        ask = self.fake.requests[4]["messages"]
+        self.assertEqual(ask[0]["content"], SUMMARY + "SUMMARY-1")
+        self.assertIn(UPDATE, ask[-1]["content"])
+        self.assertEqual(self.fake.requests[5]["messages"], [{"role": "user", "content": SUMMARY + "SUMMARY-2"},
+                                                             {"role": "user", "content": "fourth " + self.BIG}])
+
+    def test_compaction_never_splits_a_tool_exchange(self):
+        # The budget ends inside the exchange: the last call and result fit, the first call does not.
+        script = [reply(call("bash", {"cmd": "true #" + "a" * 2000})),
+                  reply(call("bash", {"cmd": "true #" + "b" * 2000}), usage=(1000, 5, 0, 0)),
+                  reply(text("SUMMARY")), reply(text("done"))]
+        a = self.agent(script, cfg={**self.OWN, "keep_recent": 700})
+        self.turn(a, "go")
+        before, after = self.fake.requests[2]["messages"][:-1], self.fake.requests[3]["messages"]
+        self.assertEqual(len(before), 5)
+        self.assertEqual(after, [{"role": "user", "content": SUMMARY + "SUMMARY"}])  # keep less, never break a pair
+        for request in self.fake.requests:
+            self.assert_pairs_intact(request["messages"])
+
+    def test_compaction_keeps_a_whole_exchange_that_fits(self):
+        script = [reply(call("bash", {"cmd": "true"})), reply(call("bash", {"cmd": "true"}), usage=(1000, 5, 0, 0)),
+                  reply(text("SUMMARY")), reply(text("done"))]
+        a = self.agent([reply(text("hi"))], cfg={**self.OWN, "keep_recent": 500})
+        self.turn(a, "old " + self.BIG)
+        self.fake.script = script
+        self.turn(a, "go")
+        after = self.fake.requests[4]["messages"]
+        self.assertEqual(after[0]["content"], SUMMARY + "SUMMARY")
+        self.assertEqual(after[1], {"role": "user", "content": "go"})
+        self.assertEqual(len(after), 6)
+        self.assert_pairs_intact(after)
+
+    def test_a_summary_reply_that_calls_a_tool_is_not_run(self):
+        a = self.agent([reply(text("one"), usage=(1000, 5, 0, 0))], cfg=self.OWN)
+        self.turn(a, "first")
+        history = list(a.messages)
+        self.fake.script = [reply(text("let me look"), call("bash", {"cmd": "touch summary-ran.txt"})),
+                            reply(text("two"))]
+        self.turn(a, "second")
+        self.assertFalse(Path(self.cwd, "summary-ran.txt").exists())
+        self.assertEqual(self.fake.requests[2]["messages"], history + [{"role": "user", "content": "second"}])
+        self.assertNotIn("compacted", a.path.read_text())
+
+    def test_resume_of_a_compacted_session_gives_the_same_view(self):
+        a = self.three_turns()
+        lines = [json.loads(line) for line in a.path.read_text().splitlines()]
+        self.assertEqual(lines[-2], {"compacted": "SUMMARY-1", "keep": 1})  # appended, nothing rewritten
+        self.assertEqual(len(lines), 1 + 5 + 1 + 1)  # header, five messages, marker, last reply
+        b = self.agent([reply(text("back"))], resume=a.path, cfg=self.OWN)
+        self.assertEqual((b.messages, b.summary), (a.messages, "SUMMARY-1"))
+        self.turn(b, "continue")
+        sent = self.fake.requests[0]["messages"]
+        self.assertEqual(sent[:3], a.messages)
+        self.assertTrue(all(set(m) == {"role", "content"} for m in sent))  # a marker is never sent as a message
+
+    def test_context_is_the_final_pass_and_usage_the_billed_sum(self):
+        # A request in which the API compacted: billed 5,000 tokens, but the model read 300 on the final pass.
+        a = self.agent([reply(text("one"), usage=(1000, 50, 3000, 1000), context=300)], cfg=self.OWN)
+        spent = self.turn(a, "first")
+        self.assertEqual(a.context, 300)
+        self.assertEqual(dict(spent), {"in": 1000, "out": 50, "read": 3000, "write": 1000})
+        self.assertEqual(a.total, spent)
+        usage = [json.loads(line) for line in a.path.with_suffix(".usage").read_text().splitlines()]
+        self.assertEqual(usage, [{"in": 1000, "out": 50, "read": 3000, "write": 1000}])
+        self.assertTrue(a.report(spent).endswith("context 300"))
+        self.fake.script = [reply(text("two"))]  # 300 is below the threshold: no own compaction
+        self.turn(a, "second")
+        self.assertEqual(len(self.fake.requests), 2)
+        self.assertEqual(a.context, 10)  # a reply without context falls back to in + read + write
+
+    def test_api_compaction_mode_never_compacts_in_the_loop(self):
+        a = self.agent([reply(text("one"), usage=(5000, 5, 0, 0))], cfg={**self.OWN, "compaction": "api"})
+        self.turn(a, "first " + self.BIG)
+        self.fake.script = [reply(text("two"))]
+        self.turn(a, "second")
+        self.assertEqual(len(self.fake.requests), 2)
+        self.assertEqual(self.fake.requests[1]["messages"][0]["content"], "first " + self.BIG)
+        self.assertIsNone(a.summary)
 
 
 if __name__ == "__main__":
