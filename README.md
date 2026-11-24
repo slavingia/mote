@@ -1,9 +1,9 @@
 # mote
 
 A small single agent that is careful with tokens. One model, one loop, four tools,
-and a home directory under git that holds everything it knows about itself.
+and a home directory of plain files that holds everything it knows about itself.
 
-About 2,600 lines of Python in 13 files. No dependencies: only the standard library.
+About 3,000 lines of Python in 15 files. No dependencies: only the standard library.
 
 ## How it differs from Hermes
 
@@ -12,23 +12,24 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 
 | | Hermes | mote |
 |---|---|---|
-| Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,600 lines in 13 files |
+| Size | Hundreds of files; the CLI alone is 16,000 lines | About 3,000 lines in 15 files |
 | Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
-| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 2.1K tokens; about 8K with 103 skills listed |
+| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 2.5K tokens; about 8K with 103 skills listed |
 | Agents | Subagents and delegation | One agent, one conversation |
 | MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
 | Skills | Loaded whole on every use, however large they have grown | Any length, read in pieces: at most 8,000 chars per read, with `mote recall` to find the section |
-| Self-improvement | Skill and memory updates | The same, plus every change is a git commit you can read and undo |
-| State | SQLite database, config and backups spread over the home | Plain files in one git repo; transcripts as JSONL |
+| Self-improvement | Skill and memory updates | The same. With `mote git`, every change is also a git commit you can read and undo |
+| State | SQLite database, config and backups spread over the home | Plain files in one folder; transcripts as JSONL. Git if you ask for it |
 | Approvals | Dangerous-command prompts | Per-role rule files: allow, ask, deny; once, always, never. With nobody there, nothing waits: the action is refused and written down as a problem |
 | Secrets | `.env` and external vaults | A `.env` beside the skill that uses it; the folder you may read is the secret you hold; values never shown to the model |
 | Context growth | Its own compressor with a helper model | Its own summary, asked for on the cached conversation (the default), or the API's built-in compaction |
 | Models | Many providers | Claude through the Anthropic API or Vertex, or any server with the OpenAI chat completions API |
-| Unfinished work | Kanban and scheduled jobs | A `problems/` folder: one file for each thing it could not finish |
-| Clients | A gateway for many platforms | `mote --json`: prompts in and events out, as JSON lines |
+| Unfinished work | Kanban | A `problems/` folder: one file for each thing it could not finish |
+| Work at a time | A cron tool, with a scheduler that is always up | A calendar: one file for each event. `mote calendar run` runs what is due and exits |
+| Clients | A gateway for many platforms | `mote --json`: prompts in and events out, as JSON lines. `mote serve`: the Claude and OpenAI APIs, with the agent behind them |
 
-What mote does not have: a messaging gateway (Telegram, Slack and so on), scheduled jobs,
-subagents, a browser tool, voice or image generation.
+What mote does not have: a messaging gateway (Telegram, Slack and so on), a scheduler that is
+always up, subagents, a browser that clicks, voice or image generation.
 For anything of that kind it expects a connector or a shell command.
 
 The token figures are measurements from one real Hermes install running Claude Opus 5.5,
@@ -37,8 +38,8 @@ not general claims.
 ## Benchmark against Hermes
 
 These numbers are from the mote of 2026-11-23 (commit `e891be5`) and have not been run again.
-Since then the fixed prefix grew from 1.7K to about 2.1K tokens (problems, `mote fetch`, parallel
-calls), and own compaction became the default. To run it yourself, on real Gumroad tasks that
+Since then the fixed prefix grew from 1.7K to about 2.5K tokens (problems, `mote fetch`, parallel
+calls, the calendar, the starting body), and own compaction became the default. To run it yourself, on real Gumroad tasks that
 anyone can clone, see [benchmarks/](benchmarks/README.md).
 
 Six real requests taken from one team's Hermes history, each run once on Hermes and once
@@ -86,9 +87,12 @@ Read these with care:
 mote                      chat
 mote "do this"            one prompt, then exit (piped stdin is appended)
 mote -c                   continue the last session
-mote log | diff | undo    see and revert what the agent changed about itself
+mote calendar             past and next events; `mote calendar run` runs the ones that are due
+mote serve [port]         the agent behind the Claude and OpenAI APIs
+mote git                  put the home under git; then log | diff | undo show and revert its changes
 mote rules [role]         permission rules, and requests waiting for approval
 mote fetch <url>          a web page as plain text (standard library only; asks first by default)
+mote shot <url> [file]    a web page as a picture, made by the Chrome on the machine
 mote recall <words>       best-matching sections of memory, skills and problems
 mote secret [folder NAME] list secrets by folder, or store one without the model seeing it
 mote mcp [server [tool [json]]]   list or call connectors without the model
@@ -103,21 +107,105 @@ the program. It cannot hold where the text does not: `x=sudo; $x ls` and `python
 
 ```
 SOUL.md                 who it is and how it talks
-MEMORY.md               durable facts, any length; the top 4,000 chars ride in every request
+BODY.md                 its memory: durable facts, any length; the top 4,000 chars ride in every request
 skills/<name>/          what it knows about one subject, any length; SKILL.md is the way in
 skills/<name>/.env      the secrets for that subject (never in git, never shown to the model)
 problems/<name>.md      work it could not finish, one file each
+calendar/<name>.md      what it does at a time, one file each
 connectors/<name>.py    MCP servers it can call
 mcp.json                other MCP servers (same shape as Claude Desktop's file)
 permissions/<role>.rules
 config.json
-sessions/               transcripts, one JSONL per session (not in git)
+sessions/               transcripts, one JSONL per session (never in git)
 ```
 
-It is a git repo. After every turn the harness commits whatever changed, with your
-prompt as the commit message. `mote log` is the history of the agent changing itself;
-`mote undo` takes back the last change with a new commit, so nothing is lost; run it
-again to step further back.
+### `SOUL.md` and `BODY.md`
+
+The soul is what you give the agent. The body is what the agent makes of its life: the store
+of its memories, which it writes by itself. Both files are in the prompt of every request.
+They are two files because two different writers own them.
+
+| | `SOUL.md` | `BODY.md` |
+|---|---|---|
+| What it holds | Who the agent is and how it talks | The agent's memory: what it has learned about you and your setup |
+| Who writes it | You, with the agent. It changes the file only when you ask | The agent, by itself, whenever it learns a fact or finds one that is stale |
+| How often it changes | Almost never | All the time |
+| How much is in the prompt | All of it, so keep it short | The first 4,000 chars (`body_in_prompt`); `mote recall` finds the rest |
+| Example | "Be direct. No emoji. Answer in English." | "The user deploys with `make ship`. Staging is on Fly." |
+
+The reason for the split: after a long turn the agent looks back and rewrites its body. With
+one file, that step could rewrite the agent's voice by accident. With two, the file that the
+agent edits all the time is not the file that says who it is.
+
+A new home does not start with an empty body. It gets a copy of [`mote/BODY.md`](mote/BODY.md)
+from this repo: what every mote knows about itself, such as its own commands. That file changes
+with the code, and a test fails when a command is missing from it. From the first turn on, the
+copy in the home belongs to the agent.
+
+A rule of thumb: if you would be surprised that the agent changed it by itself, it belongs in
+`SOUL.md`. `BODY.md` was `MEMORY.md` before; mote renames the file of an older home at the next
+start, and still reads `memory_in_prompt` from an older `config.json`. To make that a hard rule and not only an instruction, add
+`ask edit ~/.mote/SOUL.md` to the rules file.
+
+A new home is plain files, with no git. `mote git` puts it under git. From then on the harness
+commits whatever changed after every turn, with your prompt as the commit message. `mote log` is
+the history of the agent changing itself; `mote undo` takes back the last change with a new
+commit, so nothing is lost; run it again to step further back. To stop, delete the home's `.git`.
+A home that was under git before this default stays under git.
+
+A commit costs about 30 ms per turn (measured on a home with 735 skills and 1,470 scripts).
+The cost that matters is another one: a commit takes every change in the home. When runs
+overlap, one run's commit holds the files of the others, so `mote log` names the wrong run and
+`mote undo` takes back the work of several. Use git for a home with one run at a time.
+
+## Calendar
+
+What the agent does at a time is an event: one file in `calendar/`. The agent writes these files
+itself when you ask for a reminder or for work on a schedule.
+
+```
+---
+when: 0 9 * * 1-5
+run: ./scripts/open-orders.sh
+to: https://team.example/v1/chat/completions
+model: claude-sonnet-5-5
+---
+Say which of these orders need a person today. Answer [SILENT] if none does.
+```
+
+- `when` is five cron fields, or `every 15m` (also `h` and `d`), or one date and time
+  (`2026-12-01 09:00`). Times are local time.
+- `run` is a shell command, started in the home under the permission rules of the role. With no
+  prompt below it, no model is called and no token is spent.
+- The prompt is a normal new session. With `run`, it gets the command's output, and no output
+  means there is nothing to do: the model is not called.
+- `to` is the URL that gets what the event said. `to` in `config.json` is the default for all
+  events. `fail` is the URL for a failure; without it, a failure goes to `to`.
+- An event with nothing to say sends nothing: no output, or an answer with `[SILENT]` in it.
+- Each other key is a text setting of `config.json` for this event only: `model`, `provider`,
+  `base_url`, `effort`.
+
+`mote calendar run` runs the events that are due, one after another, and exits. mote has no
+process that is always up: cron, launchd or a client calls this command each minute.
+
+```
+* * * * *  mote calendar run
+```
+
+Two calls at the same time never start one event twice, and an event that is still running does
+not hold back the next call. Times missed while nothing called the command are one run, not many.
+An event counts from its last start, or from the last change of its file if that is later.
+
+`mote calendar` shows the past (the last events that ran, with what they said) and the next
+time of each event. The past is in `sessions/calendar.jsonl`, one line for each run.
+
+The result goes out as one user message, in the body of an OpenAI chat completions request, or
+of a Claude request if the URL ends in `/messages`. So the receiver can be anything that reads
+one of those, and `mote serve` is one. If `calendar/.env` holds `KEY`
+(`mote secret calendar KEY`), it is sent as the API key. A redirect is never followed.
+
+An event runs with the role given to `mote calendar run [role]`, by default `owner`. So a role
+that may edit `calendar/` can do what that role can.
 
 ## Self-improvement
 
@@ -131,7 +219,7 @@ recalled at once: any single read returns at most 8,000 chars and says how much 
 there is, and the agent is told to read a skill's opening and then fetch the part it
 needs with `mote recall <words>`, which returns the best-matching sections (cut at
 Markdown headings) across memory and skills. It is plain word matching over the files:
-no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `MEMORY.md` is always in mind, the rest
+no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `BODY.md` is always in mind, the rest
 is searched. Cost follows what is recalled, not what is known.
 
 A skill that is rarely needed can say `listed: false` in its frontmatter. It stays on disk
@@ -157,6 +245,34 @@ out  {"type": "turn_end", "ok": true, "usage": {...}, "context": 18250, "problem
 Nothing waits for an answer. An action that needs approval is refused and written to
 `problems/`, and each `turn_end` names the open problems, so the client can show them.
 
+`mote serve [[host:]port [role]]` puts the agent behind the API that it uses itself. It answers
+`POST /v1/messages` as Claude does and `POST /v1/chat/completions` as OpenAI does, so a client of
+either API can talk to the agent with a changed base URL.
+
+```
+MOTE_KEY=<16 characters or more> mote serve          # http://127.0.0.1:8642/v1
+curl localhost:8642/v1/chat/completions -H "Authorization: Bearer $MOTE_KEY" \
+  -d '{"user": "ada", "messages": [{"role": "user", "content": "what is open?"}]}'
+```
+
+- The last user message is the prompt, and the answer of the turn is the reply.
+- The agent keeps its own history. Requests with the same `user` (OpenAI) or `metadata.user_id`
+  (Claude) are one session. A request with neither is a new session. Earlier messages, the system
+  prompt, the model and the tools of a request are not read.
+- Every request needs the key, as `Authorization: Bearer` or `x-api-key`. With no `MOTE_KEY` the
+  server does not start. The key is never given to shell commands.
+- One request runs at a time and nothing streams: `"stream": true` is refused.
+  `mote --json` is the way to follow a turn while it runs.
+
+## Web pages
+
+`mote fetch <url>` prints a page as plain text. `mote shot <url> [file]` writes a picture of it
+(1280 pixels wide, the first 2000 down) and prints the path; the `read` tool then shows the
+picture to the model. It runs the Chrome or Chromium on the machine, once, with no window;
+`MOTE_CHROME` names another command. Both are shell commands and not tools, so they cost no
+tokens until they are used, and the `bash` rules decide whether they may run. There is no tool
+that clicks or types in a page: that belongs to a connector or to the client.
+
 ## Problems
 
 Skills hold what was solved. `problems/` holds what was not. When a turn ends with part of
@@ -172,7 +288,7 @@ A secret lives in the folder of the knowledge that uses it, and being allowed to
 that folder is what grants it. There is no separate vault and no separate access list.
 
 ```
-~/.mote/.env                      held by any role that may read MEMORY.md
+~/.mote/.env                      held by any role that may read BODY.md
 ~/.mote/skills/github/.env        held by any role that may read skills/github/
 ~/.mote/skills/github/admin/.env  a higher tier, for roles that may read admin/ too
 ~/.mote/connectors/github.env     handed to the server `github` when it starts, and to nothing else
@@ -273,7 +389,7 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 
 ## Where the tokens go
 
-- Fixed prefix (prompt plus tools) is about 2.1K tokens with an empty home. Each listed skill adds its
+- Fixed prefix (prompt plus tools) is about 2.5K tokens with a new home; about 320 of them are the starting `BODY.md`. Each listed skill adds its
   name and up to 140 chars of its description, about 55 tokens at most.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
@@ -288,8 +404,9 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 
 `~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `request`, `prices`, `vertex_project`,
 `vertex_region`, `model`, `effort`, `fallback_model` (retry there if the main model
-declines a request), `max_tokens`, `compact_at`, `compaction` (`own` or `api`), `keep_recent`, `memory_in_prompt`, `output_cap`,
-`parallel` (`false` runs the tool calls of one reply in the order written, not at the same time), `learn_after`.
+declines a request), `max_tokens`, `compact_at`, `compaction` (`own` or `api`), `keep_recent`, `body_in_prompt`, `output_cap`,
+`parallel` (`false` runs the tool calls of one reply in the order written, not at the same time), `learn_after`,
+`to` (the URL that gets what a calendar event said).
 
 ### Other models
 
@@ -316,4 +433,5 @@ metadata server of a Google Cloud machine. A user login works; other credential 
 `tests/test_replay.py` runs the whole loop against `tests/fake.py`, a provider that plays back scripted replies.
 `tests/test_anthropic.py` checks that provider's request, stream reading, retries and fallback against recorded
 event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
-written by hand. 166 tests, about 18 seconds.
+written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, `mote shot` and a home with no git.
+188 tests, about 18 seconds.

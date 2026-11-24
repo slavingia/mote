@@ -14,6 +14,7 @@ os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
 from mote import home, mcp, perms, secrets, tools  # noqa: E402
 
 home.init()
+home.track()
 perms.init()
 CFG = home.config()
 
@@ -61,12 +62,12 @@ class Tools(unittest.TestCase):
         out, _ = tools.run("read", {"path": str(skill)}, c)
         self.assertLess(len(out), 9000)
         self.assertIn("of 20004]", out)
-        (home.HOME / "MEMORY.md").write_text("top fact\n" + "x" * 50000)
+        (home.HOME / "BODY.md").write_text("top fact\n" + "x" * 50000)
         prompt = home.system_prompt(CFG, "/tmp", [])
         self.assertLess(len(prompt), 12000)
         self.assertIn("top fact", prompt)
-        self.assertIn("more chars in MEMORY.md", prompt)
-        (home.HOME / "MEMORY.md").write_text("")
+        self.assertIn("more chars in BODY.md", prompt)
+        (home.HOME / "BODY.md").write_text("")
         skill.unlink()
 
     def test_image_read(self):
@@ -461,7 +462,7 @@ class AuditRegressions(unittest.TestCase):
         self.assertTrue(tools.run("read", {"path": "bad.png"}, c)[1])
 
     def test_undo_steps_back_and_skips_setup(self):
-        mem = home.HOME / "MEMORY.md"
+        mem = home.HOME / "BODY.md"
         for v in ("v1", "v2", "v3"):
             mem.write_text(v)
             home.commit(f"set {v}")
@@ -525,7 +526,7 @@ class Home(unittest.TestCase):
         skill = home.HOME / "skills/deploy/SKILL.md"
         skill.parent.mkdir(parents=True, exist_ok=True)
         skill.write_text("---\nname: deploy\ndescription: Ship the app to testers.\n---\nsteps")
-        (home.HOME / "MEMORY.md").write_text("User prefers tabs.")
+        (home.HOME / "BODY.md").write_text("User prefers tabs.")
         home.commit("other tests")
         skill.write_text(skill.read_text() + "\n")
         self.assertEqual(home.commit("learned"), ["skills/deploy/SKILL.md"])

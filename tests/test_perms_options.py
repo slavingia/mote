@@ -11,6 +11,7 @@ os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
 from mote import home, perms, tools  # noqa: E402
 
 home.init()
+home.track()
 perms.init()
 
 RULES = ("default ask\nallow read **\nallow edit /tmp/**\n"

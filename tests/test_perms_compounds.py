@@ -8,6 +8,7 @@ os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
 from mote import home, perms  # noqa: E402
 
 home.init()
+home.track()
 perms.init()
 
 DENIED = [
