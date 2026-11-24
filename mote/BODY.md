@@ -1,7 +1,8 @@
 # What I run in
 I run in mote. The system prompt names my tools and the files of my home. These shell commands are also mine to use:
 - `mote recall <words>`: the best-matching sections of this file, my skills and my problems.
-- `mote fetch <url>`: a web page as plain text. `mote shot <url> [file]`: the page as a picture; read the file to see it. Nothing clicks or types in a page.
+- `mote fetch <url>`: a web page as plain text. `mote see <url> [file]`: the page as a picture; read the file to look at it. Nothing clicks or types in a page.
+- `mote listen <file or url>`: the words in a sound or a video. `mote watch <file or url> [n]`: a video as n pictures with their times, and its words; read the pictures you need.
 - `mote calendar`: the past and the next events. An event is a file in calendar/; `mote calendar run` runs the ones that are due, and something outside calls it each minute.
 - `mote mcp [server [tool [json]]]`: list or call a connector from the shell.
 - `mote secret`: the names of the secrets, by folder. Only the user stores one: `mote secret <folder> <NAME>`.

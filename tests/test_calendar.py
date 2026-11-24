@@ -1,4 +1,4 @@
-"""The calendar, `mote serve`, `mote shot` and a home with no git. Offline: no model calls."""
+"""The calendar, `mote serve`, `mote see` and a home with no git. Offline: no model calls."""
 import json
 import os
 import shutil
@@ -17,7 +17,7 @@ os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
 
 from mote import calendar, home, serve  # noqa: E402
 from mote.calendar import following  # noqa: E402
-from mote.fetch import CHROMES, shot  # noqa: E402
+from mote.senses import CHROMES, see  # noqa: E402
 from fake import FakeProvider, reply, text  # noqa: E402
 
 home.init()
@@ -319,7 +319,7 @@ class Shot(unittest.TestCase):
         server = HTTPServer(("127.0.0.1", 0), Page)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            path = shot(f"http://127.0.0.1:{server.server_address[1]}/", os.path.join(tempfile.mkdtemp(), "a/page.png"))
+            path = see(f"http://127.0.0.1:{server.server_address[1]}/", os.path.join(tempfile.mkdtemp(), "a/page.png"))
         finally:
             server.shutdown()
             server.server_close()
@@ -457,3 +457,65 @@ class Models(unittest.TestCase):
         code = calendar.run_due(at("2026-11-24 10:01"), FakeProvider([]), lambda *a: None, lines.append)
         self.assertEqual(code, 1)
         self.assertIn("typo  failed  LookupError: no model 'deepsek'", lines[-1])
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "no ffmpeg on this machine")
+class Senses(unittest.TestCase):
+    """Real ffmpeg, and a stand-in for whisper.cpp that says how long the sound it got is."""
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.mkdtemp()
+        cls.video, cls.silent = os.path.join(cls.dir, "clip.mp4"), os.path.join(cls.dir, "silent.mp4")
+        make = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=4:size=1600x900:rate=10"]
+        subprocess.run([*make, "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-shortest", cls.video], check=True)
+        subprocess.run([*make, cls.silent], check=True)
+        cls.whisper = os.path.join(cls.dir, "whisper cli")  # a path with a space in it
+        Path(cls.whisper).write_text('#!/bin/sh\n[ "$1" = -m ] && [ "$3 $4 $5" = "-nt -np -f" ] || exit 2\n'
+                                     'echo "  hello   from"; echo "$2 $(ffprobe -v error -show_entries '
+                                     'stream=sample_rate,channels -of csv=p=0 "$6")"\n')
+        os.chmod(cls.whisper, 0o755)
+        cls.command = f"'{cls.whisper}' -m base.en"
+
+    def test_listen_gives_whisper_a_16k_mono_sound_and_returns_its_words(self):
+        from mote.senses import listen
+        out = tempfile.mkdtemp()
+        self.assertEqual(listen(self.video, self.command, out), "hello from base.en 16000,1")
+        self.assertEqual(os.listdir(out), [])  # the sound it made is gone
+        for source, command, why in ((self.video, "", "whisper"), ("/no/such.mp3", self.command, "no file"),
+                                     ("concat:a|b", self.command, "no file"), (self.silent, self.command, "")):
+            with self.assertRaises(RuntimeError, msg=source) as e:
+                listen(source, command, out)
+            self.assertIn(why, str(e.exception))
+
+    def test_watch_gives_pictures_with_times_and_the_words(self):
+        from mote.senses import watch
+        out = tempfile.mkdtemp()
+        text = watch(self.video, self.command, out, "4")
+        lines = text.splitlines()
+        self.assertEqual(lines[0], "4 pictures of 4 seconds. Read a file to look at it.")
+        self.assertEqual([line.split("  ")[1] for line in lines[1:5]], ["0:00", "0:01", "0:02", "0:03"])  # the middle of each second: 0.5, 1.5, 2.5, 3.5
+        for line in lines[1:5]:
+            data = Path(line.split("  ")[0]).read_bytes()
+            self.assertEqual(data[:2], b"\xff\xd8")  # a JPEG, which the read tool shows
+        self.assertTrue(text.endswith("# sound\nhello from base.en 16000,1"))
+        width = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width", "-of", "csv=p=0",
+                                lines[1].split("  ")[0]], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(width, "1024")
+        quiet = watch(self.silent, "", out)
+        self.assertIn("8 pictures", quiet)
+        self.assertIn("# sound\n(no words: set \"whisper\"", quiet)
+
+    def test_the_commands(self):
+        fresh = os.path.join(tempfile.mkdtemp(), "home")
+        env = {**os.environ, "MOTE_HOME": fresh}
+        mote = lambda *args: subprocess.run([sys.executable, "-m", "mote.cli", *args], capture_output=True, text=True, env=env)
+        self.assertIn("set \"whisper\" in config.json", mote("listen", self.video).stderr)
+        Path(fresh, "config.json").write_text(json.dumps({"whisper": self.command}))
+        self.assertEqual(mote("listen", self.video).stdout.strip(), "hello from base.en 16000,1")
+        seen = mote("watch", self.video, "2")
+        self.assertEqual(seen.returncode, 0, seen.stderr)
+        self.assertIn(os.path.join(fresh, "spill", "watch-"), seen.stdout)
+        from mote import cli
+        self.assertFalse(cli.is_command(["listen", "to", "me"]))
+        self.assertFalse(cli.is_command(["watch", "the", "door"]))
+        self.assertFalse(cli.is_command(["listen", "carefully"]))

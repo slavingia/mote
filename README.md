@@ -3,7 +3,7 @@
 A small single agent that is careful with tokens. One model, one loop, four tools,
 and a home directory of plain files that holds everything it knows about itself.
 
-About 2,400 lines of Python in 14 files. No dependencies: only the standard library.
+About 2,500 lines of Python in 15 files. No dependencies: only the standard library.
 
 ## How it differs from Hermes
 
@@ -12,7 +12,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 
 | | Hermes | mote |
 |---|---|---|
-| Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,400 lines in 14 files |
+| Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,500 lines in 15 files |
 | Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
 | Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 2.4K tokens; about 8K with 103 skills listed |
 | Agents | Subagents and delegation | One agent, one conversation |
@@ -29,7 +29,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 | Clients | A gateway for many platforms | `mote --json`: prompts in and events out, as JSON lines. `mote serve`: the Claude and OpenAI APIs, with the agent behind them |
 
 What mote does not have: a messaging gateway (Telegram, Slack and so on), a scheduler that is
-always up, subagents, a browser that clicks, voice or image generation.
+always up, subagents, a browser that clicks, a voice of its own or image generation.
 For anything of that kind it expects a connector or a shell command.
 
 The token figures are measurements from one real Hermes install running Claude Opus 5.5,
@@ -91,7 +91,9 @@ mote calendar             past and next events; `mote calendar run` runs the one
 mote serve [port]         the agent behind the Claude and OpenAI APIs
 mote git                  put the home under git; then log | diff | undo show and revert its changes
 mote fetch <url>          a web page as plain text (standard library only)
-mote shot <url> [file]    a web page as a picture, made by the Chrome on the machine
+mote see <url> [file]     a web page as a picture, made by the Chrome on the machine
+mote listen <file|url>    the words in a sound or a video, by the whisper.cpp on the machine
+mote watch <file|url> [n] a video as n pictures and the words of its sound, by ffmpeg
 mote recall <words>       best-matching sections of memory, skills and problems
 mote secret [folder NAME] list secrets by folder, or store one without the model seeing it
 mote mcp [server [tool [json]]]   list or call connectors without the model
@@ -263,14 +265,33 @@ curl localhost:8642/v1/chat/completions -H "Authorization: Bearer $MOTE_KEY" \
   server does not start. The key is never given to shell commands.
 - One request runs at a time. A second one waits.
 
-## Web pages
+## Senses
 
-`mote fetch <url>` prints a page as plain text. `mote shot <url> [file]` writes a picture of it
-(1280 pixels wide, the first 2000 down) and prints the path; the `read` tool then shows the
-picture to the model. It runs the Chrome or Chromium on the machine, once, with no window;
-`MOTE_CHROME` names another command. Both are shell commands and not tools, so they cost no
-tokens until they are used. There is no tool
-that clicks or types in a page: that belongs to a connector or to the client.
+What the agent takes in besides text. Each sense is a shell command and not a tool, so it costs
+no tokens until it is used. Each runs a program that is already on the machine, so nothing goes
+to another service and mote still installs nothing.
+
+```
+mote fetch <url>              read    a web page as plain text
+mote see <url> [file]         see     a web page as a picture
+mote listen <file|url>        listen  the words in a sound or a video
+mote watch <file|url> [n]     watch   a video as n pictures with their times, and the words of its sound
+```
+
+- **See** runs the Chrome or Chromium on the machine, once, with no window (`MOTE_CHROME` names
+  another command). The picture is 1280 pixels wide, the first 2000 down. It prints the path, and
+  the `read` tool shows the picture to the model. A picture that is already a file needs no
+  command: the `read` tool shows it.
+- **Listen** needs [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and ffmpeg. Set
+  `whisper` in `config.json` to the command with its model:
+  `"whisper": "whisper-cli -m ~/models/ggml-base.en.bin"`. ffmpeg first makes the 16 kHz sound
+  that whisper.cpp reads, so any format that ffmpeg knows works, and so does the sound of a video.
+- **Watch** needs ffmpeg. It writes n pictures (8 if you give no number, 60 at most, 1024 pixels
+  wide at most) spread over the length of the video, and prints each path with its time. Then it
+  prints the words of the sound, if `whisper` is set. The model reads only the pictures it needs.
+- A source is a file that exists or a web address. Nothing else reaches ffmpeg.
+
+There is no tool that clicks or types in a page: that belongs to a connector or to the client.
 
 ## Problems
 
@@ -379,6 +400,7 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 `vertex_region`, `model`, `effort`, `fallback_model` (retry there if the main model
 declines a request), `max_tokens`, `compact_at`, `compaction` (`own` or `api`), `keep_recent`, `body_in_prompt`, `output_cap`,
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time), `learn_after`,
+`whisper` (the command of whisper.cpp, for `mote listen`),
 `to` (the URL that gets what a calendar event said).
 
 ### Other models
@@ -436,5 +458,5 @@ metadata server of a Google Cloud machine. A user login works; other credential 
 `tests/test_replay.py` runs the whole loop against `tests/fake.py`, a provider that plays back scripted replies.
 `tests/test_anthropic.py` checks that provider's request, stream reading, retries and fallback against recorded
 event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
-written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, `mote shot` and a home with no git.
-149 tests, about 16 seconds. One of them fails when mote grows past 2,700 lines.
+written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, the senses and a home with no git.
+152 tests, about 20 seconds. One of them fails when mote grows past 2,700 lines.
