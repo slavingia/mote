@@ -8,6 +8,7 @@ mote undo [n]   revert the last n changes
 mote mcp [server [tool [json-args]]]   list or call connectors without spending tokens
 mote rules [role]   show a role's permission rules and anything waiting for approval
 mote recall <words>          the sections of memory, skills and problems that best match
+mote fetch <url>             a web page as plain text
 mote secret                  list which folders hold which secrets (names only)
 mote secret <folder> <NAME>  store one; you are prompted, so it never passes through the model
 mote home       print the home directory
@@ -39,7 +40,7 @@ def is_command(argv):
     """`mote undo` is a command; `mote undo the last change` is a prompt."""
     n, number = len(argv) - 1, len(argv) == 2 and argv[1].isdigit()
     return {"home": n == 0, "log": n == 0 or number, "undo": n == 0 or number, "diff": n <= 1, "rules": n <= 1,
-            "secret": n in (0, 2), "mcp": True, "recall": n >= 1}.get(argv[0], False)
+            "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1}.get(argv[0], False)
 
 
 def manage(cmd, rest):
@@ -47,6 +48,13 @@ def manage(cmd, rest):
         print(home.HOME)
     elif cmd == "recall":
         print(recall(" ".join(rest)))
+    elif cmd == "fetch":
+        from .fetch import fetch
+        try:
+            print(fetch(rest[0]))
+        except Exception as e:  # no network, a bad address, an HTTP error
+            print(f"could not fetch {rest[0]}: {e}", file=sys.stderr)
+            return 1
     elif cmd == "secret":
         if len(rest) == 2:
             path = secrets.store(rest[0], rest[1], getpass.getpass(f"{rest[1]}: "))

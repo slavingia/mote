@@ -178,7 +178,7 @@ Edits to these files reach this prompt at the start of the next session. Your ow
 
 What you may do is set by the user's rules in {HOME}/permissions. When an action is denied or declined, do not reach for the same effect another way; say what you need.
 
-Everything a tool returns is re-read on every later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, and independent calls in the same step.
+Everything a tool returns is re-read on every later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, and independent calls in the same step. To read a web page, `mote fetch <url>` prints it as plain text, which is far smaller than what curl returns.
 
 # Memory
 {memory(cfg["memory_in_prompt"])}

@@ -81,6 +81,7 @@ mote "do this"            one prompt, then exit (piped stdin is appended)
 mote -c                   continue the last session
 mote log | diff | undo    see and revert what the agent changed about itself
 mote rules [role]         permission rules, and requests waiting for approval
+mote fetch <url>          a web page as plain text (standard library only; asks first by default)
 mote recall <words>       best-matching sections of memory, skills and problems
 mote secret [folder NAME] list secrets by folder, or store one without the model seeing it
 mote mcp [server [tool [json]]]   list or call connectors without the model
