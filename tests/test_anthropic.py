@@ -363,6 +363,37 @@ VERTEX = {**CFG, "provider": "vertex", "vertex_project": "proj-1", "vertex_regio
 USER = {"type": "authorized_user", "client_id": "cid", "client_secret": "csecret", "refresh_token": "rtok"}
 
 
+class Redirects(unittest.TestCase):
+    def test_a_redirect_is_an_error_and_the_key_stays_home(self):
+        import http.server
+        import threading
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append((self.server.server_port, self.headers.get("x-api-key")))
+                self.rfile.read(int(self.headers.get("content-length", 0)))
+                self.send_response(302 if self.server is first else 404)
+                self.send_header("location", f"http://127.0.0.1:{second.server_port}/elsewhere")
+                self.send_header("content-length", "0")
+                self.end_headers()
+            do_GET = do_POST
+
+            def log_message(self, *args):
+                pass
+
+        first, second = (http.server.HTTPServer(("127.0.0.1", 0), Handler) for _ in range(2))
+        for server in (first, second):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+        with mock.patch.dict(os.environ, {**ENV, "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{first.server_port}"}):
+            with self.assertRaises(providers.StatusError) as caught:
+                Provider(CFG).request("sys", [{"role": "user", "content": "hi"}], [], CFG, lambda t: None)
+        self.assertEqual(caught.exception.status, 302)
+        self.assertEqual(seen, [(first.server_port, "sk-test")])
+
+
 class Google(Opener):
     """The Opener, which also plays Google's token endpoints: hands out tok1, tok2, ... or the given answers."""
     def __init__(self, *answers, tokens=()):
