@@ -26,7 +26,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 | Models | Many providers | Claude, through the Anthropic API or Vertex |
 
 What mote does not have: a messaging gateway (Telegram, Slack and so on), scheduled jobs,
-subagents, a browser tool, voice, image generation, or support for other model providers.
+subagents, a browser tool, voice or image generation.
 For anything of that kind it expects a connector or a shell command.
 
 The token figures are measurements from one real Hermes install running Claude Opus 5.5,
@@ -278,10 +278,18 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 
 ## Config
 
-`~/.mote/config.json`: `provider` (`anthropic` or `vertex`), `vertex_project`,
+`~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `vertex_project`,
 `vertex_region`, `model`, `effort`, `fallback_model` (retry there if the main model
 declines a request), `max_tokens`, `compact_at`, `compaction` (`own` or `api`), `keep_recent`, `memory_in_prompt`, `output_cap`,
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time), `learn_after`.
+
+### Other models
+
+`"provider": "openai"` talks to any server with the OpenAI chat completions API: OpenAI itself
+(`OPENAI_API_KEY`), or a local or hosted server named in `base_url`, such as
+`http://localhost:11434/v1`. Set `model` to a name that server knows. Compaction must be
+`own`, which is the default. mote sends no `max_tokens` and no effort to these servers, and
+it prints no cost for a model whose prices it does not know.
 
 ## Development
 

@@ -52,9 +52,14 @@ class Unreachable(ProviderError):
 
 
 def get(cfg):
+    if cfg["provider"] == "openai":  # any server with the chat completions API
+        if cfg["compaction"] != "own":
+            raise SystemExit("mote: the \"api\" compaction is Claude only; set \"compaction\" to \"own\" in config.json")
+        from .openai import Provider
+        return Provider(cfg)
     if cfg["provider"] not in ("anthropic", "vertex"):  # never fall back to the direct API in silence
         raise SystemExit(f"mote: provider {cfg['provider']!r} is not supported; "
-                         "set \"provider\" to \"anthropic\" or \"vertex\" in config.json")
+                         "set \"provider\" to \"anthropic\", \"vertex\" or \"openai\" in config.json")
     if cfg["provider"] == "vertex" and not cfg["vertex_project"]:
         raise SystemExit("mote: Vertex needs \"vertex_project\" in config.json")
     from .anthropic import Provider

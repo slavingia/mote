@@ -12,7 +12,8 @@ HOME = Path(os.environ.get("MOTE_HOME", "~/.mote")).expanduser().resolve()
 SRC = Path(__file__).resolve().parent.parent
 
 DEFAULTS = {
-    "provider": "anthropic",  # "anthropic" or "vertex"
+    "provider": "anthropic",  # "anthropic", "vertex", or "openai" for any server with the chat completions API
+    "base_url": "",  # "openai" only: the server, up to /v1. Empty means api.openai.com
     "vertex_project": "",
     "vertex_region": "global",
     "model": "claude-opus-5-5",
