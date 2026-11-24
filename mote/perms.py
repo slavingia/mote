@@ -24,6 +24,7 @@ When nobody is there to ask, the action is refused and the rule that would
 allow it is written to permissions/pending.txt; approve by moving the line.
 """
 import fnmatch
+import glob
 import os
 import re
 import sys
@@ -156,9 +157,10 @@ def normalize(segment):
     return " ".join(words)
 
 
-def words(segment):
+def masked_words(segment):
     """The words bash would see, quotes removed. A character bash could still expand
-    ($, {, *, ?, [ outside single quotes) becomes \\0, since its result is unknown here."""
+    ($, {, *, ?, [ outside single quotes) becomes \\0, since its result is unknown here.
+    Unlike words(), which keeps them for expand(), this is for matching options by their text."""
     out, cur, quote, i = [], None, "", 0
     while i < len(segment):
         c = segment[i]
@@ -179,7 +181,7 @@ def words(segment):
 def runs(segment):
     """Does this part carry an option that runs a command or writes a file, or a word
     that could expand into one (`{--pre,x}`, `$'--pre'`, `*` next to a file named --pre)?"""
-    ws = words(normalize(segment))
+    ws = masked_words(normalize(segment))
     opts = OPTIONS.get(ws[0] if ws else "")
     return bool(opts) and any(opts.match(w) or w.startswith("\0") or (w.startswith("-") and "\0" in w)
                               for w in ws[1:])
@@ -209,6 +211,125 @@ def inside(path, folder):
 def in_home_git(path):
     """A .git folder in the home: git runs the commands its config and hooks name."""
     return inside(path, HOME) and bool(GIT.search(str(path)[len(str(HOME)):]))
+
+
+def words(part):
+    """The words bash makes of `part`. A quoted or escaped character is written `\\c`; a `$` in double
+    quotes stays live. None when a quote is left open or for $'...'."""
+    out, cur, quote, i = [], "", "", 0
+    while i < len(part):
+        c, nxt = part[i], part[i + 1:i + 2]
+        if c == "\\" and (not quote or (quote == '"' and nxt in '$`"\\\n')):
+            cur, i = cur + ("" if nxt == "\n" else "\\" + nxt), i + 1
+        elif c == "$" and quote != "'" and nxt == "{" and "}" in part[i:]:
+            cur, i = cur + part[i:part.index("}", i) + 1], part.index("}", i)
+        elif quote == "'" or (quote == '"' and c not in '"$'):
+            quote, cur = ("" if c == quote else quote), cur + ("" if c == quote else c if c.isalnum() or c == "_" else "\\" + c)
+        elif c == "$" and not quote and nxt in ("'", '"'):  # a $ at the end is just a $
+            return None
+        elif c in "'\"":
+            quote = "" if quote else c
+        elif c in " \t\n<>()|;&" and not quote:
+            out, cur = out + [cur] * bool(cur), ""
+        else:
+            cur += c
+        i += 1
+    return None if quote else out + [cur] * bool(cur)
+
+
+def braces(w):
+    """a{b,c}d -> abd acd."""
+    depth, commas, i = 0, [], 0
+    while i < len(w):
+        if w[i] == "\\":
+            i += 1
+        elif w[i] == "{" and w[i - 1:i] != "$":
+            depth, start, commas = depth + 1, (start if depth else i), (commas if depth else [])
+        elif w[i] == "}" and depth:
+            depth -= 1
+            if depth == 0 and commas:
+                cuts = [start, *commas, i]
+                return [x for a, b in zip(cuts, cuts[1:]) for x in braces(w[:start] + w[a + 1:b] + w[i + 1:])]
+        elif w[i] == "," and depth == 1:
+            commas.append(i)
+        i += 1
+    return [w]
+
+
+def expand(w, cwd, env):
+    """What bash passes for one word after braces: ~, $VAR, ${VAR} and globs. None when it can't be known."""
+    head, pat, lit, magic, i = w.split("/")[0], "", "", False, 0
+    if head.startswith("~") and "\\" not in head:
+        lit = env.get("HOME") if head == "~" else cwd if head == "~+" else None if head == "~-" else os.path.expanduser(head)
+        if lit is None:
+            return None
+        pat, i = glob.escape(lit), len(head)
+    while i < len(w):
+        m = re.match(r"\$(?:\{(\w+)\}|(\w+)|[?$!#]|\{#\w+\})", w[i:])  # ${#X} is a length: a number
+        if m:
+            name = m.group(1) or m.group(2)
+            val = "0" if not name else cwd if name == "PWD" and "PWD" in env else env.get(name)
+            if val is None:
+                return None
+            pat, lit, i = pat + glob.escape(val), lit + val, i + m.end()
+            continue
+        if w.startswith("${", i):
+            return None  # ${x:-y} and the like
+        c = w[i + 1:i + 2] if w[i] == "\\" else w[i]
+        magic |= w[i] in "*?["
+        pat, lit, i = pat + (c if w[i] in "*?[" else glob.escape(c)), lit + c, i + 1 + (w[i] == "\\")
+    if magic and cwd is None and not os.path.isabs(pat):
+        return None
+    return (magic and glob.glob(pat, root_dir=cwd)) or [lit]  # a glob that matches nothing is passed as it is
+
+
+def shell_env(cmd):
+    """The variables bash will see. One the command names bare (HOME=x, read HOME) may change, so is unknown."""
+    from . import secrets  # a secret's name is known and its value is no path: `curl -H "Bearer $TOKEN"` must not ask
+    env = {**{n: "_" for f in secrets.files() for n in secrets.parse(f)},
+           **{k: v for k, v in os.environ.items() if k != "OLDPWD"}, "PWD": "", "CDPATH": os.environ.get("CDPATH", "")}
+    return {k: v for k, v in env.items() if not re.search(rf"(?<![$\w{{#]){re.escape(k)}\b", cmd)}
+
+
+def paths(part, cwds, env):
+    """(path, named) for every path `part` can name once bash expands it, against each folder the shell
+    may be in, and whether some word could not be worked out."""
+    ws, out = words(part), []
+    unknown = ws is None
+    ws = ["".join("\\" + c for c in w.strip("'\"")) for w in part.split()] if unknown else ws
+    cmd = next((i for i, w in enumerate(ws) if not re.fullmatch(r"\w+=.*", w) and w not in WRAPPERS), None)
+    if cmd is not None and "/" not in ws[cmd]:
+        ws.pop(cmd)  # found on PATH, not read
+    for w in ws + ["."]:  # "." is the folder itself, which `ls` reads
+        if w.count("{") > 6 or re.search(r"(?<!\\)\{[^{}]*\.\.", w):
+            unknown = True
+            continue
+        for b, cwd in [(b, cwd) for b in braces(w) for cwd in cwds]:
+            got = expand(b, cwd, env)
+            unknown |= got is None
+            for v in {x for r in got or [] for x in (r, r.partition("=")[2], r[2:] if re.match(r"-\w.", r) else "")} - {""}:
+                if cwd or os.path.isabs(os.path.expanduser(v)):  # an option's value is a path too: --file=x, -fx
+                    out.append((resolve(v, cwd or "/"), v.startswith("~") or "/" in v or v.endswith(".env")))
+                else:
+                    unknown = True
+    return out, unknown
+
+
+def moved(part, cwds, env):
+    """The folders the shell may be in after `part`. A cd adds one and keeps the old, since behind
+    | or ( ) or a failed && it does not apply."""
+    ws = words(part) or []
+    while ws and (re.fullmatch(r"\w+=.*", ws[0]) or ws[0] in WRAPPERS):
+        ws.pop(0)
+    if not ws or re.sub(r"\\(.)", r"\1", ws[0]) not in ("cd", "pushd", "popd"):
+        return cwds
+    to = ([w for w in ws[1:] if not re.fullmatch(r"-[LPe@]+", w)] or ["~"])[-1]
+    new = []
+    for cwd in cwds:
+        got = None if ws[0] == "popd" or to == "-" or (env.get("CDPATH") != "" and not re.match(r"\.{0,2}(/|$)", to)) \
+            else expand(braces(to)[0], cwd, env)
+        new.append(resolve(got[0], cwd or "/") if got and len(got) == 1 and (cwd or os.path.isabs(got[0])) else None)
+    return list(dict.fromkeys(cwds + new))
 
 
 class Perms:
@@ -247,25 +368,30 @@ class Perms:
                 verdict, rule = action, pattern
         return verdict, rule
 
-    def _bash(self, target):
+    def _bash(self, target, unknown=False):
         verdict, rule = self._match("bash", target)
         # Allowed by a wildcard rule (not by name, and not by a role whose default is allow): the
         # wildcard can't vouch for a substitution, a write to a file, an option that runs a
-        # command, or a longer program name.
-        if verdict == "allow" and rule not in (None, target) and (
+        # command, a longer program name, or a path it can't work out.
+        if verdict == "allow" and rule not in (None, target) and (unknown or
                 META.search(HARMLESS.sub("", target)) or runs(target) or stretched(rule, target)):
             return "ask"
         return verdict
 
-    def decide(self, tool, target, cwd=None):
+    def decide(self, tool, target, cwd=None, env=None):
+        """For bash, `cwd` may be a list: every folder the shell may be in when this part runs."""
         if tool != "bash":
             return self._match(tool, target)[0]
-        verdict = self._bash(target)
-        stricter = [self._bash(normalize(target))] if normalize(target) != target else []
-        for word in target.split():  # a path in a command answers to the read rules as well
-            word = word.strip("'\"")
-            if word.startswith(("~", "/")) or "/" in word or word.endswith(".env"):
-                stricter.append(self._match("read", resolve(word, cwd or os.getcwd()))[0])
+        found, unknown = paths(target, cwd if isinstance(cwd, list) else [cwd or os.getcwd()],
+                               shell_env(target) if env is None else env)
+        verdict = self._bash(target, unknown)
+        stricter = [self._bash(normalize(target), unknown)] if normalize(target) != target else []
+        # A path in a command answers to the read rules as well, and a folder to the rules for its contents.
+        # A bare word (`status`) may not be a path at all, so only a rule that names it counts, not the default.
+        for path, named in found:
+            for p in (path, path.rstrip("/") + "/"):
+                v, hit = self._match("read", p)
+                stricter += [v] if hit is not None or (named and p == path) else []
         return max([verdict, *stricter], key=RANK.get)
 
     def targets(self, tool, args, cwd):
@@ -287,13 +413,15 @@ class Perms:
             return str(DIR) in text or ((here == HOME or HOME in here.parents) and "permissions" in text) or here == DIR
         return False
 
-    def git_dir(self, tool, target, cwd):
-        """Does this touch a .git folder in the home?"""
+    def git_dir(self, tool, target, cwd, cwds=None, env=None):
+        """Does this touch a .git folder in the home? For bash, `cwds` are the folders an earlier cd may have left."""
         if tool == "edit":
             return in_home_git(target)
         if tool == "bash":
             words = [w.strip("'\"") for w in re.split(r"[\s=]+", target) if w.strip("'\"")]
-            return in_home_git(os.path.realpath(cwd)) or any(in_home_git(resolve(w, cwd)) for w in words)
+            found = paths(target, cwds or [cwd], shell_env(target) if env is None else env)[0]
+            return (in_home_git(os.path.realpath(cwd)) or any(in_home_git(resolve(w, cwd)) for w in words)
+                    or any(in_home_git(p) for p, _ in found))  # as bash expands it: cd, ~, $HOME, globs
         return False
 
     def check(self, tool, args, cwd):
@@ -302,9 +430,13 @@ class Perms:
         targets = self.targets(tool, args, cwd)
         if tool != "bash" and any(c in t for t in targets for c in "\n\r"):
             return False, "Names and paths can't contain line breaks."
-        verdicts = {t: self.decide(tool, t, cwd) for t in targets}
+        verdicts, at, cwds, env = {}, {}, [cwd], shell_env(str(args.get("cmd", ""))) if tool == "bash" else None
+        for t in targets:  # a cd in one part changes what a relative path in the next one means
+            verdicts[t] = max(verdicts.get(t, "allow"), self.decide(tool, t, cwds, env), key=RANK.get)
+            at[t] = at.get(t, []) + cwds
+            cwds = moved(t, cwds, env) if tool == "bash" else cwds
         guarded = [t for t in targets if self.guarded(tool, t, cwd)]
-        git_dir = [t for t in targets if self.git_dir(tool, t, cwd)]
+        git_dir = [t for t in targets if self.git_dir(tool, t, cwd, at[t], env)]
         if tool == "edit" and git_dir:  # whatever the rules file says: an old home has no line for it
             return False, "The home's .git folder belongs to the harness and can't be edited."
         for t in guarded + git_dir:  # the agent may not quietly rewrite its own permissions or git config

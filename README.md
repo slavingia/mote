@@ -179,7 +179,8 @@ allow mcp  servant.read_*
 - `bash` patterns match each part of a command, split on `&& || ; | &`, and every part
   must pass. A part with `$(...)`, backticks or `>` is only covered by a rule that names
   it exactly. A path named in a command must also pass the `read` rules, so
-  `cat ~/.ssh/id_rsa` asks even when `cat *` is allowed. `command sudo`, `/usr/bin/sudo`
+  `cat ~/.ssh/id_rsa` asks even when `cat *` is allowed. Words are read as bash expands them (quotes, `~`, `$VAR`,
+  globs, braces, an earlier `cd`); `cd ~/.ssh` asks too, and a word it can't work out asks. `command sudo`, `/usr/bin/sudo`
   and `FOO=1 sudo` are all still `sudo`. A wildcard rule does not cover an option that runs
   code or writes a file (`rg --pre`, `git diff --output`), or a longer name (`ls*` is not `lsof`).
 - `mcp` patterns match `server.tool`. Starting a server runs code, so listing its tools
