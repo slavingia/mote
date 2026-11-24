@@ -49,6 +49,15 @@ class WildcardOptions(unittest.TestCase):
         self.assertTrue(self.ok("lsof -i"))
         self.assertFalse(self.ok("rg --pre sh x"))
 
+    def test_options_inside_wrappers_and_inner_commands_ask(self):
+        with (perms.DIR / "o.rules").open("a") as f:
+            f.write("allow bash timeout *\nallow bash nice *\nallow bash find *\n")
+        for cmd in ("timeout 5 git diff --output=/tmp/o", "nice -n 5 rg --pre sh x",
+                    "find . -exec rg --pre sh x {} ;", "find . -exec git diff --ext-diff ;"):
+            self.assertFalse(self.ok(cmd), cmd)
+        for cmd in ("timeout 5 git diff", "nice rg x", "find . -exec git log -1 ;"):
+            self.assertTrue(self.ok(cmd), cmd)
+
     def test_read_only_uses_stay_allowed(self):
         for cmd in ("rg pattern", "rg -n 'foo$' src", "rg 'a{1,3}' --pre-glob '*.gz' -g '*.py'", "rg -e -x src/*.py",
                     "rg foo$", "git diff", "git diff --stat HEAD~1", "git diff --no-ext-diff --no-textconv",

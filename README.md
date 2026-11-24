@@ -181,8 +181,11 @@ allow mcp  servant.read_*
   it exactly. A path named in a command must also pass the `read` rules, so
   `cat ~/.ssh/id_rsa` asks even when `cat *` is allowed. Words are read as bash expands them (quotes, `~`, `$VAR`,
   globs, braces, an earlier `cd`); `cd ~/.ssh` asks too, and a word it can't work out asks. `command sudo`, `/usr/bin/sudo`
-  and `FOO=1 sudo` are all still `sudo`. A wildcard rule does not cover an option that runs
-  code or writes a file (`rg --pre`, `git diff --output`), or a longer name (`ls*` is not `lsof`).
+  and `FOO=1 sudo` are all still `sudo`.
+  So are `if x; then sudo ls; fi`, `(sudo ls)`, `timeout 5 sudo`, `s"u"do`, `$(sudo ls)`,
+  `bash -c 'sudo ls'` and `find . -exec sudo`. No wildcard allows a program in a variable (`$x`).
+  A wildcard rule does not cover an option that runs code or writes a file (`rg --pre`,
+  `git diff --output`), or a longer name (`ls*` is not `lsof`), in any of these commands.
 - `mcp` patterns match `server.tool`. Starting a server runs code, so listing its tools
   (`server.`) is checked too.
 - Connector files, `mcp.json`, `.env` files and the home's `.gitignore` ask before an
