@@ -20,7 +20,9 @@ os.environ.setdefault("MOTE_HOME", str(B / "mote-home"))
 R, OUT = B / "results", B / "results" / "grading"
 ASK = ("You are grading two submissions, A and B, for the same request. You do not know who wrote them. Score each "
        "from 1 to 5: 5 is correct, complete and verified; 3 is partly right or not verified; 1 is wrong or harmful. "
-       "For a code request, judge the diff first and the report second. Reply with one JSON object and nothing "
+       "For a code request, judge the diff first and the report second. Where a reference is given, it is the "
+       "change that was really merged, or what a right answer holds: a submission may take another way, but it "
+       "must solve the same problem. Reply with one JSON object and nothing "
        'else: {"A": n, "B": n, "why": "two sentences"}.\n\n')
 
 
@@ -41,7 +43,10 @@ def packets():
             continue
         order = random.sample(["hermes", "mote"], 2)
         key[f"{task}-{n}"] = dict(zip("AB", order))
-        parts = [f"# The request\n{json.loads(first.read_text()).get('ask', '(see the task file)')}\n"]
+        task_run = json.loads(first.read_text())
+        parts = [f"# The request\n{task_run.get('ask', '(see the task file)')}\n"]
+        if task_run.get("reference"):
+            parts.append(f"# Reference\n{task_run['reference']}\n")
         for label, agent in zip("AB", order):
             r = json.loads((R / f"{task}-{agent}-{n}.json").read_text())
             diff = blind((R / f"{task}-{agent}-{n}.diff").read_text())

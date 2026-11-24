@@ -13,7 +13,12 @@ B = Path(__file__).resolve().parent
 sys.path.insert(0, str(B.parent))
 from mote.agent import cost  # noqa: E402
 
-MODEL = json.loads((B / "mote-home" / "config.json").read_text())["model"] if (B / "mote-home").exists() else ""
+CFG = json.loads((B / "mote-home" / "config.json").read_text()) if (B / "mote-home").exists() else {}
+MODEL = CFG.get("model", "")
+
+
+def cost(model, u, prices=None, priced=cost):
+    return priced(model, u, prices or CFG.get("prices"))
 
 
 def spread(values, fmt):

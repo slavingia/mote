@@ -67,6 +67,21 @@ def fixture(files):
     return src
 
 
+def source(task, files):
+    """The repo a task starts from: the sample one, a folder on this machine, or a URL, cloned once."""
+    repo = task["repo"]
+    if repo == "fixture":
+        return fixture(files)
+    if "://" not in repo:
+        return Path(repo).expanduser()
+    cache = B / "work" / "cache" / repo.rstrip("/").split("/")[-1]
+    if not (cache / ".git").exists():
+        print(f"cloning {repo} (once)", flush=True)
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "clone", "-q", repo, str(cache)], check=True)
+    return cache
+
+
 def setup():
     """Give mote the same soul, memory and skills as the Hermes home, in a home of its own."""
     for d in ("tmp", "empty-gh", "work", "results"):
@@ -93,9 +108,9 @@ def prepare(name, task, agent, n, files):
     if not task["repo"]:
         work.mkdir(parents=True)
         return work, None
-    src = fixture(files) if task["repo"] == "fixture" else Path(task["repo"]).expanduser()
+    src = source(task, files)
     before = [f"--before={task['before']}"] if task.get("before") else []
-    sha = sh("git", "-C", str(src), "rev-list", "-1", *before, "main").stdout.strip()
+    sha = sh("git", "-C", str(src), "rev-list", "-1", *before, task.get("base", "main")).stdout.strip()
     sh("git", "clone", "-q", str(src), str(work))
     sh("git", "checkout", "-q", "-b", "bench", sha, cwd=work)
     sh("git", "remote", "remove", "origin", cwd=work)
@@ -103,6 +118,14 @@ def prepare(name, task, agent, n, files):
         for d in found:  # a copy-on-write clone of the installed dependencies, the same for both agents
             sh("cp", "-Rc", str(d), str(work / d.relative_to(src)))
     return work, sha
+
+
+def reference(task, work, sha):
+    """What a right result looks like, for the grader: the change that was really merged, or the answer."""
+    ref = task.get("reference", "")
+    if not (ref and sha and task["kind"] == "code"):
+        return ref
+    return sh("git", "diff", sha, ref, "--", ".", ":(exclude)*.lock", cwd=source(task, {})).stdout[:30000]
 
 
 def hermes_usage(session_id):
@@ -160,12 +183,13 @@ def run(name, task, agent, n, files):
         prompt = CODE.format(ask=task["ask"])
     else:
         prompt = QA.format(where=" You are in a clone of a repository." if task["repo"] else "", ask=task["ask"])
-    effort = os.environ.get("EFFORT")
+    effort, model, provider = (os.environ.get(k) for k in ("EFFORT", "MODEL", "PROVIDER"))
     if agent == "hermes":
         cmd = [os.environ.get("HERMES", "hermes"), "chat", "-Q", "--yolo", *(["--reasoning", effort] if effort else []),
-               "-q", prompt]
+               *(["--provider", provider] if provider else []), *(["-m", model] if model else []), "-q", prompt]
     else:
-        cmd = [sys.executable, "-m", "mote.cli", "--yolo", *(["-e", effort] if effort else []), prompt]
+        cmd = [sys.executable, "-m", "mote.cli", "--yolo", *(["-e", effort] if effort else []),
+               *(["-m", model] if model else []), prompt]
     profile = (B / "sandbox.sb").read_text().replace("<BENCH>", str(B)).replace("<HOME>", str(Path.home())) \
         .replace("<HERMES>", str(HERMES_HOME))
     before = {p.name for p in (MOTE_HOME / "sessions").glob("*.usage")}
@@ -189,7 +213,8 @@ def run(name, task, agent, n, files):
         diff = sh("git", "diff", sha, "--", ".", ":(exclude)**/node_modules", ":(exclude)*.lock",
                   ":(exclude)*.png", cwd=work).stdout
         commits = sh("git", "log", "--oneline", f"{sha}..HEAD", cwd=work).stdout
-    res = dict(task=name, agent=agent, run=n, ask=task["ask"], effort=effort or "default", seconds=round(seconds), exit=code,
+    res = dict(task=name, agent=agent, run=n, ask=task["ask"], effort=effort or "default", model=model or "default",
+               reference=reference(task, work, sha), seconds=round(seconds), exit=code,
                usage=usage, answer=answer, base=sha, commits=commits, stat=stat)
     stem = B / "results" / f"{name}-{agent}-{n}"
     stem.with_suffix(".json").write_text(json.dumps(res, indent=1))
@@ -207,6 +232,9 @@ def main():
     a = p.parse_args()
     module = load_tasks()
     setup()
+    if os.environ.get("PROVIDER"):  # the same provider and model for both agents: PROVIDER=openai MODEL=...
+        path = MOTE_HOME / "config.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "provider": os.environ["PROVIDER"]}, indent=2) + "\n")
     for name in a.tasks or module.TASKS:
         for n in range(1, a.runs + 1):  # the two agents work at the same time; runs and tasks go one after another
             threads = [threading.Thread(target=run, args=(name, module.TASKS[name], agent, n, getattr(module, "FIXTURE", {})))

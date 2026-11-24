@@ -278,7 +278,7 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 
 ## Config
 
-`~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `vertex_project`,
+`~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `request`, `prices`, `vertex_project`,
 `vertex_region`, `model`, `effort`, `fallback_model` (retry there if the main model
 declines a request), `max_tokens`, `compact_at`, `compaction` (`own` or `api`), `keep_recent`, `memory_in_prompt`, `output_cap`,
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time), `learn_after`.
@@ -288,8 +288,9 @@ declines a request), `max_tokens`, `compact_at`, `compaction` (`own` or `api`), 
 `"provider": "openai"` talks to any server with the OpenAI chat completions API: OpenAI itself
 (`OPENAI_API_KEY`), or a local or hosted server named in `base_url`, such as
 `http://localhost:11434/v1`. Set `model` to a name that server knows. Compaction must be
-`own`, which is the default. mote sends no `max_tokens` and no effort to these servers, and
-it prints no cost for a model whose prices it does not know.
+`own`, which is the default. mote sends no `max_tokens` and no effort to these servers by
+default; `request` adds fields to each request, such as `{"reasoning_effort": "medium"}`.
+For the cost line, give `prices` as `[input, output, cached input]` in $ per million tokens.
 
 ## Development
 
