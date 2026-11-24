@@ -27,12 +27,17 @@ STATUS = {"invalid_request_error": 400, "authentication_error": 401, "permission
           "request_too_large": 413, "rate_limit_error": 429, "api_error": 500, "overloaded_error": 529}
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):  # urllib would send the key again, to whatever host a 301 names
+        return None  # the 3xx is then an ordinary status error
+
+
 class Provider:
     name = "anthropic"  # Vertex too: same blocks, same signatures
 
     def __init__(self, cfg, opener=None, sleep=time.sleep):  # tests pass fakes
         self.open = opener or urllib.request.build_opener(
-            urllib.request.HTTPSHandler(context=ssl.create_default_context())).open
+            urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect).open
         self.sleep = sleep
         self.pinned = False  # the fallback model took over once; later requests start there
         self.vertex = cfg["provider"] == "vertex" and (cfg["vertex_project"], cfg["vertex_region"])
