@@ -258,8 +258,9 @@ MOTE_HOME=/tmp/scratch mote "hello"             # a throwaway home
 
 The loop speaks plain messages; `mote/providers/anthropic.py` is the only file that talks to the model API,
 over HTTPS with `urllib`. It reads the key from `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) and honours `ANTHROPIC_BASE_URL`.
-Vertex needs the `gcloud` program: mote runs `gcloud auth print-access-token` for its token, so sign in
-with `gcloud auth login` first.
+Vertex signs in with Google's application default credentials and runs no other program: the file named by
+`GOOGLE_APPLICATION_CREDENTIALS`, else the one `gcloud auth application-default login` writes, else the
+metadata server of a Google Cloud machine. A user login works; other credential types are refused.
 `tests/test_replay.py` runs the whole loop against `tests/fake.py`, a provider that plays back scripted replies.
 `tests/test_anthropic.py` checks that provider's request, stream reading, retries and fallback against recorded
 event streams in `tests/streams/`.
