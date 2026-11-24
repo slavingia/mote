@@ -52,9 +52,11 @@ class Unreachable(ProviderError):
 
 
 def get(cfg):
-    if cfg["provider"] != "anthropic":  # never fall back to the direct API in silence
+    if cfg["provider"] not in ("anthropic", "vertex"):  # never fall back to the direct API in silence
         raise SystemExit(f"mote: provider {cfg['provider']!r} is not supported; "
-                         "set \"provider\": \"anthropic\" in config.json")
+                         "set \"provider\" to \"anthropic\" or \"vertex\" in config.json")
+    if cfg["provider"] == "vertex" and not cfg["vertex_project"]:
+        raise SystemExit("mote: Vertex needs \"vertex_project\" in config.json")
     from .anthropic import Provider
     return Provider(cfg)
 
