@@ -3,7 +3,7 @@
 A small single agent that is careful with tokens. One model, one loop, four tools,
 and a home directory of plain files that holds everything it knows about itself.
 
-About 2,500 lines of Python in 15 files. No dependencies: only the standard library.
+About 2,600 lines of Python in 16 files. No dependencies: only the standard library.
 
 ## How it differs from Hermes
 
@@ -12,9 +12,9 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 
 | | Hermes | mote |
 |---|---|---|
-| Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,500 lines in 15 files |
+| Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,600 lines in 16 files |
 | Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
-| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 2.4K tokens; about 8K with 103 skills listed |
+| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 2.6K tokens; about 8K with 103 skills listed |
 | Agents | Subagents and delegation | One agent, one conversation |
 | MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
 | Skills | Loaded whole on every use, however large they have grown | Any length, read in pieces: at most 8,000 chars per read, with `mote recall` to find the section |
@@ -38,7 +38,7 @@ not general claims.
 ## Benchmark against Hermes
 
 These numbers are from the mote of 2026-11-23 (commit `e891be5`) and have not been run again.
-Since then the fixed prefix grew from 1.7K to about 2.4K tokens (problems, `mote fetch`, parallel
+Since then the fixed prefix grew from 1.7K to about 2.6K tokens (problems, `mote fetch`, parallel
 calls, the calendar, the starting body), and own compaction became the default. To run it yourself, on real Gumroad tasks that
 anyone can clone, see [benchmarks/](benchmarks/README.md).
 
@@ -89,6 +89,7 @@ mote "do this"            one prompt, then exit (piped stdin is appended)
 mote -c                   continue the last session
 mote calendar             past and next events; `mote calendar run` runs the ones that are due
 mote serve [port]         the agent behind the Claude and OpenAI APIs
+mote state                what the agent does now, and its plan, as one JSON object
 mote git                  put the home under git; then log | diff | undo show and revert its changes
 mote fetch <url>          a web page as plain text (standard library only)
 mote see <url> [file]     a web page as a picture, made by the Chrome on the machine
@@ -113,7 +114,7 @@ calendar/<name>.md      what it does at a time, one file each
 connectors/<name>.py    MCP servers it can call
 mcp.json                other MCP servers (same shape as Claude Desktop's file)
 config.json
-sessions/               transcripts, one JSONL per session (never in git)
+sessions/               transcripts, one JSONL per session, and the state of each (never in git)
 ```
 
 ### `SOUL.md` and `BODY.md`
@@ -236,6 +237,7 @@ out  {"type": "text", "text": "..."}       the reply, as it streams
 out  {"type": "tool", "name": "bash", "summary": "bash  npm test"}
 out  {"type": "tool_result", "name": "bash", "error": false, "output": "first 2,000 chars"}
 out  {"type": "note", "text": "..."}       what the terminal shows in grey
+out  {"type": "state", "patch": {...}}     what changed in the state of the session (see "State")
 out  {"type": "turn_end", "ok": true, "usage": {...}, "context": 18250, "problems": ["deploy-key-missing.md"]}
 ```
 
@@ -263,7 +265,7 @@ curl localhost:8642/v1/chat/completions -H "Authorization: Bearer $MOTE_KEY" \
   prompt and the tools of a request are not read. The `model` is: see "Several providers".
 - Every request needs the key, as `Authorization: Bearer` or `x-api-key`. With no `MOTE_KEY` the
   server does not start. The key is never given to shell commands.
-- One request runs at a time. A second one waits.
+- One turn runs at a time. A second one waits. `GET /v1/state` does not wait: see "State".
 
 ## Senses
 
@@ -292,6 +294,60 @@ mote watch <file|url> [n]     watch   a video as n pictures with their times, an
 - A source is a file that exists or a web address. Nothing else reaches ffmpeg.
 
 There is no tool that clicks or types in a page: that belongs to a connector or to the client.
+
+## State
+
+A chat is a list of messages. What the agent does now is not a message, so mote keeps it apart:
+one JSON object for each session. A client does not replay a history to know where things stand.
+It reads the object, at any time, and draws it.
+
+```json
+{
+  "state": "running", "since": 1795560001.2, "session": "20261124-101500-a1b2", "model": "claude-opus-5-5",
+  "tool_calls": {
+    "toolu_01": {"kind": "search", "title": "grep -rn checkout app/", "status": "completed", "at": 1795560002.1, "ended": 1795560002.4},
+    "toolu_02": {"kind": "execute", "title": "npm test", "status": "in_progress", "at": 1795560003.0}
+  },
+  "messages": {"msg-2": {"text": "The bug is in the cart total. I run the tests now.", "at": 1795560002.9}},
+  "plan": "1. find the bug (done)\n2. fix it\n3. run the tests",
+  "display": {"image": "/tmp/cart.png"},
+  "at": 1795560003.0
+}
+```
+
+- `state` is `running` or `idle`. A turn is over when it is `idle`: `stop` says why (`end_turn`,
+  `cancelled`, `error`, `refusal`, `max_tokens`), the newest message is the answer, and `usage`,
+  `context` and `problems` are there. There is no other "finished" event.
+- `tool_calls` is the body language: for each call of this turn a `kind` (`read`, `edit`, `delete`,
+  `move`, `search`, `execute`, `fetch`, `other`), a `title` of one line, a `status` (`in_progress`,
+  `completed`, `failed`, `cancelled`) and its times. No output of a tool is in the state.
+- `messages` is what the agent wrote in this turn. A new turn starts with no calls and no messages.
+- `plan` and `display` are the agent's own and last for the session. It sets them from its shell:
+  `mote state plan "..."` and `mote state display '<json>'`. A plan is text. A display is any JSON,
+  and the client decides what it can show of it. mote gives it no meaning.
+- Every time is in seconds since 1970, and `at` is the time of the last change.
+
+How a client gets it:
+
+- **A file:** `sessions/<id>.state.json`, always whole. `mote state` prints the newest one.
+- **`mote --json`:** `state` events. Each `patch` is a JSON merge patch (RFC 7396): a value replaces,
+  `null` removes a key, a key that is not in the patch stays. Apply them in order to an object that
+  starts empty, and it is the same as the file.
+- **`mote serve`:** `GET /v1/state?user=<user>` or `?session=<id>` gives the object. With
+  `&at=<the at you have>&wait=30` the answer comes when the state is another one, or after 30
+  seconds. A turn that runs does not hold this request back.
+
+A plan is not in the conversation, so it costs no tokens there, and two things use it:
+
+- When the conversation is cut down to a summary, the plan is added to the summary as it is.
+- `mote --from <session> "..."` starts a new session from the plan of another one. The new session
+  gets the plan and nothing else of the old conversation: a fork for a few hundred tokens.
+
+The names are those of the Agent Client Protocol (version 2, in preview) where it has them, so a
+bridge to it is a translation. What differs: ACP sends events that the client must put together,
+and a client that comes late must ask for the history again; it has no time on a step, no display
+of the agent's own, and no start from a plan. Not in the state yet: the thoughts of the model, and
+a state that the client can write.
 
 ## Problems
 
@@ -383,7 +439,7 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 
 ## Where the tokens go
 
-- Fixed prefix (prompt plus tools) is about 2.4K tokens with a new home; about 320 of them are the starting `BODY.md`. Each listed skill adds its
+- Fixed prefix (prompt plus tools) is about 2.6K tokens with a new home; about 400 of them are the starting `BODY.md`. Each listed skill adds its
   name and up to 140 chars of its description, about 55 tokens at most.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
@@ -459,4 +515,4 @@ metadata server of a Google Cloud machine. A user login works; other credential 
 `tests/test_anthropic.py` checks that provider's request, stream reading, retries and fallback against recorded
 event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
 written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, the senses and a home with no git.
-152 tests, about 20 seconds. One of them fails when mote grows past 2,700 lines.
+156 tests, about 22 seconds. One of them fails when mote grows past 2,700 lines.

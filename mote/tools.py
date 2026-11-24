@@ -58,6 +58,7 @@ class Ctx:
     cwd: str
     cfg: dict
     vault: object = field(default_factory=secrets.Secrets)
+    session: str = ""  # the session file; shell commands get it as MOTE_SESSION, for `mote state`
 
 
 def clip(text, ctx):
@@ -92,7 +93,7 @@ def bash(ctx, cmd, timeout=120, env=None):
         if _interrupted.is_set():
             return "Interrupted by the user.", True
         proc = subprocess.Popen(["/bin/bash", "-c", runner], cwd=ctx.cwd, stdin=subprocess.DEVNULL,
-                                env={**env, "MOTE_CMD": cmd},
+                                env={**env, "MOTE_CMD": cmd, "MOTE_SESSION": ctx.session},
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, errors="replace", start_new_session=True)
         _procs.add(proc)
