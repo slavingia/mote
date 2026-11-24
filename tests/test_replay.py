@@ -92,6 +92,15 @@ class Replay(unittest.TestCase):
         self.assertEqual(a.secs, {})  # each report starts a new count
         self.assertIn("secs", json.loads(a.path.with_suffix(".usage").read_text().splitlines()[0]))
 
+    def test_json_prompt_can_carry_pictures(self):
+        from mote import cli
+        a = self.agent([reply(text("a cat"))])
+        cli.stream(a, ['{"type": "prompt", "text": "what is this?", "images": ["data:image/png;base64,iVBORw0KGgo="]}\n',
+                       '{"type": "prompt", "images": [5]}\n'], lambda event: None)
+        self.assertEqual(self.fake.requests[0]["messages"][0]["content"], [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}},
+            {"type": "text", "text": "what is this?"}])
+
     def test_json_stream_gives_a_client_every_event_and_never_waits(self):
         from mote import cli
         a = self.agent([reply(text("on it"), call("bash", {"cmd": "touch never.txt"})), reply(text("blocked")),

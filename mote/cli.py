@@ -127,9 +127,9 @@ def manage(cmd, rest):
     return 0
 
 
-def run_turn(agent, text):
+def run_turn(agent, text, images=()):
     try:
-        used = agent.turn(text)
+        used = agent.turn(text, images=images)
         after = agent.cfg["learn_after"]
         if after and agent.calls >= after:  # self-improvement, only after real work
             agent.note("  reflecting")
@@ -161,10 +161,11 @@ def stream(agent, lines=None, out=None):
             try:
                 m = json.loads(line)
                 kind = m.get("type")
-            except (ValueError, AttributeError):
+                pictures = [providers.image(url) for url in m.get("images") or []] if kind == "prompt" else []
+            except (ValueError, AttributeError, TypeError):
                 kind = None
             if kind == "prompt":
-                prompts.put(str(m.get("text", "")))
+                prompts.put((str(m.get("text", "")), pictures))
             elif kind == "stop":
                 if busy.is_set():
                     os.kill(os.getpid(), signal.SIGINT)  # a real Ctrl-C: it also wakes a wait on a shell command
@@ -177,11 +178,11 @@ def stream(agent, lines=None, out=None):
     threading.Thread(target=read, daemon=True).start()
     while True:
         try:
-            text = prompts.get()
-            if text is None:
+            prompt = prompts.get()
+            if prompt is None:
                 break
             busy.set()
-            ok = run_turn(agent, text) == 0
+            ok = run_turn(agent, *prompt) == 0
         except KeyboardInterrupt:  # a stop that came just as the turn ended
             ok = False
         finally:

@@ -42,6 +42,9 @@ ENV.update(GH_CONFIG_DIR=str(B / "empty-gh"), GIT_CONFIG_COUNT="1", GIT_CONFIG_K
            PYTHONPATH=os.pathsep.join(filter(None, [str(SRC), os.environ.get("PYTHONPATH")])))
 
 
+START = B / "tmp" / "BODY.md"  # mote's memory as it was before the first run
+
+
 def load_tasks():
     path = Path(os.environ.get("TASKS", B / "tasks.py")).expanduser()
     spec = importlib.util.spec_from_file_location("bench_tasks", path)
@@ -86,13 +89,14 @@ def setup():
     """Give mote the same soul, memory and skills as the Hermes home, in a home of its own."""
     for d in ("tmp", "empty-gh", "work", "results"):
         (B / d).mkdir(exist_ok=True)
-    if (MOTE_HOME / ".git").exists():
+    if (MOTE_HOME / "config.json").exists():
         return
     subprocess.run([sys.executable, "-m", "mote.cli", "home"], env=ENV, capture_output=True, check=True)
     if (HERMES_HOME / "SOUL.md").exists():
         shutil.copy(HERMES_HOME / "SOUL.md", MOTE_HOME / "SOUL.md")
     memories = sorted((HERMES_HOME / "memories").glob("*.md"))
     (MOTE_HOME / "BODY.md").write_text("\n\n".join(p.read_text(errors="replace") for p in memories))
+    shutil.copy(MOTE_HOME / "BODY.md", START)
     for skill in (HERMES_HOME / "skills").glob("**/SKILL.md"):
         shutil.copytree(skill.parent, MOTE_HOME / "skills" / skill.parent.name, dirs_exist_ok=True)
     mine = Path("~/.mote/config.json").expanduser()  # the provider and model you already use
@@ -192,6 +196,8 @@ def run(name, task, agent, n, files):
                *(["-m", model] if model else []), prompt]
     profile = (B / "sandbox.sb").read_text().replace("<BENCH>", str(B)).replace("<HOME>", str(Path.home())) \
         .replace("<HERMES>", str(HERMES_HOME))
+    if agent == "mote" and START.exists():  # each run starts with the same memory: what one run learns, the next must not read
+        shutil.copy(START, MOTE_HOME / "BODY.md")
     before = {p.name for p in (MOTE_HOME / "sessions").glob("*.usage")}
     start = time.time()
     try:

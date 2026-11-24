@@ -178,8 +178,8 @@ class Agent:
         self.context = used["in"] + used["read"] + used["write"] if reply.context is None else reply.context
         return reply
 
-    def turn(self, text, label=None):
-        """Run one user message to completion. Returns the usage of this turn."""
+    def turn(self, text, label=None, images=()):
+        """Run one user message, with its pictures (image blocks), to completion. Returns the usage of this turn."""
         spent = Counter()
         self.calls = 0
         if not label:
@@ -187,7 +187,7 @@ class Agent:
         mine, label = not label, label or " ".join(text.split())[:72] or "session"
         if (today := date.today().isoformat()) != self.day:  # the prompt is frozen, with the date of the first day
             self.day, text = today, f"(The date is now {today}.)\n\n{text}"
-        self._add({"role": "user", "content": text})
+        self._add({"role": "user", "content": [*images, *([{"type": "text", "text": text}] if text else [])] if images else text})
         try:
             while True:
                 compact = self.cfg["compaction"] == "own" and self.context >= max(self.cfg["compact_at"], self.retry_at)

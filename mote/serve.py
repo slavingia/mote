@@ -4,8 +4,10 @@ is the prompt, and the answer of the turn is the reply. So any client of those A
 and a calendar event can send what it said to this or another mote.
 
 The agent keeps its own history: requests with the same `user` (OpenAI) or `metadata.user_id` (Claude)
-are one session, and earlier messages in a request are not read. One request runs at a time and nothing
-streams; `mote --json` is the way to follow a turn as it happens. Every request needs the key in MOTE_KEY."""
+are one session, and earlier messages in a request are not read. Pictures in the message go to the model.
+With `"stream": true` the text arrives as the model writes it, as the events of the API asked for.
+One request runs at a time. Every request needs the key in MOTE_KEY."""
+import contextlib
 import hashlib
 import hmac
 import json
@@ -13,7 +15,7 @@ import os
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from . import home
+from . import home, providers
 
 
 def session(user):
@@ -26,23 +28,24 @@ def session(user):
 
 
 def prompt(body):
-    """The text of the last user message of a Claude or an OpenAI request."""
+    """(text, image blocks) of the last user message of a Claude or an OpenAI request."""
     last = next((m for m in reversed(body.get("messages") or []) if isinstance(m, dict) and m.get("role") == "user"), {})
     content = last.get("content") or ""
-    if isinstance(content, list):
-        content = "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
-    return str(content).strip()
+    blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else [{"type": "text", "text": str(content)}]
+    images = [b if b["type"] == "image" else providers.image(b["image_url"]["url"])
+              for b in blocks if b.get("type") in ("image", "image_url")]
+    return "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip(), images
 
 
-def answer(text, user, role, provider=None):
+def answer(text, images, user, role, provider=None, on_text=None):
     """One turn. Returns (ok, the answer or the reason it failed, the agent)."""
     from .agent import Agent
     from .cli import run_turn
     path, notes = session(user), []
     agent = Agent(home.config(), resume=path if path.exists() else None, interactive=False, role=role, provider=provider)
     agent.path = path
-    agent.sink = lambda event: notes.append(event["text"]) if event["type"] == "note" else None
-    ok = run_turn(agent, text) == 0
+    agent.sink = lambda e: notes.append(e["text"]) if e["type"] == "note" else on_text and e["type"] == "text" and on_text(e["text"])
+    ok = run_turn(agent, text, images) == 0
     return ok, agent.answer if ok else (notes[-1] if notes else "the turn failed"), agent
 
 
@@ -56,6 +59,31 @@ def reply(claude, agent, text):
     return {"id": f"chatcmpl-{agent.path.stem}", "object": "chat.completion", "created": int(time.time()), "model": model,
             "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": read, "completion_tokens": used["out"], "total_tokens": read + used["out"]}}
+
+
+def events(claude, text=None, done=None, error=None):
+    """The server-sent events for one step of a streamed reply: its start (no argument), a piece of text, the
+    end (done is the whole reply as `reply` makes it), or a failure. Each is in the shape of the API asked for."""
+    if error:
+        out = [("error", {"type": "error", "error": {"type": "api_error", "message": error}})]
+    elif not claude:
+        delta = {"role": "assistant"} if text is None and not done else {"content": text} if text else {}
+        out = [(None, {"object": "chat.completion.chunk", "choices": [
+            {"index": 0, "delta": delta, "finish_reason": "stop" if done else None}], **({"usage": done["usage"]} if done else {})})]
+    elif done:
+        out = [("content_block_stop", {"index": 0}),
+               ("message_delta", {"delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": done["usage"]}),
+               ("message_stop", {})]
+    elif text is None:
+        message = {"id": "msg_mote", "type": "message", "role": "assistant", "model": "mote", "content": [],
+                   "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 0, "output_tokens": 0}}
+        out = [("message_start", {"message": message}),
+               ("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}})]
+    else:
+        out = [("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": text}})]
+    lines = [(f"event: {name}\n" if claude else "") + f"data: {json.dumps({'type': name, **data} if claude else data)}\n\n"
+             for name, data in out]
+    return "".join(lines) + ("data: [DONE]\n\n" if not claude and (done or error) else "")
 
 
 def handler(key, role, provider=None):
@@ -81,18 +109,28 @@ def handler(key, role, provider=None):
                 return self.fail(404, "not_found_error", "POST /v1/messages or /v1/chat/completions")
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
-                text = prompt(body)
-            except (ValueError, AttributeError):
-                return self.fail(400, "invalid_request_error", "the body is not a JSON object")
-            if body.get("stream"):
-                return self.fail(400, "invalid_request_error", "mote serve does not stream; send \"stream\": false")
-            if not text:
-                return self.fail(400, "invalid_request_error", "no user message with text")
+                text, images = prompt(body)
+            except (ValueError, AttributeError, KeyError, TypeError):
+                return self.fail(400, "invalid_request_error", "the body is not a request with messages")
+            if not text and not images:
+                return self.fail(400, "invalid_request_error", "no user message with text or a picture")
             user = body.get("user") or (body.get("metadata") or {}).get("user_id")
-            ok, said, agent = answer(text, user, role, provider)
-            if not ok:
-                return self.fail(502, "api_error", said)
-            self.send(200, reply(claude, agent, said))
+            if not body.get("stream"):
+                ok, said, agent = answer(text, images, user, role, provider)
+                return self.send(200, reply(claude, agent, said)) if ok else self.fail(502, "api_error", said)
+
+            def write(**step):  # a client that went away must not stop the turn
+                with contextlib.suppress(OSError):
+                    self.wfile.write(events(claude, **step).encode())
+                    self.wfile.flush()
+
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            write()
+            ok, said, agent = answer(text, images, user, role, provider, lambda piece: write(text=piece))
+            write(done=reply(claude, agent, said)) if ok else write(error=said)
 
         def log_message(self, *args):  # no line per request on stderr
             pass

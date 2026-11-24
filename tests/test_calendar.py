@@ -196,12 +196,72 @@ class Serve(unittest.TestCase):
         self.assertEqual(self.post("/messages", ask, {})[0], 401)
         self.assertEqual(self.post("/messages", ask, {"x-api-key": "wrong"})[0], 401)
         self.assertEqual(self.post("/models", ask)[0], 404)
-        self.assertEqual(self.post("/messages", {**ask, "stream": True})[0], 400)
+        self.assertEqual(self.post("/messages", {"messages": [{"role": "user", "content": [{"type": "image_url"}]}]})[0], 400)
         self.assertEqual(self.post("/messages", {"messages": []})[0], 400)
         self.assertEqual(self.fake.requests, [])
         with self.assertRaises(SystemExit):  # no key, no server
             os.environ.pop("MOTE_KEY", None)
             serve.serve()
+
+    def test_pictures_reach_the_model_from_both_shapes(self):
+        png = "iVBORw0KGgo="
+        source = {"type": "base64", "media_type": "image/png", "data": png}
+        self.fake.script = [reply(text("a cat")), reply(text("a dog")), reply(text("a bird"))]
+        self.post("/messages", {"messages": [{"role": "user", "content": [
+            {"type": "image", "source": source}, {"type": "text", "text": "What is this?"}]}]})
+        self.post("/chat/completions", {"messages": [{"role": "user", "content": [
+            {"type": "text", "text": "And this?"}, {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{png}"}}]}]})
+        status, _ = self.post("/chat/completions", {"messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": "https://example.com/bird.png"}}]}]})  # a picture and no text
+        sent = [r["messages"][-1]["content"] for r in self.fake.requests]
+        self.assertEqual(sent[0], [{"type": "image", "source": source}, {"type": "text", "text": "What is this?"}])
+        self.assertEqual(sent[1], [{"type": "image", "source": source}, {"type": "text", "text": "And this?"}])
+        self.assertEqual((status, sent[2]), (200, [{"type": "image", "source": {"type": "url", "url": "https://example.com/bird.png"}}]))
+        from mote.providers.openai import chat  # and the other provider gets them as it wants them
+        self.assertEqual(chat("s", [{"role": "user", "content": sent[2]}])[1]["content"][0],
+                         {"type": "image_url", "image_url": {"url": "https://example.com/bird.png"}})
+
+    def stream(self, path, user):
+        body = {"stream": True, "user": user, "metadata": {"user_id": user}, "messages": [{"role": "user", "content": "hi"}]}
+        request = urllib.request.Request(self.url + path, json.dumps(body).encode(), {"x-api-key": KEY})
+        with urllib.request.urlopen(request, timeout=30) as r:
+            self.assertEqual(r.headers["Content-Type"], "text/event-stream")
+            return r.read().decode()
+
+    def test_a_stream_in_the_openai_shape(self):
+        self.fake.script = [reply(text("Hel"), text("lo"), usage=(10, 2, 0, 0))]
+        raw = self.stream("/chat/completions", "s1")
+        self.assertTrue(raw.endswith("data: [DONE]\n\n"))
+        chunks = [json.loads(line[6:]) for line in raw.splitlines() if line.startswith("data: {")]
+        self.assertEqual([c["choices"][0]["delta"] for c in chunks], [{"role": "assistant"}, {"content": "Hel"}, {"content": "lo"}, {}])
+        self.assertEqual([c["choices"][0]["finish_reason"] for c in chunks], [None, None, None, "stop"])
+        self.assertEqual(chunks[-1]["usage"]["completion_tokens"], 2)
+
+    def test_a_stream_in_the_claude_shape(self):
+        self.fake.script = [reply(text("Hel"), text("lo"), usage=(10, 2, 0, 0))]
+        raw = self.stream("/messages", "s2")
+        names = [line[7:] for line in raw.splitlines() if line.startswith("event: ")]
+        self.assertEqual(names, ["message_start", "content_block_start", "content_block_delta", "content_block_delta",
+                                 "content_block_stop", "message_delta", "message_stop"])
+        data = [json.loads(line[6:]) for line in raw.splitlines() if line.startswith("data: ")]
+        self.assertEqual([d["type"] for d in data], names)
+        self.assertEqual("".join(d["delta"]["text"] for d in data if d["type"] == "content_block_delta"), "Hello")
+        self.assertEqual(data[-2]["usage"], {"input_tokens": 10, "output_tokens": 2})
+
+    def test_a_stream_that_fails_says_so(self):
+        from mote import providers
+
+        class Down:
+            name = "fake"
+
+            def request(self, *args):
+                raise providers.Unreachable("no route")
+
+        self.server.RequestHandlerClass = serve.handler(KEY, "cal", Down())
+        self.assertIn("event: error", self.stream("/messages", "s3"))
+        raw = self.stream("/chat/completions", "s4")
+        self.assertIn("no route", raw)
+        self.assertTrue(raw.endswith("data: [DONE]\n\n"))
 
     def test_a_calendar_event_can_tell_another_mote(self):
         """The meta case: what an event said arrives at `mote serve` as a prompt, in both body shapes."""
