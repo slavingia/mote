@@ -46,7 +46,7 @@ def init():
     """Create the home if missing. Safe to call every start."""
     if (HOME / ".git").exists():
         return False
-    for d in ("skills", "connectors", "sessions", "spill"):
+    for d in ("skills", "problems", "connectors", "sessions", "spill"):
         (HOME / d).mkdir(parents=True, exist_ok=True)
     defaults = {
         "SOUL.md": SOUL,
@@ -125,6 +125,21 @@ def skills(listed=True):
     return out
 
 
+PROBLEMS = 20  # open problems named in the prompt; recall finds the rest
+
+
+def problems():
+    """One line per open problem: the file and its first line. The newest come first."""
+    paths = sorted((HOME / "problems").glob("*.md"), key=lambda p: (-p.stat().st_mtime, p.name))
+    lines = []
+    for path in paths[:PROBLEMS]:
+        first = next((s for s in path.read_text(errors="replace").splitlines() if s.strip("# \t")), "")
+        lines.append(f"- {path.name}: {first.strip('# \t')[:160]}")
+    if len(paths) > PROBLEMS:
+        lines.append(f"({len(paths) - PROBLEMS} older ones not listed; `ls {HOME}/problems`)")
+    return "\n".join(lines) or "(none)"
+
+
 def read(name, cap=None):
     try:
         text = (HOME / name).read_text(errors="replace").strip()
@@ -153,7 +168,8 @@ You run in mote, a small single-agent harness with four tools: bash, read, edit,
 
 {HOME} is your home. It is a git repo and the harness commits every change you make there, so the user can review and undo anything. Changing these files, with the edit tool, is how you get better over time:
 - MEMORY.md: durable facts about the user and their environment that would change what you do in a later session. Add one when you learn it, correct what has gone stale. Task progress does not belong there. It can grow without limit, but only its first {cfg["memory_in_prompt"]} chars are shown below, so keep what matters in every session at the top and use `mote recall` for the rest.
-- skills/<name>/: what you know about one subject, as long as it needs to be, a book if the subject deserves one. SKILL.md starts with frontmatter lines `name:` and a one-line `description:`, then a short contents list pointing at sections or sibling files. Before a task a listed skill covers, read its opening, then pull the part you need with `mote recall <words>` (best-matching sections across memory and skills) or grep; never read a long skill end to end. Give sections headings, since recall cuts at them. `listed: false` keeps a rarely needed skill out of this list. When something in it turns out wrong, correct it where it stands in the same session, so it stays true and does not just get longer.
+- skills/<name>/: what you know about one subject, as long as it needs to be, a book if the subject deserves one. SKILL.md starts with frontmatter lines `name:` and a one-line `description:`, then a short contents list pointing at sections or sibling files. Before a task a listed skill covers, read its opening, then pull the part you need with `mote recall <words>` (best-matching sections across memory, skills and problems) or grep; never read a long skill end to end. Give sections headings, since recall cuts at them. `listed: false` keeps a rarely needed skill out of this list. When something in it turns out wrong, correct it where it stands in the same session, so it stays true and does not just get longer.
+- problems/<name>.md: work that is not finished, one file each. When a turn ends with part of the ask not done, after a real attempt, write one: the problem in its first line, then what was asked, what you tried and what blocks it. Name the file in your answer. A problem is not a goal: leave the open ones alone unless the user asks or the task at hand solves one. When one is solved, put what is worth remembering in the skill that covers it and delete the file.
 - connectors/<name>.py: a new MCP server, written like {SRC}/examples/connector.py. It runs as code, so writing one needs the user's approval; after that it is callable through the mcp tool. Its credentials go in connectors/<name>.env.
 - Secrets sit beside what uses them, in a `.env` file inside a skill's folder (a subfolder holds a higher tier). The secrets of every folder you are allowed to read are already in the environment of your shell commands; use them as $NAME. You never see the values and they are masked in output. If a credential is missing, ask the user to run `mote secret <folder> <NAME>`; never ask them to paste one into the chat.
 - SOUL.md: your identity and voice. Change it only when the user asks.
@@ -169,6 +185,9 @@ Everything a tool returns is re-read on every later step, so ask for only what y
 
 # Skills
 {skill_lines}
+
+# Open problems
+{problems()}
 
 # Connectors
 {", ".join(servers) or "(none)"}

@@ -208,6 +208,23 @@ class Recall(unittest.TestCase):
         self.assertEqual(recall("zzzxqy"), "nothing found")
         (d / "SKILL.md").unlink()
 
+    def test_open_problems_are_listed_in_the_prompt_and_recalled(self):
+        from mote.recall import recall
+        d = home.HOME / "problems"
+        self.assertTrue(d.is_dir())  # made with the home
+        self.assertIn("# Open problems\n(none)\n", home.system_prompt(CFG, "/tmp", []))
+        for i in range(home.PROBLEMS + 2):
+            (d / f"old-{i:02}.md").write_text(f"# Old problem {i}\n")
+            os.utime(d / f"old-{i:02}.md", (1000 + i, 1000 + i))
+        (d / "balrog.md").write_text("\n# The bridge of Khazad-dum is not crossed\nAsked: cross it. Blocked: a balrog.\n")
+        self.addCleanup(lambda: [p.unlink() for p in d.glob("*.md")])
+        prompt = home.system_prompt(CFG, "/tmp", [])
+        self.assertIn("# Open problems\n- balrog.md: The bridge of Khazad-dum is not crossed\n- old-21.md: Old problem 21\n", prompt)
+        self.assertNotIn("old-02.md", prompt)
+        self.assertIn(f"(3 older ones not listed; `ls {d}`)", prompt)
+        self.assertTrue(recall("blocked by a balrog").startswith("## problems/balrog.md:"))
+        self.assertTrue(perms.Perms().check("edit", {"path": str(d / "new.md")}, "/tmp")[0])  # no question to write one
+
     def test_unlisted_skill_stays_out_of_the_prompt_but_is_recalled(self):
         from mote.recall import recall
         for name, flag in (("bree", ""), ("moria", "listed: False\n")):

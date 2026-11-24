@@ -7,7 +7,7 @@ mote diff [rev] show one of those changes (default: the latest)
 mote undo [n]   revert the last n changes
 mote mcp [server [tool [json-args]]]   list or call connectors without spending tokens
 mote rules [role]   show a role's permission rules and anything waiting for approval
-mote recall <words>          the sections of memory and skills that best match
+mote recall <words>          the sections of memory, skills and problems that best match
 mote secret                  list which folders hold which secrets (names only)
 mote secret <folder> <NAME>  store one; you are prompted, so it never passes through the model
 mote home       print the home directory
