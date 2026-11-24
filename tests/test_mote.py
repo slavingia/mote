@@ -193,6 +193,45 @@ class SecretsInFolders(unittest.TestCase):
         mcp.close_all()
 
 
+class Fetch(unittest.TestCase):
+    PAGE = (b"<html><head><title>T</title><style>p{color:red}</style></head><body><script>var x = 1</script>"
+            b"<h1>Second   breakfast</h1><p>Served at <b>eleven</b>.</p><ul><li>seed cake<li>ale</ul></body></html>")
+
+    def serve(self, kind, body):
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", kind)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}/"
+
+    def test_a_page_comes_back_as_its_text(self):
+        from mote.fetch import fetch
+        out = fetch(self.serve("text/html; charset=utf-8", self.PAGE))
+        self.assertEqual(out, "T\n\nSecond breakfast\n\nServed at eleven.\n\nseed cake\nale")
+
+    def test_what_is_not_html_comes_back_as_sent(self):
+        from mote.fetch import fetch
+        self.assertEqual(fetch(self.serve("application/json", b'{"a":  [1,\n 2]}')), '{"a":  [1,\n 2]}')
+
+    def test_only_web_addresses_are_fetched(self):
+        from mote.fetch import fetch
+        with self.assertRaises(OSError):
+            fetch("file:///etc/hosts", timeout=2)
+
+    def test_fetch_asks_first_under_the_default_rules(self):
+        p = perms.Perms("owner", interactive=False)
+        self.assertFalse(p.check("bash", {"cmd": "mote fetch https://example.com"}, "/tmp")[0])
+
+
 class Recall(unittest.TestCase):
     def test_returns_matching_sections_not_whole_files(self):
         from mote.recall import recall
@@ -207,6 +246,23 @@ class Recall(unittest.TestCase):
         self.assertLess(len(out), 7000)
         self.assertEqual(recall("zzzxqy"), "nothing found")
         (d / "SKILL.md").unlink()
+
+    def test_open_problems_are_listed_in_the_prompt_and_recalled(self):
+        from mote.recall import recall
+        d = home.HOME / "problems"
+        self.assertTrue(d.is_dir())  # made with the home
+        self.assertIn("# Open problems\n(none)\n", home.system_prompt(CFG, "/tmp", []))
+        for i in range(home.PROBLEMS + 2):
+            (d / f"old-{i:02}.md").write_text(f"# Old problem {i}\n")
+            os.utime(d / f"old-{i:02}.md", (1000 + i, 1000 + i))
+        (d / "balrog.md").write_text("\n# The bridge of Khazad-dum is not crossed\nAsked: cross it. Blocked: a balrog.\n")
+        self.addCleanup(lambda: [p.unlink() for p in d.glob("*.md")])
+        prompt = home.system_prompt(CFG, "/tmp", [])
+        self.assertIn("# Open problems\n- balrog.md: The bridge of Khazad-dum is not crossed\n- old-21.md: Old problem 21\n", prompt)
+        self.assertNotIn("old-02.md", prompt)
+        self.assertIn(f"(3 older ones not listed; `ls {d}`)", prompt)
+        self.assertTrue(recall("blocked by a balrog").startswith("## problems/balrog.md:"))
+        self.assertTrue(perms.Perms().check("edit", {"path": str(d / "new.md")}, "/tmp")[0])  # no question to write one
 
     def test_unlisted_skill_stays_out_of_the_prompt_but_is_recalled(self):
         from mote.recall import recall

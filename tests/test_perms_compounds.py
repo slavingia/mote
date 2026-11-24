@@ -27,11 +27,16 @@ DENIED = [
     "echo $(echo $((1+1)); sudo ls)", 'echo $(: ")"; sudo ls)', "echo $( (sudo ls) )", "$(f() { sudo ls; }; f)",
     # a string inside a substitution: its text is read as written, not blanked
     "echo $(bash -c 'sudo ls')", "`sh -c 'sudo ls'`", "$(eval 'sudo ls')",
+    # an assignment with a space in quotes, an option of a wrapper that takes a value, grammar after a wrapper
+    'FOO="a b" sudo ls', "FOO='a b' BAR=1 sudo ls", "timeout -s KILL 5 sudo ls", "env -u FOO sudo ls",
+    "exec -a x sudo ls", "xargs -I X sudo ls", "time { sudo ls; }", "time ! sudo ls",
+    # a line continuation and $'...' quoting
+    "su\\\ndo ls", "$'sudo' ls", "ls $'\\'' ; sudo ls; echo ''",
 ]
 ALLOWED = [  # ordinary compounds of allowed programs keep passing unattended
     "if test -f x; then cat x; fi", "if [ -f x ]; then cat x; fi", "(cd /tmp && ls)", "{ ls; cat x; }",
     "while test -f x; do ls; done", "! test -f x", "ls 2>&1 | grep -c x", 'grep -rn "a\\|(b)" src',
-    "echo '(sudo ls)'", "git status && ls -la",
+    "echo '(sudo ls)'", "git status && ls -la", "xargs -n 1 grep sudo",
 ]
 
 
@@ -59,6 +64,14 @@ class DenyInCompounds(unittest.TestCase):
         for cmd in ALLOWED:
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.ok(self.alone, cmd))
+
+    def test_nesting_past_the_depth_limit_is_refused_not_passed(self):
+        for deep in ("eval " * 12 + "sudo ls", "eval " * 12 + "ls"):  # unfixed, the inner command was never read
+            for p in (self.alone, self.yolo):
+                ok, why = p.check("bash", {"cmd": deep}, "/tmp")
+                self.assertFalse(ok)
+                self.assertIn("too deep", why)
+        self.assertTrue(self.ok(self.alone, "eval eval ls"))
 
     def test_grammar_words_alone_need_no_approval(self):
         self.assertEqual(perms.split("if test -f x; then cat x; fi"), ["test -f x", "cat x"])

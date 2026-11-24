@@ -2,7 +2,9 @@
 import json
 import os
 import sys
+import time
 from collections import Counter
+from datetime import date
 
 from . import home, mcp, providers, tools
 from .perms import Perms
@@ -34,11 +36,13 @@ SUMMARISE = ("Do not call any tool now. The conversation above is about to be cu
              "values. Reply with the summary only.")
 UPDATE = (" The summary at the start of the conversation covers what came before it: write one new summary that "
           "covers both. Replace it, do not append to it, and keep what still matters from it.")
-SUMMARY = "The earlier conversation was compacted. Its summary:\n\n"
+GROWTH = 1.1  # after a compaction attempt, the next one waits until the context is this much larger
+SUMMARY = ("The earlier conversation was compacted. Its full text is in {path}: grep it for a detail the "
+           "summary lacks. The summary:\n\n")
 
 
-def summary_message(text):
-    return {"role": "user", "content": SUMMARY + text}
+def summary_message(text, path):
+    return {"role": "user", "content": SUMMARY.format(path=path) + text}
 
 
 def is_prompt(m):
@@ -59,13 +63,13 @@ def tail(messages, budget, start=0):
     return keep
 
 
-def view(lines):
+def view(lines, path):
     """The history the model sees, from a session file's lines: a marker swaps older messages for a summary."""
     messages, summary = [], None
     for line in lines:
         if "compacted" in line:
             summary = line["compacted"]
-            messages = [summary_message(summary)] + (messages[-line["keep"]:] if line["keep"] else [])
+            messages = [summary_message(summary, path)] + (messages[-line["keep"]:] if line["keep"] else [])
         else:
             messages.append(line)
     return messages, summary
@@ -77,14 +81,16 @@ class Agent:
         self.provider = provider or providers.get(cfg)  # tests pass a scripted fake
         self.ctx = tools.Ctx(cwd=os.getcwd(), cfg=cfg, perms=Perms(role, interactive, yolo))
         self.total = Counter()
+        self.secs = Counter()  # where the time went since the last report: waiting for the model, running tools
         self.start_cwd = self.ctx.cwd
         self.context = 0  # tokens the model read on the latest request
         self.summary = None  # the latest own compaction's summary
+        self.retry_at = 0  # context size below which own compaction is not tried again
         if resume:
             # Reuse the stored prompt byte for byte: history is only ever appended to.
             lines = [json.loads(line) for line in resume.read_text().splitlines()]
-            self.path, self.system = resume, lines[0]["system"]
-            self.messages, self.summary = view(lines[1:])
+            self.path, self.system, self.day = resume, lines[0]["system"], lines[0].get("day", date.today().isoformat())
+            self.messages, self.summary = view(lines[1:], resume)
             if lines[0].get("provider", self.provider.name) != self.provider.name:
                 self.messages = providers.portable(self.messages)  # its opaque blocks mean nothing to this one
             if os.path.isdir(lines[0].get("cwd", "")):
@@ -97,7 +103,7 @@ class Agent:
                         {"type": "tool_result", "tool_use_id": i, "content": "Not run: the session ended first.",
                          "is_error": True} for i in dangling]})
         else:
-            self.path = home.new_session_path()
+            self.path, self.day = home.new_session_path(), date.today().isoformat()
             self.system = home.system_prompt(cfg, self.ctx.cwd, list(mcp.specs()))
             self.messages = []
 
@@ -116,7 +122,8 @@ class Agent:
         if not self.path.exists():
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps({"system": self.system, "model": self.cfg["model"],
-                                             "provider": self.provider.name, "cwd": self.start_cwd}) + "\n")
+                                             "provider": self.provider.name, "cwd": self.start_cwd,
+                                             "day": self.day}) + "\n")
         with self.path.open("a") as f:
             f.write(json.dumps(line) + "\n")
 
@@ -125,13 +132,14 @@ class Agent:
         ask = SUMMARISE.format(update=UPDATE if self.summary else "")
         reply = self._request(self.messages + [{"role": "user", "content": ask}], quiet=True)
         summary = "\n".join(b["text"] for b in reply.content if b["type"] == "text").strip()
-        if not summary or any(b["type"] == "tool_use" for b in reply.content):  # its calls are never run
+        # A cut-off or refused reply is no summary, and the calls of a summary reply are never run.
+        if reply.stop != "end" or not summary or any(b["type"] == "tool_use" for b in reply.content):
             self.note("  compaction skipped: the reply was not a summary")
             return reply.usage
         keep = tail(self.messages, self.cfg["keep_recent"], start=1 if self.summary else 0)
         dropped = len(self.messages) - keep
         self.summary = summary
-        self.messages = [summary_message(summary)] + (self.messages[-keep:] if keep else [])
+        self.messages = [summary_message(summary, self.path)] + (self.messages[-keep:] if keep else [])
         self._write({"compacted": summary, "keep": keep})  # append-only: resume replays this marker
         self.note(f"  compacted {dropped} messages at {fmt(self.context)} context; kept {keep}")
         return reply.usage
@@ -144,13 +152,16 @@ class Agent:
                 print(text, end="", flush=True)
                 wrote.append(True)
 
+        started = time.monotonic()
         reply = self.provider.request(self.system, messages or self.messages, tools.SCHEMAS, self.cfg, on_text)
+        took = time.monotonic() - started
+        self.secs["model"] += took
         if wrote:
             print(flush=True)
         used = reply.usage
         self.total.update(used)
         with self.path.with_suffix(".usage").open("a") as f:  # one line per request, for cost accounting
-            f.write(json.dumps(used) + "\n")
+            f.write(json.dumps({**used, "secs": round(took, 1)}) + "\n")
         self.context = used["in"] + used["read"] + used["write"] if reply.context is None else reply.context
         return reply
 
@@ -158,12 +169,18 @@ class Agent:
         """Run one user message to completion. Returns the usage of this turn."""
         spent = Counter()
         self.calls = 0
+        label = label or " ".join(text.split())[:72] or "session"
+        if (today := date.today().isoformat()) != self.day:  # the prompt is frozen, with the date of the first day
+            self.day, text = today, f"(The date is now {today}.)\n\n{text}"
         self._add({"role": "user", "content": text})
         try:
             while True:
-                if self.cfg["compaction"] == "own" and self.context >= self.cfg["compact_at"]:
+                compact = self.cfg["compaction"] == "own" and self.context >= max(self.cfg["compact_at"], self.retry_at)
+                if compact:
                     spent.update(self._compact())
                 reply = self._request()
+                if compact:  # a skipped summary, or a tail that is still over the threshold, is not paid for on every step
+                    self.retry_at = int(self.context * GROWTH)
                 spent.update(reply.usage)
                 if reply.content:
                     self._add({"role": "assistant", "content": reply.content})
@@ -176,7 +193,7 @@ class Agent:
                     self.note("  reply hit max_tokens")
                 if not calls:
                     break
-                results = []
+                results, started = [], time.monotonic()
                 try:
                     if reply.stop != "tool_use":  # cut off mid-call: the input can't be trusted
                         outs = [("Not run: the reply was cut off before this call was complete.", True)] * len(calls)
@@ -186,6 +203,7 @@ class Agent:
                         results.append({"type": "tool_result", "tool_use_id": call["id"],
                                         "content": out, "is_error": err})
                 finally:  # every call gets an answer, even on Ctrl-C, or the history is invalid
+                    self.secs["tools"] += time.monotonic() - started  # batch() hands the results out as they are read
                     for call in calls[len(results):]:
                         results.append({"type": "tool_result", "tool_use_id": call["id"],
                                         "content": "Interrupted by the user.", "is_error": True})
@@ -193,11 +211,17 @@ class Agent:
                 if reply.stop == "refusal":
                     break
         finally:
-            changed = home.commit(label or " ".join(text.split())[:72] or "session")
+            changed = home.commit(label)
             if changed:
                 more = f" and {len(changed) - 5} more" if len(changed) > 5 else ""
                 self.note(f"  committed to {home.HOME}: {', '.join(changed[:5])}{more}")
         return spent
+
+    def timing(self):
+        """Seconds since the last call of this, split by who the harness waited for."""
+        model, used = self.secs["model"], self.secs["tools"]
+        self.secs.clear()
+        return f"model {model:.0f}s · tools {used:.0f}s"
 
     def report(self, u):
         dollars = cost(self.cfg["model"], u)

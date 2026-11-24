@@ -42,6 +42,9 @@ LEAKS = [
     'head ~/secr"e"t/key', "head ~/secr'e't/key", "head ~/secr\\et/key", "head ~/work/../secret/key",
     "head ../secret/key", f"head {T}/link/key", f"X={T}/secret/key head notes.txt", "head ~/sec\\\nret/key",
     "cd; cd secret && head key", "cd ~/secret/sub && head ../key", "cd ~/s*t && head key", f"cd {T}/work; cd - && head key",
+    # parameters that are empty in bash, or that the shell gets with another value than the harness has
+    "head ~/secret$@/key", "head ~/secret$*/key", "head ~/secret$!/key", "ls secret; head ~/$_/key",
+    "head ~/secret$ANTHROPIC_API_KEY/key",
 ]
 
 ORDINARY = [
@@ -56,8 +59,8 @@ ORDINARY = [
 class PathsInCommands(unittest.TestCase):
     def setUp(self):
         (perms.DIR / "paths.rules").write_text(RULES)
-        self.env = {k: os.environ.get(k) for k in ("HOME", "MOTE_T")}
-        os.environ.update(HOME=T, MOTE_T=T)
+        self.env = {k: os.environ.get(k) for k in ("HOME", "MOTE_T", "_", "ANTHROPIC_API_KEY")}
+        os.environ.update({"HOME": T, "MOTE_T": T, "_": "work", "ANTHROPIC_API_KEY": "x"})
         self.p = perms.Perms("paths", interactive=False)
 
     def tearDown(self):
@@ -73,6 +76,15 @@ class PathsInCommands(unittest.TestCase):
                 self.assertFalse(self.p.check("bash", {"cmd": cmd}, f"{T}/work")[0])
         self.assertEqual(self.p.decide("bash", "cd ~/secret", f"{T}/work"), "ask")
         self.assertEqual(self.p.decide("bash", "head ~/s*t/key", f"{T}/work"), "ask")
+
+    def test_a_redirect_on_a_cd_does_not_hide_where_it_goes(self):
+        (perms.DIR / "one.rules").write_text(RULES + f"ask read {T}/work/a.py\n")  # the folder is open, one file is not
+        one = perms.Perms("one", interactive=False)
+        for cmd in ("cd work >/dev/null; head a.*", "cd >/dev/null work; head a.*", "cd work 2>&1 && head a.*",
+                    "cd work &>/dev/null; head a.*"):
+            with self.subTest(cmd):
+                self.assertFalse(one.check("bash", {"cmd": cmd}, T)[0])
+        self.assertTrue(one.check("bash", {"cmd": "cd work >/dev/null; head notes.*"}, T)[0])
 
     def test_ordinary_commands_keep_their_verdict(self):
         for cmd in ORDINARY:

@@ -81,7 +81,8 @@ mote "do this"            one prompt, then exit (piped stdin is appended)
 mote -c                   continue the last session
 mote log | diff | undo    see and revert what the agent changed about itself
 mote rules [role]         permission rules, and requests waiting for approval
-mote recall <words>       best-matching sections of memory and skills
+mote fetch <url>          a web page as plain text (standard library only; asks first by default)
+mote recall <words>       best-matching sections of memory, skills and problems
 mote secret [folder NAME] list secrets by folder, or store one without the model seeing it
 mote mcp [server [tool [json]]]   list or call connectors without the model
 ```
@@ -95,6 +96,7 @@ SOUL.md                 who it is and how it talks
 MEMORY.md               durable facts, any length; the top 4,000 chars ride in every request
 skills/<name>/          what it knows about one subject, any length; SKILL.md is the way in
 skills/<name>/.env      the secrets for that subject (never in git, never shown to the model)
+problems/<name>.md      work it could not finish, one file each
 connectors/<name>.py    MCP servers it can call
 mcp.json                other MCP servers (same shape as Claude Desktop's file)
 permissions/<role>.rules
@@ -124,6 +126,15 @@ is searched. Cost follows what is recalled, not what is known.
 
 A skill that is rarely needed can say `listed: false` in its frontmatter. It stays on disk
 and `mote recall` still finds it, but the prompt shows only a count of such skills, not their lines.
+
+## Problems
+
+Skills hold what was solved. `problems/` holds what was not. When a turn ends with part of
+the ask not done (a refused permission in an unattended run, a missing credential, a dead end),
+the agent writes one file there and names it in its answer, so the work is not forgotten.
+The prompt lists the open problems, one line each, and `mote recall` searches them. A problem
+is not a goal: the agent leaves it alone until you ask, or until a task solves it. Then it
+moves what it learned into a skill and deletes the file. `mote log` shows both steps.
 
 ## Secrets
 

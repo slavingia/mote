@@ -83,15 +83,15 @@ def split(cmd):
     while i < len(cmd):
         c = cmd[i]
         if quote:
-            if c == "\\" and quote == '"' and i + 1 < len(cmd):
+            if c == "\\" and quote != "'" and i + 1 < len(cmd):
                 cur, i = cur + cmd[i:i + 2], i + 2
                 continue
-            quote = "" if c == quote else quote
+            quote = "" if c == quote.replace("$", "'") else quote
         elif c == "\\" and i + 1 < len(cmd):
             cur, i = cur + cmd[i:i + 2], i + 2
             continue
         elif c in "'\"":
-            quote = c
+            quote = "$" if c == "'" and cur[-1:] == "$" else c  # in $'...' a backslash escapes, as in "..."
         elif sub or (c == "(" and cur[-1:] in ("$", "<", ">")):  # a substitution: commands() looks inside
             sub += (c == "(") - (c == ")")
         elif cmd[i:i + 2] in ("&&", "||"):
@@ -164,9 +164,9 @@ def inner(part):
 
 def commands(cmd, depth=0):
     """Every command a line runs, as far as text can tell, including inside $(...), `...` and strings."""
-    parts = split(cmd)
     if depth > 8:
-        return parts
+        return [TOO_DEEP]
+    parts = split(cmd)
     for body in substitutions(cmd):
         parts += commands(body, depth + 1)
     for p in list(parts):
@@ -174,6 +174,7 @@ def commands(cmd, depth=0):
             parts += commands(text, depth + 1)
     return list(dict.fromkeys(parts))
 
+TOO_DEEP = "\0nested too deep"  # in place of commands nested deeper than the check follows: never run unread
 META = re.compile(r"\$\(|`|<\(|>")  # substitution or redirection: a wildcard rule can't vouch for these
 HARMLESS = re.compile(r"\d*>&\d+|\d*>>?\s*/dev/null|&>\s*/dev/null")  # 2>&1 and friends write no file
 RUNNERS = {"python", "python3", "node", "npx", "uv", "uvx", "bash", "sh", "zsh", "ruby", "perl", "env", "xargs"}
@@ -224,23 +225,30 @@ def path_pattern(pattern):
     return re.compile(out + r"\Z", re.I if FOLD else 0)
 
 
-def normalize(segment):
-    """`FOO=1 command /usr/bin/sudo ls` and `timeout -s 9 5 sudo ls` are still sudo."""
-    words, wrapped = segment.split(), False
-    while words and (re.fullmatch(r"\w+=\S*", words[0]) or words[0] in WRAPPERS
-                     or wrapped and re.fullmatch(r"-\S*|[\d.]+[smhd]?|\{\}", words[0])):
-        wrapped = words.pop(0) in WRAPPERS or wrapped
+ASSIGN = re.compile(r"""^\s*(\w+=("(\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\])*\s+)+""")  # FOO="a b" BAR=1 before a command
+
+
+def normalize(segment, values=False):
+    """`FOO=1 command /usr/bin/sudo ls` and `timeout -s 9 5 sudo ls` are still sudo. With `values`, the word
+    after a wrapper's option is taken as that option's value, so `timeout -s KILL 5 sudo ls` is sudo too."""
+    words, wrapped, option = ASSIGN.sub("", segment).split(), False, False
+    while words and (re.fullmatch(r"\w+=\S*", words[0]) or words[0] in WRAPPERS or option
+                     or wrapped and re.fullmatch(r"-\S*|[\d.]+[smhd]?|\{\}|[{!]", words[0])):
+        word = words.pop(0)
+        option = values and wrapped and word.startswith("-")
+        wrapped = word in WRAPPERS or wrapped
     if words:
         words[0] = os.path.basename(words[0])
     return " ".join(words)
 
 
-def unquote(segment):
-    """`s"u"do` and `\\sudo` are sudo."""
+def unquote(segment, values=False):
+    """`s"u"do`, `\\sudo` and `$'sudo'` are sudo."""
+    segment = re.sub(r"\$(?=['\"])", "", segment)
     try:
-        return normalize(" ".join(shlex.split(segment)))
+        return normalize(" ".join(shlex.split(segment)), values)
     except ValueError:
-        return normalize(segment)
+        return normalize(segment, values)
 
 
 def masked_words(segment):
@@ -351,7 +359,7 @@ def expand(w, cwd, env):
             return None
         pat, i = glob.escape(lit), len(head)
     while i < len(w):
-        m = re.match(r"\$(?:\{(\w+)\}|(\w+)|[?$!#]|\{#\w+\})", w[i:])  # ${#X} is a length: a number
+        m = re.match(r"\$(?:\{(\w+)\}|(\w+)|[?$#]|\{#\w+\})", w[i:])  # ${#X} is a length: a number
         if m:
             name = m.group(1) or m.group(2)
             val = "0" if not name else cwd if name == "PWD" and "PWD" in env else env.get(name)
@@ -359,8 +367,8 @@ def expand(w, cwd, env):
                 return None
             pat, lit, i = pat + glob.escape(val), lit + val, i + m.end()
             continue
-        if w.startswith("${", i):
-            return None  # ${x:-y} and the like
+        if w.startswith("${", i) or re.match(r"\$[@*!-]", w[i:]):
+            return None  # ${x:-y} and the like; $@, $* and $! are often empty, which makes a new path
         c = w[i + 1:i + 2] if w[i] == "\\" else w[i]
         magic |= w[i] in "*?["
         pat, lit, i = pat + (c if w[i] in "*?[" else glob.escape(c)), lit + c, i + 1 + (w[i] == "\\")
@@ -372,8 +380,10 @@ def expand(w, cwd, env):
 def shell_env(cmd):
     """The variables bash will see. One the command names bare (HOME=x, read HOME) may change, so is unknown."""
     from . import secrets  # a secret's name is known and its value is no path: `curl -H "Bearer $TOKEN"` must not ask
+    # The harness's own keys never reach the shell, and $_ is set by the shell from the command before.
     env = {**{n: "_" for f in secrets.files() for n in secrets.parse(f)},
-           **{k: v for k, v in os.environ.items() if k != "OLDPWD"}, "PWD": "", "CDPATH": os.environ.get("CDPATH", "")}
+           **{k: v for k, v in os.environ.items() if k not in ("OLDPWD", "_")}, **{k: "" for k in secrets.PROVIDER},
+           "PWD": "", "CDPATH": os.environ.get("CDPATH", "")}
     return {k: v for k, v in env.items() if not re.search(rf"(?<![$\w{{#]){re.escape(k)}\b", cmd)}
 
 
@@ -401,10 +411,13 @@ def paths(part, cwds, env):
     return out, unknown
 
 
+REDIRECT = re.compile(r"(\d*(>>?|<)&?|&>>?)\s*[^\s<>&]+")
+
+
 def moved(part, cwds, env):
     """The folders the shell may be in after `part`. A cd adds one and keeps the old, since behind
     | or ( ) or a failed && it does not apply."""
-    ws = words(part) or []
+    ws = words(REDIRECT.sub(" ", part)) or []  # `cd proj >/dev/null` goes to proj
     while ws and (re.fullmatch(r"\w+=.*", ws[0]) or ws[0] in WRAPPERS):
         ws.pop(0)
     if not ws or re.sub(r"\\(.)", r"\1", ws[0]) not in ("cd", "pushd", "popd"):
@@ -476,6 +489,10 @@ class Perms:
         unquoted, hit = self._match("bash", unquote(target))
         if hit is not None:  # only a rule counts here: the default must not undo an exact quoted rule
             stricter.append(unquoted)
+        # A word after a wrapper's option may be its value or the program. Read as a value it can only deny.
+        for form in (normalize(target, True), unquote(target, True)):
+            v, hit = self._match("bash", form)
+            stricter += ["deny"] * (v == "deny" and hit is not None)
         # A path in a command answers to the read rules as well, and a folder to the rules for its contents.
         # A bare word (`status`) may not be a path at all, so only a rule that names it counts, not the default.
         for path, named in found:
@@ -486,7 +503,7 @@ class Perms:
 
     def targets(self, tool, args, cwd):
         if tool == "bash":
-            return commands(str(args.get("cmd", "")))
+            return commands(str(args.get("cmd", "")).replace("\\\n", ""))  # bash joins a line that ends in a backslash
         if tool in ("read", "edit"):
             return [resolve(str(args.get("path", "")), cwd)]
         if tool == "mcp":
@@ -518,6 +535,8 @@ class Perms:
         """Returns (allowed, message for the model when not allowed)."""
         self.rules_edit_approved = False
         targets = self.targets(tool, args, cwd)
+        if TOO_DEEP in targets:
+            return False, "This command nests commands too deep to check, so it was not run. Write it flat."
         if tool != "bash" and any(c in t for t in targets for c in "\n\r"):
             return False, "Names and paths can't contain line breaks."
         verdicts, at, cwds, env = {}, {}, [cwd], shell_env(str(args.get("cmd", ""))) if tool == "bash" else None
