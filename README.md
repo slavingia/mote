@@ -130,6 +130,26 @@ is searched. Cost follows what is recalled, not what is known.
 A skill that is rarely needed can say `listed: false` in its frontmatter. It stays on disk
 and `mote recall` still finds it, but the prompt shows only a count of such skills, not their lines.
 
+## For a client
+
+`mote --json` is one chat for a program instead of a person. It reads JSON lines on stdin and
+writes one event per line on stdout. Start one process per chat; `--session <id>` continues one.
+
+```
+in   {"type": "prompt", "text": "fix the failing test"}
+in   {"type": "stop"}                      ends the turn that is running; the next prompt steers
+
+out  {"type": "session", "id": "20261124-101500-a1b2", "model": "claude-opus-5-5"}
+out  {"type": "text", "text": "..."}       the reply, as it streams
+out  {"type": "tool", "name": "bash", "summary": "bash  npm test"}
+out  {"type": "tool_result", "name": "bash", "error": false, "output": "first 2,000 chars"}
+out  {"type": "note", "text": "..."}       what the terminal shows in grey
+out  {"type": "turn_end", "ok": true, "usage": {...}, "context": 18250, "problems": ["approve-bash-curl.md"]}
+```
+
+Nothing waits for an answer. An action that needs approval is refused and written to
+`problems/`, and each `turn_end` names the open problems, so the client can show them.
+
 ## Problems
 
 Skills hold what was solved. `problems/` holds what was not. When a turn ends with part of

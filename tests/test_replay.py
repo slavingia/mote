@@ -91,6 +91,49 @@ class Replay(unittest.TestCase):
         self.assertEqual(a.secs, {})  # each report starts a new count
         self.assertIn("secs", json.loads(a.path.with_suffix(".usage").read_text().splitlines()[0]))
 
+    def test_json_stream_gives_a_client_every_event_and_never_waits(self):
+        from mote import cli
+        a = self.agent([reply(text("on it"), call("bash", {"cmd": "touch never.txt"})), reply(text("blocked")),
+                        reply(text("two"))], role="strict")
+        events = []
+        lines = ['{"type": "prompt", "text": "make a file"}\n', "not json\n", '{"type": "stop"}\n',
+                 '{"type": "prompt", "text": "again"}\n']
+        cli.stream(a, lines, events.append)
+        self.addCleanup((home.HOME / "problems" / "approve-bash-touch.md").unlink, missing_ok=True)
+        kinds = [e["type"] for e in events]
+        self.assertEqual(kinds[0], "session")
+        self.assertEqual(events[0]["id"], a.path.stem)
+        self.assertEqual(kinds.count("turn_end"), 2)
+        first = events[:kinds.index("turn_end") + 1]
+        self.assertIn({"type": "text", "text": "on it"}, first)
+        self.assertIn({"type": "tool", "name": "bash", "summary": tools.summary("bash", {"cmd": "touch never.txt"})}, first)
+        result = next(e for e in first if e["type"] == "tool_result")
+        self.assertTrue(result["error"])  # needs approval: refused at once, and written down
+        self.assertIn("approve-bash-touch.md", first[-1]["problems"])
+        self.assertTrue(first[-1]["ok"])
+        self.assertIn({"type": "error", "message": "expected a JSON line with type prompt or stop"}, events)
+        self.assertEqual(events[-1]["usage"]["in"], 30)
+        self.assertFalse(Path(self.cwd, "never.txt").exists())
+
+    def test_json_stream_stop_ends_the_turn_and_the_next_prompt_runs(self):
+        from mote import cli
+        a = self.agent([reply(call("bash", {"cmd": "sleep 20"})), reply(text("steered"))])
+        events = []
+
+        def lines():
+            yield '{"type": "prompt", "text": "wait"}\n'
+            time.sleep(0.5)
+            yield '{"type": "stop"}\n'
+            time.sleep(0.3)
+            yield '{"type": "prompt", "text": "do this instead"}\n'
+        started = time.monotonic()
+        cli.stream(a, lines(), events.append)
+        self.assertLess(time.monotonic() - started, 5)
+        ends = [e for e in events if e["type"] == "turn_end"]
+        self.assertEqual([e["ok"] for e in ends], [False, True])
+        self.assertIn({"type": "text", "text": "steered"}, events)
+        self.assertEqual(self.fake.requests[1]["messages"][-1], {"role": "user", "content": "do this instead"})
+
     def test_denied_call_is_not_run(self):
         Path(self.cwd, "victim").write_text("x")
         a = self.agent([reply(call("bash", {"cmd": "rm -f victim"})), reply(text("ok"))], role="strict")
