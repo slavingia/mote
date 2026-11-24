@@ -386,3 +386,52 @@ class StartingBody(unittest.TestCase):
                              env={**os.environ, "MOTE_HOME": fresh}).stdout
         self.assertIn("mote calendar", out)
         self.assertEqual(Path(fresh, "BODY.md").read_text(), (Path(home.__file__).parent / "BODY.md").read_text())
+
+
+class Models(unittest.TestCase):
+    """Several providers side by side: a name in `models` brings its provider, address and key."""
+    MODELS = {"deepseek": {"provider": "openai", "base_url": "https://fire.example/v1", "model": "accounts/deepseek-v4",
+                           "key": "FIREWORKS_API_KEY"},
+              "gpt": {"provider": "openai", "base_url": "https://router.example/v1", "key": "ROUTER_KEY"}}
+
+    def setUp(self):
+        self.stored = (home.HOME / "config.json").read_text()
+        (home.HOME / "config.json").write_text(json.dumps({**json.loads(self.stored), "models": self.MODELS}))
+        self.addCleanup((home.HOME / "config.json").write_text, self.stored)
+
+    def test_a_name_brings_its_settings_and_any_other_name_is_a_model(self):
+        cfg = home.config()
+        picked = home.choose(cfg, "deepseek")
+        self.assertEqual((picked["provider"], picked["base_url"], picked["model"]),
+                         ("openai", "https://fire.example/v1", "accounts/deepseek-v4"))
+        self.assertEqual(home.choose(cfg, "gpt")["model"], "gpt")  # an entry with no `model` is its own name
+        plain = home.choose(cfg, "claude-sonnet-5-5")
+        self.assertEqual((plain["provider"], plain["model"]), (cfg["provider"], "claude-sonnet-5-5"))
+        self.assertIs(home.choose(cfg, None), cfg)
+
+    def test_the_request_goes_to_that_server_with_that_key(self):
+        from unittest import mock
+        from mote.providers.openai import Provider
+        from test_anthropic import Opener
+        from test_openai import stream
+        opener = Opener(stream({"content": "ok"}))
+        cfg = home.choose(home.config(), "deepseek")
+        with mock.patch.dict(os.environ, {"FIREWORKS_API_KEY": "fw-secret-1234", "OPENAI_API_KEY": "sk-other"}):
+            Provider(cfg, opener=opener).request("s", [{"role": "user", "content": "hi"}], [], cfg, lambda t: None)
+            sent = opener.requests[0]
+            self.assertEqual(sent["url"], "https://fire.example/v1/chat/completions")
+            self.assertEqual(sent["headers"]["authorization"], "Bearer fw-secret-1234")
+            self.assertEqual(sent["body"]["model"], "accounts/deepseek-v4")
+            from mote import secrets, tools  # and no shell command gets that key, by its name or by its value
+            c = tools.Ctx(cwd="/tmp", cfg=cfg, perms=perms.Perms(interactive=False, yolo=True))
+            self.assertNotIn("FIREWORKS_API_KEY", c.vault.env("true"))
+            self.assertEqual(c.vault.scrub("x fw-secret-1234"), "x $FIREWORKS_API_KEY")
+
+    def test_serve_takes_the_name_from_the_request(self):
+        fake, seen = FakeProvider([reply(text("a")), reply(text("b"))]), []
+        (perms.DIR / "cal.rules").write_text("default deny\nallow read **\n")
+        for model in ("deepseek", "not-in-the-list"):
+            ok, _, agent = serve.answer("hi", [], None, "cal", fake, model=model)
+            seen.append((ok, agent.cfg["model"], agent.cfg["base_url"]))
+        self.assertEqual(seen, [(True, "accounts/deepseek-v4", "https://fire.example/v1"),
+                                (True, home.config()["model"], home.config()["base_url"])])

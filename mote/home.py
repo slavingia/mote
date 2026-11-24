@@ -14,6 +14,8 @@ SRC = Path(__file__).resolve().parent.parent
 DEFAULTS = {
     "provider": "anthropic",  # "anthropic", "vertex", or "openai" for any server with the chat completions API
     "base_url": "",  # "openai" only: the server, up to /v1. Empty means api.openai.com
+    "key": "",  # "openai" only: the name of the environment variable that holds the API key. Empty means OPENAI_API_KEY
+    "models": {},  # other models by a name of your choice: {"deepseek": {"provider": ..., "base_url": ..., "model": ..., "key": ...}}
     "request": {},  # "openai" only: more fields for each request, such as {"reasoning_effort": "medium"}
     "prices": [],  # $ per million tokens as [input, output, cached input], for a model mote has no prices for
     "vertex_project": "",
@@ -117,6 +119,11 @@ def commit(message):
     if changed:
         git("commit", "-qm", message)
     return changed
+
+
+def choose(cfg, model):
+    """The config for one run with this model. A name from `models` brings all its settings: provider, address, key."""
+    return {**cfg, "model": model, **cfg["models"].get(model, {})} if model else cfg
 
 
 KEEP = {"init", "default permission rules", "never commit secrets", "MEMORY.md is now BODY.md"}  # setup commits that undo skips

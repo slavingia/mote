@@ -238,8 +238,7 @@ def main():
     a = p.parse_args(argv)
 
     from .agent import Agent  # the commands above never need the loop
-    cfg = home.config()
-    cfg.update({k: v for k, v in (("model", a.model), ("effort", a.effort)) if v})
+    cfg = {**home.choose(home.config(), a.model), **({"effort": a.effort} if a.effort else {})}
     home.sweep_spill()
     if created:
         print(f"Created {home.HOME}. Edit SOUL.md and config.json there.", file=sys.stderr)
