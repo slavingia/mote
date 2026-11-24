@@ -1,6 +1,7 @@
 """mote            chat
 mote "do this"  run one prompt and exit (stdin is appended if piped)
 mote -c         continue the last session
+mote --json     for a client: prompts in and events out, as JSON lines (see README)
 
 mote log [n]    what the agent changed about itself
 mote diff [rev] show one of those changes (default: the latest)
@@ -16,8 +17,12 @@ mote home       print the home directory
 import argparse
 import getpass
 import json
+import os
+import queue
 import select
+import signal
 import sys
+import threading
 
 from . import home, mcp, perms, providers, secrets
 from .recall import recall
@@ -109,6 +114,47 @@ def run_turn(agent, text):
     return 1
 
 
+def stream(agent, lines=None, out=None):
+    """--json: one chat for a client. Each line on stdin is {"type": "prompt", "text": ...} or {"type": "stop"};
+    each line on stdout is one event. Nothing ever waits for an answer: an action that needs approval is
+    refused and becomes a problem, and the end of each turn names the open problems."""
+    out = out or (lambda event: print(json.dumps(event), flush=True))
+    prompts, busy = queue.Queue(), threading.Event()
+
+    def read():
+        for line in lines or sys.stdin:
+            try:
+                m = json.loads(line)
+                kind = m.get("type")
+            except (ValueError, AttributeError):
+                kind = None
+            if kind == "prompt":
+                prompts.put(str(m.get("text", "")))
+            elif kind == "stop":
+                if busy.is_set():
+                    os.kill(os.getpid(), signal.SIGINT)  # a real Ctrl-C: it also wakes a wait on a shell command
+            elif line.strip():
+                out({"type": "error", "message": "expected a JSON line with type prompt or stop"})
+        prompts.put(None)
+
+    agent.sink = out
+    out({"type": "session", "id": agent.path.stem, "model": agent.cfg["model"]})
+    threading.Thread(target=read, daemon=True).start()
+    while True:
+        try:
+            text = prompts.get()
+            if text is None:
+                break
+            busy.set()
+            ok = run_turn(agent, text) == 0
+        except KeyboardInterrupt:  # a stop that came just as the turn ended
+            ok = False
+        finally:
+            busy.clear()
+        out({"type": "turn_end", "ok": ok, "usage": dict(agent.total), "context": agent.context,
+             "problems": sorted(p.name for p in (home.HOME / "problems").glob("*.md"))})
+
+
 def repl(agent):
     try:
         import readline  # noqa: F401  (line editing and history)
@@ -151,6 +197,8 @@ def main():
     p.add_argument("-e", "--effort")
     p.add_argument("--role", default="owner", help="permission role: uses permissions/<role>.rules")
     p.add_argument("--yolo", action="store_true", help="treat `ask` as `allow` (deny rules still hold)")
+    p.add_argument("--json", action="store_true", help="talk to a client: JSON lines in on stdin, events out on stdout")
+    p.add_argument("--session", help="with --json: continue the session with this id")
     a = p.parse_args(argv)
 
     from .agent import Agent  # the commands above never need the loop
@@ -159,6 +207,17 @@ def main():
     home.sweep_spill()
     if created:
         print(f"Created {home.HOME}. Edit SOUL.md and config.json there.", file=sys.stderr)
+
+    if a.json:
+        resume = home.HOME / "sessions" / f"{a.session}.jsonl" if a.session else None
+        if resume and not resume.exists():
+            sys.exit(f"no session {a.session}")
+        agent = Agent(cfg, resume=resume, interactive=False, yolo=a.yolo, role=a.role)
+        try:
+            stream(agent)
+        finally:
+            mcp.close_all()
+        return
 
     prompt = " ".join(a.prompt)
     # Piped input is appended. With a prompt already given, don't wait on a stdin that has
