@@ -1,0 +1,90 @@
+event: message_start
+data: {"type":"message_start","message":{"model":"claude-opus-5-5","id":"msg_01recorded","type":"message","role":"assistant","content":[],"container":null,"stop_reason":null,"stop_sequence":null,"stop_details":null,"usage":{"input_tokens":4,"cache_creation_input_tokens":931,"cache_read_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":931,"ephemeral_1h_input_tokens":0},"output_tokens":8,"service_tier":"standard","inference_geo":"global","speed":"standard"},"diagnostics":null,"context_management":null}               }
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}     }
+
+event: ping
+data: {"type": "ping"}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":""}     }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"CAQS6wQKEAgUGAI4AUIIdGhpbmtpbmcSDNKOB8cAn8GV+IFMiRoMd4j/uGIU17NMr8NwIjBhVyaKkV31XlIquTtz8XLWGbvr3LFrSSucdLANVh19l0ehgPpAuIW8+VCTC85tSCcqiATvDqSKSiSBojbgJunvsv2/KEbBAOIWERvM8F4LvLwR1ilBKNewfePKnGVHc9HZBWsazhM9J9KPme1qN/oCDBFQpH2B7LHXyuyAZEednBqvEe8G6jBI/xU1sUuw1zqeQhpUsyfZ/Q8CnJQyOhMi0e3gn7VoBBlitAvOmFKMi3/dZErjwXUWd6zxs9gve6O/QNI0mu4bZFV42Rlj3ksQyKfijVFANaOeMi85p8gqkXhsh/FNPmLWj5weVSETRHGAqUjVCt9vUKMEJIaCW5pq+dX7pFJICS1JM6oNhYATQPR4lZ0z6/kaCXZtAFQHWxPPFxZBAIF2aBdD2s+R57ETgPvrootUIqGERKovwFDoeOTs1yxPJGM8Apl38qBaxip+gDm0tZnWPXEksDhYSZKEi/LjU5vdJG1ohXD7UPcq2XLezlkESLmF6VTi5T1eW5qLf27DOd2gJN4rRsC7l5ugReKsQwfGG40aetbloV03OHZBzAEG9adEvj7ffW9BrMXYrjqjq5izyA+/uT/S4B1qg12vNCmtDOzIbogTIpqelC9Qubz76Z6T1C3uBor+OqOFm2rOijnnlPgRmyNg24ebyJvD2PCuuCRttERHf8e9VPHsYqj0YdO5HdYG6qiRDmNgzzD56Qjqftp3rqaa2mF9kE5oxN1Ylb6c/jHaVbv5IfPxYHZx5zdP2UlVGAE="}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0     }
+
+event: content_block_start
+data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}         }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"My"}   }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" reasoning: 9."}            }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"9 is the"}             }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" same as 9.90, and"}      }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" 0"}          }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":".90"}               }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" is more"}        }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" than 0.11, so "}  }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"9.11 should"}     }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" be smaller."}            }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":" Checking:"}    }
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":1            }
+
+event: content_block_start
+data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_01recorded","name":"bash","input":{},"caller":{"type":"direct"}}          }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":""}      }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"cmd\":"}             }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":" \"pytho"}     }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"n3 -c \\"}   }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"\"print("}        }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"9.11 > "}  }
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"9.9)\\\"\"}"}               }
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":2}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null,"stop_details":null,"container":null},"usage":{"input_tokens":4,"cache_creation_input_tokens":931,"cache_read_input_tokens":0,"output_tokens":150,"output_tokens_details":{"thinking_tokens":33},"iterations":[{"input_tokens":4,"output_tokens":150,"cache_read_input_tokens":0,"cache_creation_input_tokens":931,"cache_creation":{"ephemeral_5m_input_tokens":931,"ephemeral_1h_input_tokens":0},"type":"message"}]},"context_management":{"applied_edits":[]}            }
+
+event: message_stop
+data: {"type":"message_stop"               }
+
