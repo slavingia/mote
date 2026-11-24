@@ -5,7 +5,6 @@ import json
 import os
 import random
 import ssl
-import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -17,7 +16,8 @@ VERSION = "2026-10-21"  # the anthropic-version the SDK sent
 COMPACT = "compact-2026-01-12"
 FALLBACK = "fallback-credit-2026-07-01"  # a refusal then carries a credit token for the retry on the fallback model
 RETRIES, TIMEOUT = 2, 600  # the SDK's defaults: two retries, ten minutes
-GCLOUD = ["gcloud", "auth", "print-access-token"]
+TOKEN_URI = "https://oauth2.googleapis.com/token"
+METADATA = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 HOSTS = {"global": "aiplatform.googleapis.com", "us": "aiplatform.us.rep.googleapis.com",
          "eu": "aiplatform.eu.rep.googleapis.com"}  # any other region: <region>-aiplatform.googleapis.com
 # Anything else (end_turn, stop_sequence, ...) ends the turn.
@@ -30,13 +30,13 @@ STATUS = {"invalid_request_error": 400, "authentication_error": 401, "permission
 class Provider:
     name = "anthropic"  # Vertex too: same blocks, same signatures
 
-    def __init__(self, cfg, opener=None, sleep=time.sleep, run=subprocess.run):  # tests pass fakes
+    def __init__(self, cfg, opener=None, sleep=time.sleep):  # tests pass fakes
         self.open = opener or urllib.request.build_opener(
             urllib.request.HTTPSHandler(context=ssl.create_default_context())).open
         self.sleep = sleep
         self.pinned = False  # the fallback model took over once; later requests start there
         self.vertex = cfg["provider"] == "vertex" and (cfg["vertex_project"], cfg["vertex_region"])
-        self.run, self.token, self.token_at = run, None, 0.0
+        self.token, self.token_until = None, 0.0
 
     def request(self, system, messages, tools, cfg, on_text):
         body = {
@@ -113,18 +113,46 @@ class Provider:
         return base.rstrip("/") + "/v1/messages", headers, json.dumps(body).encode()
 
     def access_token(self):
-        """A Vertex token from gcloud, kept ten minutes: gcloud hands out its cached token, whose expiry it hides."""
-        if not self.token or time.monotonic() - self.token_at > 600:
+        """A Vertex token, kept until a minute before it expires."""
+        if not self.token or time.monotonic() > self.token_until:
             self.token = None
-            try:
-                out = self.run(GCLOUD, capture_output=True, text=True, timeout=60)
-            except (OSError, subprocess.TimeoutExpired) as e:
-                raise AuthError(f"Vertex needs `{' '.join(GCLOUD)}` to work: {e}") from e
-            if out.returncode or not out.stdout.strip():
-                last = (out.stderr.strip().splitlines() or ["no token"])[-1]
-                raise AuthError(f"`{' '.join(GCLOUD)}` failed: {last}")
-            self.token, self.token_at = out.stdout.strip(), time.monotonic()
+            self.token, life = self.google_token()
+            self.token_until = time.monotonic() + life - 60
         return self.token
+
+    def google_token(self):
+        """A new token and its lifetime from Google's application default credentials, without gcloud: the file
+        a person names or `gcloud auth application-default login` wrote, else the metadata server of a cloud VM."""
+        named = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+        path = named or os.path.join(os.environ["APPDATA"] if os.name == "nt" else os.path.expanduser("~/.config"),
+                                     "gcloud", "application_default_credentials.json")
+        try:
+            with open(path) as f:
+                creds = json.load(f)
+        except FileNotFoundError:
+            if named:
+                raise AuthError(f"GOOGLE_APPLICATION_CREDENTIALS names {path}, which does not exist") from None
+            creds = None
+        except (OSError, ValueError) as e:
+            raise AuthError(f"cannot read the Google credentials in {path}: {e}") from e
+        if creds is None:
+            req = urllib.request.Request(METADATA, headers={"Metadata-Flavor": "Google"})
+            fix = ("no Google credentials: run `gcloud auth application-default login` "
+                   "or set GOOGLE_APPLICATION_CREDENTIALS")
+        elif creds.get("type") == "authorized_user":
+            keys = ("client_id", "client_secret", "refresh_token")
+            form = {"grant_type": "refresh_token", **{k: creds.get(k) for k in keys}}
+            req = urllib.request.Request(TOKEN_URI, urllib.parse.urlencode(form).encode())
+            fix = f"Google refused the credentials in {path}: run `gcloud auth application-default login` again"
+        else:
+            raise AuthError(f"Google credentials of type {creds.get('type')!r} in {path} are not supported: "
+                            "use a user login or a service account key")
+        try:
+            with self.open(req, timeout=3 if creds is None else 30) as resp:
+                got = json.load(resp)
+            return got["access_token"], got["expires_in"]
+        except (OSError, ValueError, KeyError) as e:  # the error names the status or the field, never a secret
+            raise AuthError(f"{fix} ({e})") from e
 
     def stream(self, body, betas, on_text, retries=RETRIES):
         """One streamed request, joined into the final message (a plain dict)."""

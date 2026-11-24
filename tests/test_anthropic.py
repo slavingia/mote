@@ -4,9 +4,10 @@ import io
 import json
 import os
 import ssl
-import subprocess
+import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
@@ -359,25 +360,45 @@ class AnthropicProvider(unittest.TestCase):
 VERTEX = {**CFG, "provider": "vertex", "vertex_project": "proj-1", "vertex_region": "us-east5"}
 
 
-class Gcloud:
-    """Stands in for subprocess.run: hands out tok1, tok2, ... or fails as told."""
-    def __init__(self, fail=None):
-        self.calls, self.fail = [], fail
+USER = {"type": "authorized_user", "client_id": "cid", "client_secret": "csecret", "refresh_token": "rtok"}
 
-    def __call__(self, args, **kw):
-        self.calls.append(args)
-        if isinstance(self.fail, BaseException):
-            raise self.fail
-        if self.fail:
-            return subprocess.CompletedProcess(args, 1, "", f"WARNING: x\n{self.fail}\n")
-        return subprocess.CompletedProcess(args, 0, f"tok{len(self.calls)}\n", "")
+
+class Google(Opener):
+    """The Opener, which also plays Google's token endpoints: hands out tok1, tok2, ... or the given answers."""
+    def __init__(self, *answers, tokens=()):
+        super().__init__(*answers)
+        self.tokens, self.auth = list(tokens), []
+
+    def __call__(self, req, timeout):
+        if req.full_url.endswith(":streamRawPredict"):
+            return super().__call__(req, timeout)
+        self.auth.append({"url": req.full_url, "headers": {k.lower(): v for k, v in req.header_items()},
+                          "form": dict(urllib.parse.parse_qsl((req.data or b"").decode())), "timeout": timeout})
+        a = self.tokens.pop(0) if self.tokens else {"access_token": f"tok{len(self.auth)}", "expires_in": 3599}
+        if isinstance(a, BaseException):
+            raise a
+        return io.BytesIO(json.dumps(a).encode())
 
 
 @mock.patch.dict(os.environ, {"ANTHROPIC_VERTEX_BASE_URL": "", **ENV})
 class VertexProvider(unittest.TestCase):
-    def request(self, *answers, cfg=VERTEX, gcloud=None, provider=None):
-        self.opener, self.gcloud = Opener(*answers), gcloud or Gcloud()
-        p = provider or Provider(cfg, opener=self.opener, sleep=lambda s: None, run=self.gcloud)
+    def setUp(self):  # a home of its own: never the gcloud files of this machine
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = Path(home.name)
+        env = mock.patch.dict(os.environ, {"HOME": str(self.home), "GOOGLE_APPLICATION_CREDENTIALS": ""})
+        env.start()
+        self.addCleanup(env.stop)
+        self.adc = self.home / ".config/gcloud/application_default_credentials.json"
+        self.write(self.adc, USER)
+
+    def write(self, path, creds):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(creds))
+
+    def request(self, *answers, cfg=VERTEX, tokens=(), provider=None):
+        self.opener = Google(*answers, tokens=tokens)
+        p = provider or Provider(cfg, opener=self.opener, sleep=lambda s: None)
         return p.request("the prompt", [{"role": "user", "content": "hi"}], [], cfg, lambda t: None), p
 
     def test_url_body_and_headers_for_a_region(self):
@@ -391,7 +412,7 @@ class VertexProvider(unittest.TestCase):
         self.assertEqual(req["headers"]["anthropic-beta"], "compact-2026-01-12")
         self.assertNotIn("x-api-key", req["headers"])
         self.assertNotIn("anthropic-version", req["headers"])  # the SDK's Vertex client sent none
-        self.assertEqual((r.content, self.gcloud.calls), (BLOCKS, [["gcloud", "auth", "print-access-token"]]))
+        self.assertEqual((r.content, len(self.opener.auth)), (BLOCKS, 1))
 
     def test_global_and_multi_region_hosts(self):
         for region, host in (("global", "aiplatform.googleapis.com"), ("eu", "aiplatform.eu.rep.googleapis.com"),
@@ -406,35 +427,77 @@ class VertexProvider(unittest.TestCase):
         self.assertTrue(self.opener.requests[1]["url"].endswith("/models/claude-sonnet-5-5:streamRawPredict"))
         self.assertEqual(self.opener.requests[1]["body"]["fallback_credit_token"]["token"], "fct_abc")
 
-    def test_token_is_cached_then_fetched_again_after_ten_minutes(self):
-        self.opener, gcloud = Opener(message(BLOCKS), message(BLOCKS), message(BLOCKS)), Gcloud()
-        p = Provider(VERTEX, opener=self.opener, sleep=lambda s: None, run=gcloud)
+    def test_a_user_login_in_the_default_file_refreshes_its_token(self):
+        self.request(message(BLOCKS))
+        self.assertEqual(self.opener.auth, [{"url": "https://oauth2.googleapis.com/token", "headers": {}, "form": {
+            "grant_type": "refresh_token", "client_id": "cid", "client_secret": "csecret", "refresh_token": "rtok"},
+            "timeout": 30}])  # urllib adds the form content type on the way out
+
+    def test_the_file_named_in_the_environment_comes_first(self):
+        named = self.home / "elsewhere.json"
+        self.write(named, {**USER, "refresh_token": "named"})
+        with mock.patch.dict(os.environ, {"GOOGLE_APPLICATION_CREDENTIALS": str(named)}):
+            self.request(message(BLOCKS))
+            self.assertEqual(self.opener.auth[0]["form"]["refresh_token"], "named")
+            named.unlink()  # a named file that is gone is an error, not a reason to look elsewhere
+            with self.assertRaises(providers.AuthError) as e:
+                self.request(message(BLOCKS))
+        self.assertEqual(e.exception.message, f"GOOGLE_APPLICATION_CREDENTIALS names {named}, which does not exist")
+        self.assertEqual(self.opener.auth, [])
+
+    def test_without_a_file_the_metadata_server_gives_the_token(self):
+        self.adc.unlink()
+        self.request(message(BLOCKS))
+        self.assertEqual(self.opener.auth, [{"url": "http://metadata.google.internal/computeMetadata/v1/instance/"
+                                                    "service-accounts/default/token",
+                                             "headers": {"metadata-flavor": "Google"}, "form": {}, "timeout": 3}])
+        self.assertEqual(self.opener.requests[0]["headers"]["authorization"], "Bearer tok1")
+        with self.assertRaises(providers.AuthError) as e:  # not on a cloud machine either
+            self.request(message(BLOCKS), tokens=[urllib.error.URLError("no such host")])
+        self.assertEqual(e.exception.message, "no Google credentials: run `gcloud auth application-default login` "
+                                              "or set GOOGLE_APPLICATION_CREDENTIALS (<urlopen error no such host>)")
+
+    def test_token_is_kept_until_shortly_before_it_expires(self):
+        self.opener = Google(*[message(BLOCKS)] * 4)
+        p = Provider(VERTEX, opener=self.opener, sleep=lambda s: None)
         ask = lambda: p.request("the prompt", [{"role": "user", "content": "hi"}], [], VERTEX, lambda t: None)
-        ask()
-        ask()
-        with mock.patch("time.monotonic", return_value=p.token_at + 601):
-            ask()
+        for now in (1000, 1000 + 3500, 1000 + 3550, 1000 + 3550 + 3500):  # the token lives 3599 s
+            with mock.patch("time.monotonic", return_value=now):
+                ask()
         self.assertEqual([r["headers"]["authorization"] for r in self.opener.requests],
-                         ["Bearer tok1", "Bearer tok1", "Bearer tok2"])
+                         ["Bearer tok1", "Bearer tok1", "Bearer tok2", "Bearer tok2"])
 
     def test_a_401_fetches_a_new_token_once(self):
-        gcloud = Gcloud()
-        self.request(http_error(401, "expired"), message(BLOCKS), gcloud=gcloud)
+        self.request(http_error(401, "expired"), message(BLOCKS))
         self.assertEqual([r["headers"]["authorization"] for r in self.opener.requests], ["Bearer tok1", "Bearer tok2"])
         with self.assertRaises(providers.AuthError):
             self.request(http_error(401, "no"), http_error(401, "still no"), message(BLOCKS))
-        self.assertEqual(len(self.opener.requests), 2)
+        self.assertEqual((len(self.opener.requests), len(self.opener.auth)), (2, 2))
 
-    def test_missing_or_failing_gcloud_names_the_command(self):
+    def test_other_credential_types_are_refused_by_name(self):
+        self.write(self.adc, {"type": "external_account", "audience": "x"})
         with self.assertRaises(providers.AuthError) as e:
-            self.request(message(BLOCKS), gcloud=Gcloud(fail=FileNotFoundError(2, "No such file", "gcloud")))
-        self.assertTrue(e.exception.message.startswith("Vertex needs `gcloud auth print-access-token` to work: "))
-        with self.assertRaises(providers.AuthError) as e:
-            self.request(message(BLOCKS), gcloud=Gcloud(fail="ERROR: (gcloud.auth) You do not currently have an active account"))
-        self.assertEqual(e.exception.message, "`gcloud auth print-access-token` failed: "
-                                              "ERROR: (gcloud.auth) You do not currently have an active account")
-        self.assertEqual((len(self.gcloud.calls), self.opener.requests), (1, []))
+            self.request(message(BLOCKS))
+        self.assertEqual(e.exception.message, f"Google credentials of type 'external_account' in {self.adc} are not "
+                                              "supported: use a user login or a service account key")
+        self.assertEqual((self.opener.auth, self.opener.requests), ([], []))
 
+    def test_a_refused_or_broken_file_says_what_to_do_and_shows_no_secret(self):
+        h = email.message.Message()
+        refused = urllib.error.HTTPError("https://oauth2.googleapis.com/token", 400, "Bad Request", h, io.BytesIO(
+            b'{"error": "invalid_grant", "error_description": "Token has been expired or revoked."}'))
+        with self.assertRaises(providers.AuthError) as e:
+            self.request(message(BLOCKS), tokens=[refused])
+        self.assertEqual(e.exception.message, f"Google refused the credentials in {self.adc}: run `gcloud auth "
+                                              "application-default login` again (HTTP Error 400: Bad Request)")
+        self.adc.write_text("{not json")
+        with self.assertRaises(providers.AuthError) as e:
+            self.request(message(BLOCKS))
+        self.assertTrue(e.exception.message.startswith(f"cannot read the Google credentials in {self.adc}: "))
+        self.assertNotIn("not json", e.exception.message)
+        for secret in ("csecret", "rtok"):
+            self.assertNotIn(secret, e.exception.message)
+        self.assertEqual(self.opener.requests, [])
 
 if __name__ == "__main__":
     unittest.main()
