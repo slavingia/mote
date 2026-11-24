@@ -65,9 +65,10 @@ def manage(cmd, rest):
     elif cmd == "rules":
         p = Perms(rest[0] if rest else "owner")
         print(f"# {p.file}\n{p.file.read_text() if p.file.exists() else '(no file: this role can do nothing)'}")
-        pending = perms.DIR / "pending.txt"
-        if pending.exists() and pending.read_text().strip():
-            print(f"# waiting for approval ({pending}); move a line into a rules file to grant it\n{pending.read_text()}")
+        waiting = [line.strip() for path in sorted((home.HOME / "problems").glob("approve-*.md"))
+                   for line in path.read_text().splitlines() if line.startswith("    allow ")]
+        if waiting:
+            print("# waiting for approval (problems/approve-*.md); add a line to a rules file to grant it\n" + "\n".join(waiting))
     elif cmd == "log":
         print(home.git("log", f"-{rest[0] if rest else 15}", "--format=%h %ad %s", "--date=short", "--stat").stdout, end="")
     elif cmd == "diff":
