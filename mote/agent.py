@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import time
 from collections import Counter
 from datetime import date
 
@@ -80,6 +81,7 @@ class Agent:
         self.provider = provider or providers.get(cfg)  # tests pass a scripted fake
         self.ctx = tools.Ctx(cwd=os.getcwd(), cfg=cfg, perms=Perms(role, interactive, yolo))
         self.total = Counter()
+        self.secs = Counter()  # where the time went since the last report: waiting for the model, running tools
         self.start_cwd = self.ctx.cwd
         self.context = 0  # tokens the model read on the latest request
         self.summary = None  # the latest own compaction's summary
@@ -150,13 +152,16 @@ class Agent:
                 print(text, end="", flush=True)
                 wrote.append(True)
 
+        started = time.monotonic()
         reply = self.provider.request(self.system, messages or self.messages, tools.SCHEMAS, self.cfg, on_text)
+        took = time.monotonic() - started
+        self.secs["model"] += took
         if wrote:
             print(flush=True)
         used = reply.usage
         self.total.update(used)
         with self.path.with_suffix(".usage").open("a") as f:  # one line per request, for cost accounting
-            f.write(json.dumps(used) + "\n")
+            f.write(json.dumps({**used, "secs": round(took, 1)}) + "\n")
         self.context = used["in"] + used["read"] + used["write"] if reply.context is None else reply.context
         return reply
 
@@ -188,7 +193,7 @@ class Agent:
                     self.note("  reply hit max_tokens")
                 if not calls:
                     break
-                results = []
+                results, started = [], time.monotonic()
                 try:
                     if reply.stop != "tool_use":  # cut off mid-call: the input can't be trusted
                         outs = [("Not run: the reply was cut off before this call was complete.", True)] * len(calls)
@@ -198,6 +203,7 @@ class Agent:
                         results.append({"type": "tool_result", "tool_use_id": call["id"],
                                         "content": out, "is_error": err})
                 finally:  # every call gets an answer, even on Ctrl-C, or the history is invalid
+                    self.secs["tools"] += time.monotonic() - started  # batch() hands the results out as they are read
                     for call in calls[len(results):]:
                         results.append({"type": "tool_result", "tool_use_id": call["id"],
                                         "content": "Interrupted by the user.", "is_error": True})
@@ -210,6 +216,12 @@ class Agent:
                 more = f" and {len(changed) - 5} more" if len(changed) > 5 else ""
                 self.note(f"  committed to {home.HOME}: {', '.join(changed[:5])}{more}")
         return spent
+
+    def timing(self):
+        """Seconds since the last call of this, split by who the harness waited for."""
+        model, used = self.secs["model"], self.secs["tools"]
+        self.secs.clear()
+        return f"model {model:.0f}s · tools {used:.0f}s"
 
     def report(self, u):
         dollars = cost(self.cfg["model"], u)

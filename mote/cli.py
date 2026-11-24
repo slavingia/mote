@@ -93,7 +93,7 @@ def run_turn(agent, text):
         if after and agent.calls >= after:  # self-improvement, only after real work
             agent.note("  reflecting")
             used.update(agent.turn(LEARN, label="reflection"))
-        agent.note(f"  {agent.report(used)}")
+        agent.note(f"  {agent.report(used)} · {agent.timing()}")
         return 0
     except (KeyboardInterrupt, EOFError):
         agent.note("\n  interrupted")

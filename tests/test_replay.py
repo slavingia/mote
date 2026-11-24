@@ -82,6 +82,15 @@ class Replay(unittest.TestCase):
         self.assertEqual(a.messages[-1], {"role": "assistant", "content": [{"type": "text", "text": "done"}]})
         self.assertEqual((a.calls, spent["in"]), (1, 20))
 
+    def test_time_is_split_between_the_model_and_the_tools(self):
+        a = self.agent([reply(call("bash", {"cmd": "sleep 0.6"})), reply(text("done"))])
+        self.turn(a, "wait")
+        self.assertGreaterEqual(a.secs["tools"], 0.6)
+        self.assertLess(a.secs["model"], 0.5)
+        self.assertEqual(a.timing(), "model 0s · tools 1s")
+        self.assertEqual(a.secs, {})  # each report starts a new count
+        self.assertIn("secs", json.loads(a.path.with_suffix(".usage").read_text().splitlines()[0]))
+
     def test_denied_call_is_not_run(self):
         Path(self.cwd, "victim").write_text("x")
         a = self.agent([reply(call("bash", {"cmd": "rm -f victim"})), reply(text("ok"))], role="strict")
@@ -409,7 +418,7 @@ class Replay(unittest.TestCase):
         self.assertEqual(dict(spent), {"in": 1000, "out": 50, "read": 3000, "write": 1000})
         self.assertEqual(a.total, spent)
         usage = [json.loads(line) for line in a.path.with_suffix(".usage").read_text().splitlines()]
-        self.assertEqual(usage, [{"in": 1000, "out": 50, "read": 3000, "write": 1000}])
+        self.assertEqual(usage, [{"in": 1000, "out": 50, "read": 3000, "write": 1000, "secs": 0.0}])
         self.assertTrue(a.report(spent).endswith("context 300"))
         self.fake.script = [reply(text("two"))]  # 300 is below the threshold: no own compaction
         self.turn(a, "second")
