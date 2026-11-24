@@ -264,6 +264,14 @@ class Recall(unittest.TestCase):
         self.assertTrue(recall("blocked by a balrog").startswith("## problems/balrog.md:"))
         self.assertTrue(perms.Perms().check("edit", {"path": str(d / "new.md")}, "/tmp")[0])  # no question to write one
 
+    def test_a_skill_description_is_cut_at_140_chars_in_the_prompt(self):
+        d = home.HOME / "skills/long"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "SKILL.md").write_text("---\nname: long\ndescription: " + "a" * 139 + "bcd\n---\n")
+        self.addCleanup(lambda: ((d / "SKILL.md").unlink(), d.rmdir()))
+        self.assertIn("- long: " + "a" * 139 + "b\n", home.system_prompt(CFG, "/tmp", []))
+        self.assertEqual(CFG["compaction"], "own")
+
     def test_unlisted_skill_stays_out_of_the_prompt_but_is_recalled(self):
         from mote.recall import recall
         for name, flag in (("bree", ""), ("moria", "listed: False\n")):

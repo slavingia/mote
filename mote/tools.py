@@ -194,7 +194,7 @@ def batch(calls, ctx, before):
     checked just before it runs, as a later call may depend on what an earlier one did."""
     p = ctx.perms
     _interrupted.clear()
-    if len(calls) < 2 or any(n == "edit" or n == "bash" and isinstance(a, dict) and any(
+    if len(calls) < 2 or not ctx.cfg.get("parallel", True) or any(n == "edit" or n == "bash" and isinstance(a, dict) and any(
             p.guarded(n, t, ctx.cwd) for t in p.targets(n, a, ctx.cwd)) for n, a in calls):
         for n, a in calls:
             before(n, a)
