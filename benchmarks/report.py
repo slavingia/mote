@@ -1,0 +1,58 @@
+"""The results as a Markdown table: one row per task and agent, with the mean of the runs and
+their lowest and highest value.
+
+    python benchmarks/report.py
+"""
+import json
+import re
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+B = Path(__file__).resolve().parent
+sys.path.insert(0, str(B.parent))
+from mote.agent import cost  # noqa: E402
+
+MODEL = json.loads((B / "mote-home" / "config.json").read_text())["model"] if (B / "mote-home").exists() else ""
+
+
+def spread(values, fmt):
+    if not values:
+        return "-"
+    mean = sum(values) / len(values)
+    return fmt(mean) if len(set(values)) == 1 else f"{fmt(mean)} ({fmt(min(values))} to {fmt(max(values))})"
+
+
+def main():
+    rows = defaultdict(list)
+    for p in sorted((B / "results").glob("*.json")):
+        r = json.loads(p.read_text())
+        rows[r["task"], r["agent"]].append(r)
+    grades_file = B / "results" / "grading" / "grades.json"
+    grades = json.loads(grades_file.read_text()) if grades_file.exists() else {}
+    print("| Task | Agent | Runs | Tokens sent | Requests | Cost | Seconds | Grade |\n|---|---|---:|---:|---:|---:|---:|:---:|")
+    notes = []
+    for (task, agent), runs in sorted(rows.items()):
+        use = [r["usage"] for r in runs if r["usage"]]
+        sent = [u["in"] + u["read"] + u["write"] for u in use]
+        dollars = [c for c in (cost(MODEL, u) for u in use) if c is not None]
+        got = [g[agent] for name, g in grades.items() if re.fullmatch(re.escape(task) + r"-\d+", name) and agent in g]
+        failed = sum(r["exit"] != 0 for r in runs)
+        print(f"| {task} | {agent} | {len(runs)}{f' ({failed} failed)' if failed else ''} | "
+              f"{spread(sent, lambda v: f'{v / 1000:.0f}K')} | {spread([u['requests'] for u in use], lambda v: f'{v:.0f}')} | "
+              f"{spread(dollars, lambda v: f'${v:.2f}')} | {spread([r['seconds'] for r in runs], lambda v: f'{v:.0f}')} | "
+              f"{spread(got, lambda v: f'{v:.1f}')} |")
+        reflect = [u["reflection"] for u in use if u.get("reflection", {}).get("requests")]
+        if agent == "mote" and use:
+            model = sum(u.get("model_seconds", 0) for u in use) / len(use)
+            total = sum(r["seconds"] for r in runs) / len(runs)
+            line = f"- {task}: mote waited {model:.0f}s of {total:.0f}s for the model."
+            if reflect:
+                share = sum(cost(MODEL, {**x, "write": x["write"]}) or 0 for x in reflect) / max(sum(dollars), 1e-9)
+                line += f" The reflection turn ran in {len(reflect)} of {len(use)} runs and was {share:.0%} of the cost."
+            notes.append(line)
+    print("\n" + "\n".join(notes))
+
+
+if __name__ == "__main__":
+    main()
