@@ -179,7 +179,8 @@ allow mcp  servant.read_*
 - `bash` patterns match each part of a command, split on `&& || ; | &`, and every part
   must pass. A part with `$(...)`, backticks or `>` is only covered by a rule that names
   it exactly. A path named in a command must also pass the `read` rules, so
-  `cat ~/.ssh/id_rsa` asks even when `cat *` is allowed. `command sudo`, `/usr/bin/sudo`
+  `cat ~/.ssh/id_rsa` asks even when `cat *` is allowed. Words are read as bash expands them (quotes, `~`, `$VAR`,
+  globs, braces, an earlier `cd`); `cd ~/.ssh` asks too, and a word it can't work out asks. `command sudo`, `/usr/bin/sudo`
   and `FOO=1 sudo` are all still `sudo`.
   So are `if x; then sudo ls; fi`, `(sudo ls)`, `timeout 5 sudo`, `s"u"do`, `$(sudo ls)`,
   `bash -c 'sudo ls'` and `find . -exec sudo`. No wildcard allows a program in a variable (`$x`).

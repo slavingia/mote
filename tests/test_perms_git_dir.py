@@ -67,6 +67,15 @@ class HomeGitDir(unittest.TestCase):
             self.assertTrue(ok("git status && cat .gitignore", str(H)))
             self.assertTrue(ok("ls .git", tempfile.mkdtemp()))  # other repos are not the harness's
 
+    def test_git_dir_is_found_as_bash_expands_the_command(self):
+        for p in (self.role(), self.role(yolo=True)):
+            ok = lambda cmd: p.check("bash", {"cmd": cmd}, "/tmp")[0]
+            self.assertFalse(ok(f"cd {H} && tee -a .git/config"))
+            self.assertFalse(ok(f"cd {H}/skills; cd ..; cp evil .git/hooks/pre-commit"))
+            self.assertFalse(ok(f"tee -a {H}/.gi[t]/config"))
+            self.assertFalse(ok(f"tee -a {H}/{{x,.git}}/config"))
+            self.assertTrue(ok(f"cd {H} && cat MEMORY.md"))
+
     def test_harness_git_ignores_a_config_that_is_already_bad(self):
         hooks = Path(self.marks) / "hooks"
         hooks.mkdir()

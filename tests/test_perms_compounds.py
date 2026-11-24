@@ -23,6 +23,10 @@ DENIED = [
     'zsh -c "if true; then sudo ls; fi"', 's"u"do ls', "\\sudo ls", "'sudo' ls", '"sudo" ls',
     "ls $(sudo ls)", 'ls "$(sudo ls)"', "ls `sudo ls`", 'echo "`sudo ls`"', "cat <<< \"$(sudo ls)\"",
     "ls\nsudo ls", "if true\nthen\n  sudo ls\nfi",
+    # substitutions the scan can't pair up: a nested paren, a paren in quotes
+    "echo $(echo $((1+1)); sudo ls)", 'echo $(: ")"; sudo ls)', "echo $( (sudo ls) )", "$(f() { sudo ls; }; f)",
+    # a string inside a substitution: its text is read as written, not blanked
+    "echo $(bash -c 'sudo ls')", "`sh -c 'sudo ls'`", "$(eval 'sudo ls')",
 ]
 ALLOWED = [  # ordinary compounds of allowed programs keep passing unattended
     "if test -f x; then cat x; fi", "if [ -f x ]; then cat x; fi", "(cd /tmp && ls)", "{ ls; cat x; }",
@@ -71,7 +75,7 @@ class DenyInCompounds(unittest.TestCase):
         self.assertTrue(self.ok(d, "if true; then ls; fi"))
 
     def test_wildcard_cannot_vouch_for_a_program_in_a_variable(self):
-        (perms.DIR / "e.rules").write_text("default ask\nallow bash *\ndeny bash sudo*\n")
+        (perms.DIR / "e.rules").write_text("default ask\nallow read **\nallow bash *\ndeny bash sudo*\n")
         e = perms.Perms("e", interactive=False)
         self.assertFalse(self.ok(e, "x=sudo; $x ls"))
         self.assertFalse(self.ok(e, '"${x}" ls'))
