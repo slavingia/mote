@@ -29,9 +29,13 @@ SOUL = """You are mote, a personal agent. Be direct. Match the length of a reply
 """
 
 
+# Settings in .git/config that make git run a command; a home whose config was ever tampered with stays inert.
+INERT = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false"]
+
+
 def git(*args, check=False):
     return subprocess.run(
-        ["git", "-C", str(HOME), "-c", "user.name=mote", "-c", "user.email=mote@localhost", *args],
+        ["git", "-C", str(HOME), "-c", "user.name=mote", "-c", "user.email=mote@localhost", *INERT, *args],
         capture_output=True, text=True, check=check,
     )
 

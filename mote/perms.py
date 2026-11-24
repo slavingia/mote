@@ -34,6 +34,7 @@ from .home import HOME, commit
 DIR = HOME / "permissions"
 RANK = {"allow": 0, "ask": 1, "deny": 2}
 FOLD = sys.platform in ("darwin", "win32")  # filesystems that ignore case
+GIT = re.compile(r"(^|/)\.git(/|$)", re.I if FOLD else 0)
 
 OWNER = f"""# Rules for the owner role. Last matching line wins. See `mote rules`.
 # For read and edit, * stays inside one folder and ** crosses folders.
@@ -154,6 +155,17 @@ def resolve(path, cwd):
     return str((Path(cwd) / Path(path).expanduser()).resolve())
 
 
+def inside(path, folder):
+    """Is path the folder or under it? Ignores case where the filesystem does."""
+    path, folder = (str(path).lower(), str(folder).lower()) if FOLD else (str(path), str(folder))
+    return path == folder or path.startswith(folder + "/")
+
+
+def in_home_git(path):
+    """A .git folder in the home: git runs the commands its config and hooks name."""
+    return inside(path, HOME) and bool(GIT.search(str(path)[len(str(HOME)):]))
+
+
 class Perms:
     def __init__(self, role="owner", interactive=True, yolo=False):
         self.role, self.interactive, self.yolo = role, interactive, yolo
@@ -217,11 +229,20 @@ class Perms:
     def guarded(self, tool, target, cwd):
         """Is this an attempt to change the rules themselves?"""
         if tool == "edit":
-            return Path(target) == DIR or DIR in Path(target).parents
+            return inside(target, DIR)
         if tool == "bash":
             text = target.replace("~", str(Path.home()))
             here = Path(cwd)
             return str(DIR) in text or ((here == HOME or HOME in here.parents) and "permissions" in text) or here == DIR
+        return False
+
+    def git_dir(self, tool, target, cwd):
+        """Does this touch a .git folder in the home?"""
+        if tool == "edit":
+            return in_home_git(target)
+        if tool == "bash":
+            words = [w.strip("'\"") for w in re.split(r"[\s=]+", target) if w.strip("'\"")]
+            return in_home_git(os.path.realpath(cwd)) or any(in_home_git(resolve(w, cwd)) for w in words)
         return False
 
     def check(self, tool, args, cwd):
@@ -232,15 +253,20 @@ class Perms:
             return False, "Names and paths can't contain line breaks."
         verdicts = {t: self.decide(tool, t, cwd) for t in targets}
         guarded = [t for t in targets if self.guarded(tool, t, cwd)]
-        for t in guarded:  # the agent may not quietly rewrite its own permissions
+        git_dir = [t for t in targets if self.git_dir(tool, t, cwd)]
+        if tool == "edit" and git_dir:  # whatever the rules file says: an old home has no line for it
+            return False, "The home's .git folder belongs to the harness and can't be edited."
+        for t in guarded + git_dir:  # the agent may not quietly rewrite its own permissions or git config
             verdicts[t] = max(verdicts[t], "ask", key=RANK.get)
         worst = max(verdicts.values(), key=RANK.get, default="allow")
         if worst == "deny":
             return False, f"Denied by the {self.role} permission rules. Don't try another route; tell the user what you need."
-        if worst == "allow" or (self.yolo and not guarded):
+        if worst == "allow" or (self.yolo and not guarded and not git_dir):
             return True, ""
         if not self.interactive and guarded:
             return False, "Changing the permission rules is the user's job. Tell them which rule you need."
+        if not self.interactive and git_dir:
+            return False, "Commands on the home's .git folder need the user, and nobody is here. Tell them what you need."
         asking = [t for t, v in verdicts.items() if v == "ask"]
         proposals = list(dict.fromkeys(f"{tool} {suggest(tool, t)}" for t in asking))
         if not self.interactive:
@@ -252,12 +278,12 @@ class Perms:
                            "queued for them. Don't try another route; finish what you can and say what is waiting.")
         shown = str(args.get("cmd") or args.get("path") or targets[0])
         print(f"\n  \033[1m{tool}\033[0m {shown}", flush=True)
-        menu = "[y] once  [n] no" if guarded else f"[y] once  [a] always ({'; '.join(proposals)})  [n] no  [d] never"
+        menu = "[y] once  [n] no" if guarded or git_dir else f"[y] once  [a] always ({'; '.join(proposals)})  [n] no  [d] never"
         try:
             answer = input(f"  {menu} › ").strip().lower()[:1]
         except EOFError:
             answer = "n"
-        if answer in ("a", "d") and not guarded:
+        if answer in ("a", "d") and not (guarded or git_dir):
             have = self.file.read_text().splitlines() if self.file.exists() else []
             lines = [f"{'allow' if answer == 'a' else 'deny'} {p}" for p in proposals]
             with self.file.open("a") as f:
