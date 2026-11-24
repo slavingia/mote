@@ -172,6 +172,16 @@ class Replay(unittest.TestCase):
         tools._interrupted.set()  # the next batch starts clean
         self.assertEqual(list(tools.batch([("bash", {"cmd": "echo hi"})], a.ctx, lambda n, x: None)), [("hi", False)])
 
+    def test_parallel_false_runs_the_calls_of_one_reply_in_order(self):
+        calls = [call("bash", {"cmd": "sleep 0.3; touch order.txt"}), call("bash", {"cmd": "ls order.txt"})]
+        a = self.agent([reply(*calls), reply(text("done"))], cfg={**CFG, "parallel": False})
+        self.turn(a, "go")
+        self.assertEqual(self.fake.requests[1]["messages"][-1]["content"][1]["content"], "order.txt")
+        Path(self.cwd, "order.txt").unlink()
+        a = self.agent([reply(*calls), reply(text("done"))])  # the default: both start at once, so the file is not there yet
+        self.turn(a, "go")
+        self.assertTrue(self.fake.requests[1]["messages"][-1]["content"][1]["is_error"])
+
     def test_results_keep_call_order_when_the_first_is_slower(self):
         a = self.agent([reply(call("bash", {"cmd": "sleep 0.5; echo slow"}, id="toolu_s"),
                               call("read", {"path": "f.txt"}, id="toolu_r"),

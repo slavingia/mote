@@ -89,6 +89,9 @@ mote mcp [server [tool [json]]]   list or call connectors without the model
 
 Flags: `-m model`, `-e effort`, `--role name`, `--yolo`. In chat: `/new /undo /cost /exit`.
 
+`--yolo` runs every `ask` with no question. A `deny` rule still holds where the text of a command shows
+the program. It cannot hold where the text does not: `x=sudo; $x ls` and `python3 -c "..."` run under `--yolo`.
+
 ## The home: `~/.mote`
 
 ```
@@ -246,18 +249,18 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
 - Long tool output is cut in the middle; the full text goes to a file the agent can grep.
-- At `compact_at` input tokens (default 100k) older context is summarised. With `compaction: "api"` the API
-  does it. With `"own"` mote asks the model for a structured summary as one more request on the cached
-  conversation, then keeps that summary and the last `keep_recent` tokens word for word, cut only before a
+- At `compact_at` input tokens (default 100k) older context is summarised. With `compaction: "own"` (the default)
+  mote asks the model for a structured summary as one more request on the cached conversation, then keeps that summary and the last `keep_recent` tokens word for word, cut only before a
   user message, so no tool call loses its result. The session file gets a marker line and stays append-only.
+  With `"api"` the API does it (Claude only). A home made before this default has `"api"` in its `config.json`.
 - Every turn prints what it cost: `in · cached · out · $ · context`.
 
 ## Config
 
 `~/.mote/config.json`: `provider` (`anthropic` or `vertex`), `vertex_project`,
 `vertex_region`, `model`, `effort`, `fallback_model` (retry there if the main model
-declines a request), `max_tokens`, `compact_at`, `compaction` (`api` or `own`), `keep_recent`, `memory_in_prompt`, `output_cap`,
-`learn_after`.
+declines a request), `max_tokens`, `compact_at`, `compaction` (`own` or `api`), `keep_recent`, `memory_in_prompt`, `output_cap`,
+`parallel` (`false` runs the tool calls of one reply in the order written, not at the same time), `learn_after`.
 
 ## Development
 
