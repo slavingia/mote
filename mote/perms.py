@@ -55,7 +55,8 @@ ask   edit **.env
 
 allow bash cd *
 allow bash pwd
-allow bash ls*
+allow bash ls
+allow bash ls *
 allow bash wc *
 allow bash head *
 allow bash tail *
@@ -100,6 +101,10 @@ META = re.compile(r"\$\(|`|<\(|>")  # substitution or redirection: a wildcard ru
 HARMLESS = re.compile(r"\d*>&\d+|\d*>>?\s*/dev/null|&>\s*/dev/null")  # 2>&1 and friends write no file
 RUNNERS = {"python", "python3", "node", "npx", "uv", "uvx", "bash", "sh", "zsh", "ruby", "perl", "env", "xargs"}
 WRAPPERS = {"command", "exec", "env", "nohup", "time", "builtin"}
+# Options that make an otherwise read-only program run a command or write a file.
+# Neither program accepts an abbreviation of these (checked: rg 15, git 2.54).
+OPTIONS = {"rg": re.compile(r"--(pre|hostname-bin)(=|$)"),
+           "git": re.compile(r"--(output|ext-diff|textconv)(=|$)")}
 
 
 def init():
@@ -151,6 +156,46 @@ def normalize(segment):
     return " ".join(words)
 
 
+def words(segment):
+    """The words bash would see, quotes removed. A character bash could still expand
+    ($, {, *, ?, [ outside single quotes) becomes \\0, since its result is unknown here."""
+    out, cur, quote, i = [], None, "", 0
+    while i < len(segment):
+        c = segment[i]
+        if not quote and c.isspace():
+            out, cur = out + [cur] if cur is not None else out, None
+        elif not quote and c in "'\"":
+            quote, cur = c, cur or ""
+        elif quote and c == quote:
+            quote = ""
+        elif c == "\\" and quote != "'" and i + 1 < len(segment):
+            cur, i = (cur or "") + segment[i + 1], i + 1
+        else:
+            cur = (cur or "") + ("\0" if quote != "'" and c in ("$" if quote else "${*?[") else c)
+        i += 1
+    return out + [cur] if cur is not None else out
+
+
+def runs(segment):
+    """Does this part carry an option that runs a command or writes a file, or a word
+    that could expand into one (`{--pre,x}`, `$'--pre'`, `*` next to a file named --pre)?"""
+    ws = words(normalize(segment))
+    opts = OPTIONS.get(ws[0] if ws else "")
+    return bool(opts) and any(opts.match(w) or w.startswith("\0") or (w.startswith("-") and "\0" in w)
+                              for w in ws[1:])
+
+
+def stretched(pattern, target):
+    """`ls*` names ls, not lsappinfo, and `git diff*` not git difftool: a wildcard
+    glued to a name does not cover a longer name."""
+    head = re.split(r"[*?\[]", pattern)[0]
+    if not head or head[-1].isspace() or "/" in head.split()[-1]:
+        return False
+    n = len(head.split())
+    tw = target.split()
+    return len(tw) >= n and tw[n - 1] != head.split()[-1]
+
+
 def resolve(path, cwd):
     return str((Path(cwd) / Path(path).expanduser()).resolve())
 
@@ -192,25 +237,31 @@ class Perms:
 
     def _match(self, tool, target):
         default, rules = self.rules()
-        verdict, exact = default, None  # exact: None = no rule matched, the role's default applies
+        verdict, rule = default, None  # rule: None = no rule matched, the role's default applies
         for action, rule_tool, pattern in rules:
             if rule_tool != tool:
                 continue
             hit = (path_pattern(pattern).match(target) if tool in ("read", "edit")
                    else fnmatch.fnmatchcase(target, pattern))
             if hit:
-                verdict, exact = action, pattern == target
-        return verdict, exact
+                verdict, rule = action, pattern
+        return verdict, rule
+
+    def _bash(self, target):
+        verdict, rule = self._match("bash", target)
+        # Allowed by a wildcard rule (not by name, and not by a role whose default is allow): the
+        # wildcard can't vouch for a substitution, a write to a file, an option that runs a
+        # command, or a longer program name.
+        if verdict == "allow" and rule not in (None, target) and (
+                META.search(HARMLESS.sub("", target)) or runs(target) or stretched(rule, target)):
+            return "ask"
+        return verdict
 
     def decide(self, tool, target, cwd=None):
-        verdict, exact = self._match(tool, target)
         if tool != "bash":
-            return verdict
-        # Allowed by a wildcard rule (not by name, and not by a role whose default is allow):
-        # the wildcard can't vouch for a substitution or a write to a file.
-        if verdict == "allow" and exact is False and META.search(HARMLESS.sub("", target)):
-            verdict = "ask"
-        stricter = [self._match("bash", normalize(target))[0]] if normalize(target) != target else []
+            return self._match(tool, target)[0]
+        verdict = self._bash(target)
+        stricter = [self._bash(normalize(target))] if normalize(target) != target else []
         for word in target.split():  # a path in a command answers to the read rules as well
             word = word.strip("'\"")
             if word.startswith(("~", "/")) or "/" in word or word.endswith(".env"):
@@ -300,8 +351,9 @@ def suggest(tool, target):
         words = target.split()
         keep = 2 if len(words) > 1 and re.fullmatch(r"[a-z][\w:-]*", words[1]) else 1
         prefix = " ".join(words[:keep])
-        # "python3 *" would allow anything, and a wildcard never covers a redirect or substitution.
-        if prefix == target or META.search(target) or (keep == 1 and words[0] in RUNNERS):
+        # "python3 *" would allow anything, and a wildcard never covers a redirect, a substitution
+        # or an option that runs a command.
+        if prefix == target or META.search(target) or runs(target) or (keep == 1 and words[0] in RUNNERS):
             return target
         return prefix + " *"
     if tool in ("edit", "read"):

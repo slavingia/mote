@@ -180,7 +180,8 @@ allow mcp  servant.read_*
   must pass. A part with `$(...)`, backticks or `>` is only covered by a rule that names
   it exactly. A path named in a command must also pass the `read` rules, so
   `cat ~/.ssh/id_rsa` asks even when `cat *` is allowed. `command sudo`, `/usr/bin/sudo`
-  and `FOO=1 sudo` are all still `sudo`.
+  and `FOO=1 sudo` are all still `sudo`. A wildcard rule does not cover an option that runs
+  code or writes a file (`rg --pre`, `git diff --output`), or a longer name (`ls*` is not `lsof`).
 - `mcp` patterns match `server.tool`. Starting a server runs code, so listing its tools
   (`server.`) is checked too.
 - Connector files, `mcp.json`, `.env` files and the home's `.gitignore` ask before an
