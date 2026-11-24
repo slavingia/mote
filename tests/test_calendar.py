@@ -6,11 +6,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
 from datetime import datetime
-from http.server import HTTPServer
+from http.server import HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 
 os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
@@ -519,3 +520,117 @@ class Senses(unittest.TestCase):
         self.assertFalse(cli.is_command(["listen", "to", "me"]))
         self.assertFalse(cli.is_command(["watch", "the", "door"]))
         self.assertFalse(cli.is_command(["listen", "carefully"]))
+
+
+class State(unittest.TestCase):
+    """One object that says what the agent does now, and the patches that keep a client's copy the same."""
+    def run_json(self, script, lines):
+        from mote import cli
+        from mote.agent import Agent
+        self.fake, events = FakeProvider(script), []
+        agent = Agent(home.config(), provider=self.fake)
+        agent.ctx.cwd = tempfile.mkdtemp()
+        cli.stream(agent, [json.dumps(line) + "\n" for line in lines], events.append)
+        return agent, events
+
+    def test_patches_build_the_same_object_as_the_file_and_show_each_step(self):
+        from fake import call
+        from mote import state
+        agent, events = self.run_json(
+            [reply(text("Looking."), call("bash", {"cmd": "grep -c x /dev/null"}, id="t1"), call("read", {"path": "/no/file"}, id="t2")),
+             reply(text("Done: nothing there."))], [{"type": "prompt", "text": "look"}])
+        seen, copies = {}, []
+        for event in events:
+            if event["type"] == "state":
+                seen = state.merge(seen, event["patch"])
+                copies.append(seen)
+        self.assertEqual(seen, state.read(agent.path))  # a client that only got patches has the whole state
+        self.assertEqual(seen, json.loads(agent.path.with_suffix(".state.json").read_text()))
+        self.assertEqual((copies[0]["state"], copies[0]["session"], "tool_calls" in copies[0]), ("running", agent.path.stem, False))
+        running = next(c for c in copies if c.get("tool_calls", {}).get("t1", {}).get("status") == "in_progress")
+        self.assertEqual(running["tool_calls"]["t1"]["kind"], "search")
+        self.assertEqual(running["tool_calls"]["t1"]["title"], "grep -c x /dev/null")
+        self.assertEqual(running["state"], "running")
+        self.assertEqual((seen["state"], seen["stop"]), ("idle", "end_turn"))
+        calls = seen["tool_calls"]
+        self.assertEqual({k: (v["kind"], v["status"]) for k, v in calls.items()},
+                         {"t1": ("search", "failed"), "t2": ("read", "failed")})  # grep found nothing; the file is not there
+        self.assertTrue(all(v["at"] <= v["ended"] for v in calls.values()))  # each step has its times
+        self.assertEqual([m["text"] for m in seen["messages"].values()], ["Looking.", "Done: nothing there."])
+        self.assertEqual(seen["usage"]["out"], 10)
+        self.assertGreaterEqual(seen["at"], seen["since"])
+        times = [c["at"] for c in copies]
+        self.assertEqual(times, sorted(set(times)))  # every change has a later `at` than the one before
+
+    def test_a_new_turn_starts_clean_and_the_plan_stays(self):
+        from fake import call
+        from mote import state
+        plan = "1. find it (done)\n2. fix it"
+        setter = f"{sys.executable} -m mote.cli state plan '{plan}' && {sys.executable} -m mote.cli state display '{{\"image\": \"a.png\"}}'"
+        agent, events = self.run_json([reply(call("bash", {"cmd": setter}, id="t1")), reply(text("one")), reply(text("two"))],
+                                      [{"type": "prompt", "text": "first"}, {"type": "prompt", "text": "second"}])
+        result = next(e for e in events if e["type"] == "tool_result")
+        self.assertEqual((result["error"], result["output"]), (False, "plan set\ndisplay set"))
+        patches = [e["patch"] for e in events if e["type"] == "state"]
+        self.assertTrue(any(p.get("plan") == plan and p.get("display") == {"image": "a.png"} for p in patches))  # the client hears of it
+        final = state.read(agent.path)
+        self.assertEqual((final["plan"], final["display"]), (plan, {"image": "a.png"}))
+        self.assertEqual([m["text"] for m in final["messages"].values()], ["two"])
+        self.assertNotIn("tool_calls", final)
+        self.assertEqual(state.kind("bash", {"cmd": "rm -rf build"}), "delete")
+        self.assertEqual(state.kind("bash", {"cmd": "mote fetch example.com"}), "fetch")
+        self.assertEqual(state.kind("bash", {"cmd": "npm test"}), "execute")
+        self.assertEqual(state.kind("mcp", {"server": "x"}), "other")
+
+    def test_a_new_session_goes_on_from_a_plan_and_a_cut_keeps_it(self):
+        from mote import state
+        from mote.agent import Agent
+        fake = FakeProvider([reply(text("on it"))])
+        agent = Agent(home.config(), provider=fake, seed="1. ship it")
+        agent.turn("go")
+        self.assertEqual(fake.requests[0]["messages"][0]["content"],
+                         "(This session goes on from another one. Its plan:\n1. ship it)\n\ngo")
+        self.assertEqual(state.read(agent.path)["plan"], "1. ship it")
+        fake.script = [reply(text("## Goal\nship")), reply(text("still on it"))]
+        agent.cfg, agent.context = {**agent.cfg, "compact_at": 1, "keep_recent": 0}, 5
+        agent.turn("and now?")
+        self.assertIn("## Plan (`mote state plan` changes it)\n1. ship it", fake.requests[-1]["messages"][0]["content"])
+        missing = subprocess.run([sys.executable, "-m", "mote.cli", "--from", "nope", "hi"], capture_output=True, text=True,
+                                 env={**os.environ, "MOTE_HOME": str(home.HOME)})
+        self.assertIn("has no plan to start from", missing.stderr)
+
+    def test_serve_gives_the_state_while_a_turn_runs(self):
+        from fake import call
+        fake = FakeProvider([reply(call("bash", {"cmd": "sleep 1.5"}, id="slow")), reply(text("done"))])
+        server = ThreadingHTTPServer(("127.0.0.1", 0), serve.handler(KEY, fake))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+
+        def get(query, key=KEY):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(f"{url}/state?{query}", headers={"x-api-key": key}), timeout=30) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+
+        self.assertEqual(get("user=zoe")[0], 404)  # no chat yet
+        self.assertEqual(get("user=zoe", "wrong")[0], 401)
+        body = json.dumps({"user": "zoe", "messages": [{"role": "user", "content": "wait a bit"}]}).encode()
+        post = threading.Thread(target=lambda: urllib.request.urlopen(
+            urllib.request.Request(url + "/chat/completions", body, {"x-api-key": KEY}), timeout=30).read())
+        post.start()
+        deadline, now = time.time() + 5, {}
+        while time.time() < deadline and now.get("tool_calls", {}).get("slow", {}).get("status") != "in_progress":
+            now = get("user=zoe")[1]
+        self.assertEqual((now["state"], now["tool_calls"]["slow"]["kind"]), ("running", "execute"))  # read in the middle of the turn
+        started = time.time()
+        status, later = get(f"user=zoe&at={now['at']}&wait=20")  # waits for the next change, and no longer
+        self.assertEqual(status, 200)
+        self.assertNotEqual(later["at"], now["at"])
+        self.assertLess(time.time() - started, 10)
+        post.join()
+        status, end = get(f"session={now['session']}")
+        self.assertEqual((status, end["state"], end["stop"], list(end["messages"].values())[-1]["text"]), (200, "idle", "end_turn", "done"))
+        self.assertEqual(get("session=../../etc/passwd")[0], 404)

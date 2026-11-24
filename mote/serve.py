@@ -6,16 +6,21 @@ and a calendar event can send what it said to this or another mote.
 The agent keeps its own history: requests with the same `user` (OpenAI) or `metadata.user_id` (Claude)
 are one session, and earlier messages in a request are not read. Pictures in the message go to the model.
 With `"stream": true` the text arrives as the model writes it, as the events of the API asked for.
-One request runs at a time. Every request needs the key in MOTE_KEY."""
+GET /v1/state gives what the agent does now (see state.py). One turn runs at a time; a read of the state
+does not wait for it. Every request needs the key in MOTE_KEY."""
 import contextlib
 import hashlib
 import hmac
 import json
 import os
+import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import home, providers
+from . import home, providers, state
+
+TURN = threading.Lock()  # one turn at a time; reads of the state do not wait for it
 
 
 def session(user):
@@ -45,7 +50,8 @@ def answer(text, images, user, provider=None, on_text=None, cfg=None):
     agent = Agent(cfg or home.config(), resume=path if path.exists() else None, provider=provider)
     agent.path = path
     agent.sink = lambda e: notes.append(e["text"]) if e["type"] == "note" else on_text and e["type"] == "text" and on_text(e["text"])
-    ok = run_turn(agent, text, images) == 0
+    with TURN:
+        ok = run_turn(agent, text, images) == 0
     return ok, agent.answer if ok else (notes[-1] if notes else "the turn failed"), agent
 
 
@@ -99,10 +105,29 @@ def handler(key, provider=None):
         def fail(self, status, kind, message):
             self.send(status, {"type": "error", "error": {"type": kind, "message": message}})
 
-        def do_POST(self):
+        def allowed(self):
             given = self.headers.get("x-api-key") or self.headers.get("Authorization", "").removeprefix("Bearer ")
-            if not hmac.compare_digest(given.encode(), key.encode()):
-                return self.fail(401, "authentication_error", "wrong or missing key")
+            return hmac.compare_digest(given.encode(), key.encode()) or self.fail(401, "authentication_error", "wrong or missing key")
+
+        def do_GET(self):
+            """GET /v1/state?user=<the user of the chat> or ?session=<id>: the state, whole. With `at` (the `at` of the
+            state the client has) and `wait` (seconds), the answer comes when the state is another one, or the time is up."""
+            url = urllib.parse.urlsplit(self.path)
+            ask = dict(urllib.parse.parse_qsl(url.query))
+            if not self.allowed():
+                return
+            if url.path.rstrip("/") != "/v1/state" or not (ask.get("user") or ask.get("session")):
+                return self.fail(404, "not_found_error", "GET /v1/state?user=... or ?session=...")
+            name = os.path.basename(ask.get("session", ""))
+            path = home.HOME / "sessions" / f"{name}.jsonl" if name else session(ask["user"])
+            until = time.time() + min(float(ask.get("wait") or 0), 60)
+            while (now := state.read(path)).get("at") == float(ask.get("at") or -1) and time.time() < until:
+                time.sleep(0.1)
+            self.send(200, now) if now else self.fail(404, "not_found_error", "no state for this session yet")
+
+        def do_POST(self):
+            if not self.allowed():
+                return
             path = self.path.split("?")[0].rstrip("/")
             claude = path.endswith("/messages")
             if not claude and not path.endswith("/chat/completions"):
@@ -147,7 +172,7 @@ def serve(address="127.0.0.1:8642"):
     if len(key) < 16:  # without a key, any page in a browser on this machine could give the agent a prompt
         raise SystemExit("mote serve: set MOTE_KEY to a secret of 16 or more characters; clients send it as the API key")
     host, _, port = address.rpartition(":")
-    server = HTTPServer((host or "127.0.0.1", int(port)), handler(key))
+    server = ThreadingHTTPServer((host or "127.0.0.1", int(port)), handler(key))
     print(f"mote serve: http://{server.server_address[0]}:{server.server_address[1]}/v1", flush=True)
     try:
         server.serve_forever()

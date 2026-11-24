@@ -6,7 +6,7 @@ import time
 from collections import Counter
 from datetime import date
 
-from . import home, mcp, providers, tools
+from . import home, mcp, providers, state, tools
 
 # $ per million tokens: input, output, cache read. Cache writes cost 1.25x input.
 PRICES = {
@@ -76,7 +76,7 @@ def view(lines, path):
 
 
 class Agent:
-    def __init__(self, cfg, resume=None, provider=None):
+    def __init__(self, cfg, resume=None, provider=None, seed=""):
         self.cfg = cfg
         self.provider = provider or providers.get(cfg)  # tests pass a scripted fake
         self.ctx = tools.Ctx(cwd=os.getcwd(), cfg=cfg)
@@ -88,6 +88,7 @@ class Agent:
         self.summary = None  # the latest own compaction's summary
         self.retry_at = 0  # context size below which own compaction is not tried again
         self.answer = ""  # the text of the last reply to a prompt; a reflection does not change it
+        self.seed, self.shown, self.ids = seed, {}, iter(())  # a plan to start from; the state as last sent; ids of the calls to come
         if resume:
             # Reuse the stored prompt byte for byte: history is only ever appended to.
             lines = [json.loads(line) for line in resume.read_text().splitlines()]
@@ -115,8 +116,18 @@ class Agent:
         else:
             print(f"\033[2m{text}\033[0m", file=sys.stderr, flush=True)
 
+    def _state(self, **patch):
+        """Change the state of the session, and tell a client what changed."""
+        new = state.change(self.path, patch)
+        changed, self.shown = state.diff(self.shown, new), new
+        if self.sink and changed:
+            self.sink({"type": "state", "patch": changed})
+
     def _started(self, name, args):
         self.calls += 1
+        title = tools.summary(name, args).split(" ", 1)[-1]
+        self._state(tool_calls={next(self.ids, f"call-{self.calls}"): {
+            "kind": state.kind(name, args), "title": title, "status": "in_progress", "at": round(time.time(), 2)}})
         if self.sink:
             self.sink({"type": "tool", "name": name, "summary": tools.summary(name, args)})
         else:
@@ -147,6 +158,8 @@ class Agent:
         keep = tail(self.messages, self.cfg["keep_recent"], start=1 if self.summary else 0)
         dropped = len(self.messages) - keep
         self.summary = summary
+        if plan := state.read(self.path).get("plan"):  # the plan is not in the conversation: it must outlive the cut
+            summary += f"\n\n## Plan (`mote state plan` changes it)\n{plan}"
         self.messages = [summary_message(summary, self.path)] + (self.messages[-keep:] if keep else [])
         self._write({"compacted": summary, "keep": keep})  # append-only: resume replays this marker
         self.note(f"  compacted {dropped} messages at {fmt(self.context)} context; kept {keep}")
@@ -186,6 +199,12 @@ class Agent:
         mine, label = not label, label or " ".join(text.split())[:72] or "session"
         if (today := date.today().isoformat()) != self.day:  # the prompt is frozen, with the date of the first day
             self.day, text = today, f"(The date is now {today}.)\n\n{text}"
+        if self.seed:  # a session that starts from the plan of another
+            self._state(plan=self.seed)
+            text, self.seed = f"(This session goes on from another one. Its plan:\n{self.seed})\n\n{text}", ""
+        self.ctx.session, stop = str(self.path), "error"
+        self._state(state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, model=self.cfg["model"],
+                    tool_calls=None, **({"messages": None} if mine else {}))
         self._add({"role": "user", "content": [*images, *([{"type": "text", "text": text}] if text else [])] if images else text})
         try:
             while True:
@@ -199,6 +218,9 @@ class Agent:
                 if reply.content:
                     self._add({"role": "assistant", "content": reply.content})
                 calls = [b for b in reply.content if b["type"] == "tool_use"]
+                said = "\n".join(b["text"] for b in reply.content if b["type"] == "text").strip()
+                if said and mine:
+                    self._state(messages={f"msg-{len(self.messages)}": {"text": said, "at": round(time.time(), 2)}})
                 if reply.stop == "pause":
                     continue
                 if reply.stop == "refusal":
@@ -206,9 +228,11 @@ class Agent:
                 if reply.stop == "max_tokens":
                     self.note("  reply hit max_tokens")
                 if not calls:
+                    stop = {"end": "end_turn"}.get(reply.stop, reply.stop)
                     if mine:
-                        self.answer = "\n".join(b["text"] for b in reply.content if b["type"] == "text").strip()
+                        self.answer = said
                     break
+                self.ids = iter([c["id"] for c in calls])
                 results, started = [], time.monotonic()
                 try:
                     if reply.stop != "tool_use":  # cut off mid-call: the input can't be trusted
@@ -220,15 +244,24 @@ class Agent:
                             self.sink({"type": "tool_result", "name": call["name"], "error": err, "output": str(out)[:SHOWN]})
                         results.append({"type": "tool_result", "tool_use_id": call["id"],
                                         "content": out, "is_error": err})
+                        self._state(tool_calls={call["id"]: {"status": "failed" if err else "completed",
+                                                             "ended": round(time.time(), 2)}})
                 finally:  # every call gets an answer, even on Ctrl-C, or the history is invalid
                     self.secs["tools"] += time.monotonic() - started  # batch() hands the results out as they are read
                     for call in calls[len(results):]:
                         results.append({"type": "tool_result", "tool_use_id": call["id"],
                                         "content": "Interrupted by the user.", "is_error": True})
+                        self._state(tool_calls={call["id"]: {"status": "cancelled", "ended": round(time.time(), 2)}})
                     self._add({"role": "user", "content": results})
                 if reply.stop == "refusal":
+                    stop = "refusal"
                     break
+        except KeyboardInterrupt:
+            stop = "cancelled"
+            raise
         finally:
+            self._state(state="idle", since=round(time.time(), 2), stop=stop, usage=dict(self.total), context=self.context,
+                        problems=sorted(p.name for p in (home.HOME / "problems").glob("*.md")))
             changed = home.commit(label)
             if changed:
                 more = f" and {len(changed) - 5} more" if len(changed) > 5 else ""
