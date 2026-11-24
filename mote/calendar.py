@@ -2,7 +2,7 @@
 
     ---
     when: 0 9 * * 1-5          five cron fields, or `every 15m` (h, d), or one time: 2026-12-01 09:00
-    run: ./check-disk.sh       optional: a shell command, run in the home under the permission rules
+    run: ./check-disk.sh       optional: a shell command, run in the home
     to: https://host/v1/...    optional: the URL that gets what the event said
     model: claude-sonnet-5-5   optional: any text setting of config.json, for this event only
     ---
@@ -19,7 +19,6 @@ import urllib.request
 from datetime import datetime, timedelta
 
 from . import home, secrets, tools
-from .perms import Perms
 
 DIR = home.HOME / "calendar"
 RAN = home.HOME / "sessions" / "calendar"  # one empty file per event; its time is the event's last start
@@ -113,7 +112,7 @@ def claim(now):
     return None
 
 
-def perform(name, keys, prompt, role="owner", provider=None):
+def perform(name, keys, prompt, provider=None):
     """Do one event. Returns (ok, what it said, session id or "")."""
     from .agent import Agent
     from .cli import run_turn
@@ -122,12 +121,12 @@ def perform(name, keys, prompt, role="owner", provider=None):
     cfg = home.choose(cfg, keys.get("model"))
     ok, said, session, command = True, "", "", keys.get("run")
     if command:
-        ctx = tools.Ctx(cwd=str(home.HOME), cfg=cfg, perms=Perms(role, interactive=False))
+        ctx = tools.Ctx(cwd=str(home.HOME), cfg=cfg)
         said, failed = tools.run("bash", {"cmd": command, "timeout": int(keys.get("timeout") or 600)}, ctx)
         ok, said = not failed, "" if said == "(no output)" else said
     if ok and prompt and (said or not command):
         notes = []
-        agent = Agent(cfg, interactive=False, role=role, provider=provider)
+        agent = Agent(cfg, provider=provider)
         agent.sink = lambda event: notes.append(event["text"]) if event["type"] == "note" else None
         ok = run_turn(agent, f"{prompt}\n\nOutput of `{command}`:\n{said}" if command else prompt) == 0
         said, session = agent.answer if ok else (notes[-1] if notes else "the turn failed"), agent.path.stem
@@ -152,14 +151,14 @@ def post(url, name, text):
     urllib.request.build_opener(NoRedirect).open(request, timeout=120).close()
 
 
-def run_due(role="owner", now=None, provider=None, send=post, out=print):
+def run_due(now=None, provider=None, send=post, out=print):
     """Run each event that is due, one after another. Returns 1 if an event or a delivery failed, else 0."""
     code = 0
     while event := claim(now or datetime.now()):
         name, keys, prompt = event
         started = time.time()
         try:
-            ok, said, session = perform(name, keys, prompt, role, provider)
+            ok, said, session = perform(name, keys, prompt, provider)
         except (Exception, SystemExit) as e:  # a bad setting in one event must not stop the others
             ok, said, session = False, f"{type(e).__name__}: {e}", ""
         line = {"event": name, "at": datetime.fromtimestamp(started).isoformat(" ", "minutes"), "ok": ok,

@@ -192,7 +192,7 @@ def run(name, task, agent, n, files):
         cmd = [os.environ.get("HERMES", "hermes"), "chat", "-Q", "--yolo", *(["--reasoning", effort] if effort else []),
                *(["--provider", provider] if provider else []), *(["-m", model] if model else []), "-q", prompt]
     else:
-        cmd = [sys.executable, "-m", "mote.cli", "--yolo", *(["-e", effort] if effort else []),
+        cmd = [sys.executable, "-m", "mote.cli", *(["-e", effort] if effort else []),
                *(["-m", model] if model else []), prompt]
     profile = (B / "sandbox.sb").read_text().replace("<BENCH>", str(B)).replace("<HOME>", str(Path.home())) \
         .replace("<HERMES>", str(HERMES_HOME))

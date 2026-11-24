@@ -14,8 +14,6 @@ from pathlib import Path
 
 from . import mcp, secrets
 from .home import HOME
-from . import perms
-from .perms import Perms
 
 
 def _schema(name, description, required, **props):
@@ -59,11 +57,7 @@ MAGIC = {"image/png": b"\x89PNG", "image/jpeg": b"\xff\xd8", "image/gif": b"GIF8
 class Ctx:
     cwd: str
     cfg: dict
-    perms: Perms = field(default_factory=Perms)
-    vault: object = None
-
-    def __post_init__(self):
-        self.vault = self.vault or secrets.Secrets(self.perms)
+    vault: object = field(default_factory=secrets.Secrets)
 
 
 def clip(text, ctx):
@@ -84,13 +78,12 @@ def _path(p, ctx):
     return (Path(ctx.cwd) / os.path.expanduser(p)).resolve()
 
 
-def bash(ctx, cmd, timeout=120, guard=True, env=None):
+def bash(ctx, cmd, timeout=120, env=None):
     moved = ""
     while not os.path.isdir(ctx.cwd):  # the folder we were in was deleted
         ctx.cwd, moved = os.path.dirname(ctx.cwd), "\n[the working directory no longer exists; now in its parent]"
     marker = HOME / "spill" / f"cwd-{os.getpid()}-{threading.get_ident()}"
     marker.parent.mkdir(parents=True, exist_ok=True)
-    rules_before = perms.snapshot() if guard else None  # off when the user approved, or a parallel batch guards
     # The command travels in a variable and is eval'd, so nothing in it (an unclosed heredoc, say)
     # can swallow the lines that record where the shell ended up.
     runner = f'__c=$MOTE_CMD; unset MOTE_CMD; eval "$__c"\n__s=$?; pwd -P > {shlex.quote(str(marker))} 2>/dev/null; exit $__s'
@@ -116,10 +109,6 @@ def bash(ctx, cmd, timeout=120, guard=True, env=None):
         note = f"\n[timed out after {timeout}s]"
     finally:
         _procs.discard(proc)
-        # Whatever the command text looked like, the rules only change with the user's say-so.
-        if guard and perms.snapshot() != rules_before:
-            perms.restore(rules_before)
-            moved += "\n[the permission rules were changed by this command and have been put back]"
     if marker.exists():
         ctx.cwd = marker.read_text().strip() or ctx.cwd
         marker.unlink()
@@ -170,43 +159,26 @@ def edit(ctx, path, new, old=None):
     return "ok", False
 
 
-def check(name, args, ctx):
-    """The permission step of one call: (refusal or None, whether it may change the rules)."""
-    try:
-        if name not in ("bash", "read", "edit", "mcp") or not isinstance(args, dict):
-            return f"Unknown tool or malformed call: {name}.", False
-        ok, why = ctx.perms.check(name, args, ctx.cwd)
-        return (None if ok else why), ctx.perms.rules_edit_approved
-    except Exception as e:
-        return f"{type(e).__name__}: {e}", False
-
-
-def run(name, args, ctx, checked=None, guard=True, env=None):
+def run(name, args, ctx, env=None):
     """Execute one tool call. Returns (content, is_error); never raises on bad input."""
-    refused, approved = checked or check(name, args, ctx)
-    out, err = (refused, True) if refused else _run(name, args, ctx, guard and not approved, env)
+    out, err = _run(name, args, ctx, env)
     return ctx.vault.scrub(out), err
 
 
 def batch(calls, ctx, before):
     """Run the (name, args) calls of one reply; yields their results in call order. Independent calls
-    run at once. A batch with an edit or a touch on the rules runs as the model wrote it, each call
-    checked just before it runs, as a later call may depend on what an earlier one did."""
-    p = ctx.perms
+    run at once. A batch with an edit runs as the model wrote it, as a later call may depend on it."""
     _interrupted.clear()
-    if len(calls) < 2 or not ctx.cfg.get("parallel", True) or any(n == "edit" or n == "bash" and isinstance(a, dict) and any(
-            p.guarded(n, t, ctx.cwd) for t in p.targets(n, a, ctx.cwd)) for n, a in calls):
+    if len(calls) < 2 or not ctx.cfg.get("parallel", True) or any(n == "edit" for n, _ in calls):
         for n, a in calls:
             before(n, a)
             yield run(n, a, ctx)
         return
-    checked = [(before(n, a), check(n, a, ctx))[1] for n, a in calls]  # on this thread: a check may prompt
+    for n, a in calls:
+        before(n, a)
     views = [replace(ctx) for _ in calls]  # every call starts in the batch's folder
-    # Secrets are handed out here, under the rules as they stand: a call that changes the rules
-    # mid-batch must not widen what a later call of the same batch holds.
-    envs = [_env(n, a, ctx) if not c[0] else None for (n, a), c in zip(calls, checked)]
-    rules, pool = perms.snapshot(), ThreadPoolExecutor(min(8, len(calls)))
-    futures = [pool.submit(run, n, a, v, c, False, e) for (n, a), v, c, e in zip(calls, views, checked, envs)]
+    pool = ThreadPoolExecutor(min(8, len(calls)))
+    futures = [pool.submit(run, n, a, v, _env(n, a, ctx)) for (n, a), v in zip(calls, views)]
     try:
         wait(futures)
     except KeyboardInterrupt:
@@ -218,14 +190,9 @@ def batch(calls, ctx, before):
         raise
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
-        put_back = perms.snapshot() != rules
-        if put_back:
-            perms.restore(rules)
     ctx.cwd = next((v.cwd for (n, _), v in reversed(list(zip(calls, views))) if n == "bash"), ctx.cwd)
-    out = [f.result() if not f.exception() else (f"{type(f.exception()).__name__}: {f.exception()}", True)
-           for f in futures]
-    note = "\n[the permission rules were changed by a command in this batch and have been put back]"
-    yield from ((o + note, e) if put_back and n == "bash" else (o, e) for (n, _), (o, e) in zip(calls, out))
+    yield from (f.result() if not f.exception() else (f"{type(f.exception()).__name__}: {f.exception()}", True)
+                for f in futures)
 
 
 def _env(name, args, ctx):
@@ -235,10 +202,12 @@ def _env(name, args, ctx):
         return None  # the call fails the same way when it runs
 
 
-def _run(name, args, ctx, guard, env=None):
+def _run(name, args, ctx, env=None):
     try:
+        if name not in ("bash", "read", "edit", "mcp") or not isinstance(args, dict):
+            return f"Unknown tool or malformed call: {name}.", True
         if name == "bash":
-            return bash(ctx, str(args["cmd"]), int(args.get("timeout") or 120), guard, env)
+            return bash(ctx, str(args["cmd"]), int(args.get("timeout") or 120), env)
         if name == "read":
             return read(ctx, str(args["path"]), int(args.get("offset") or 1), int(args.get("limit") or 300))
         if name == "edit":

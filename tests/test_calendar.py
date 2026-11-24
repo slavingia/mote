@@ -15,14 +15,13 @@ from pathlib import Path
 
 os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
 
-from mote import calendar, home, perms, serve  # noqa: E402
+from mote import calendar, home, serve  # noqa: E402
 from mote.calendar import following  # noqa: E402
 from mote.fetch import CHROMES, shot  # noqa: E402
 from fake import FakeProvider, reply, text  # noqa: E402
 
 home.init()
 home.track()
-perms.init()
 KEY = "a-key-of-sixteen-chars"
 
 
@@ -61,7 +60,6 @@ class Events(unittest.TestCase):
             shutil.rmtree(folder, ignore_errors=True)
         calendar.DIR.mkdir()
         calendar.LOG.unlink(missing_ok=True)
-        (perms.DIR / "cal.rules").write_text("default deny\nallow read **\nallow bash echo *\nallow bash true\nallow bash false\n")
         self.sent, self.fake = [], FakeProvider([])
 
     def event(self, name, head, prompt="", written="2026-11-24 10:00"):
@@ -71,7 +69,7 @@ class Events(unittest.TestCase):
 
     def run_due(self, now, script=()):
         self.fake.script, lines = list(script), []
-        code = calendar.run_due("cal", at(now), self.fake, lambda *a: self.sent.append(a), lines.append)
+        code = calendar.run_due(at(now), self.fake, lambda *a: self.sent.append(a), lines.append)
         self.assertEqual(self.fake.script, [])
         return code, lines
 
@@ -121,17 +119,6 @@ class Events(unittest.TestCase):
         self.assertEqual(self.sent, [("http://alerts", "broken", "calendar/broken failed: no disk\n[exit 1]")])
         self.assertIn("failed", lines[0])
 
-    def test_a_command_the_rules_do_not_allow_is_a_problem_not_a_run(self):
-        self.event("risky", "when: every 1m\nrun: touch /tmp/mote-calendar-risky")
-        (perms.DIR / "cal.rules").write_text("default ask\nallow read **\n")
-        code, _ = self.run_due("2026-11-24 10:01")
-        self.assertEqual(code, 1)
-        self.assertFalse(Path("/tmp/mote-calendar-risky").exists())
-        waiting = list((home.HOME / "problems").glob("approve-*touch*.md"))
-        self.assertTrue(waiting)
-        for path in waiting:
-            path.unlink()
-
     def test_two_callers_never_start_one_event_twice(self):
         self.event("once", "when: every 1m\nrun: echo x")
         now = at("2026-11-24 10:01")
@@ -155,9 +142,8 @@ class Events(unittest.TestCase):
 
 class Serve(unittest.TestCase):
     def setUp(self):
-        (perms.DIR / "cal.rules").write_text("default deny\nallow read **\n")
         self.fake = FakeProvider([])
-        self.server = HTTPServer(("127.0.0.1", 0), serve.handler(KEY, "cal", self.fake))
+        self.server = HTTPServer(("127.0.0.1", 0), serve.handler(KEY, self.fake))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
 
@@ -257,7 +243,7 @@ class Serve(unittest.TestCase):
             def request(self, *args):
                 raise providers.Unreachable("no route")
 
-        self.server.RequestHandlerClass = serve.handler(KEY, "cal", Down())
+        self.server.RequestHandlerClass = serve.handler(KEY, Down())
         self.assertIn("event: error", self.stream("/messages", "s3"))
         raw = self.stream("/chat/completions", "s4")
         self.assertIn("no route", raw)
@@ -293,7 +279,7 @@ class NoGit(unittest.TestCase):
             self.assertIn("mote git", result.stderr)
         self.assertIn("now under git", self.mote("git").stdout)
         self.assertIn("already", self.mote("git").stdout)
-        self.assertIn("permissions/owner.rules", self.mote("log").stdout)
+        self.assertIn("BODY.md", self.mote("log").stdout)
         Path(self.home, "skills/.env").write_text("TOKEN=supersecret\n")
         Path(self.home, "BODY.md").write_text("a fact\n")
         self.assertIn("undid: changes made outside a session", self.mote("undo").stdout)
@@ -369,6 +355,10 @@ class OldHome(unittest.TestCase):
 
 
 class StartingBody(unittest.TestCase):
+    def test_mote_stays_under_2700_lines(self):
+        source = Path(home.__file__).parent
+        self.assertLess(sum(len(p.read_text().splitlines()) for p in source.rglob("*.py")), 2700)
+
     def test_the_body_in_the_repo_names_every_command(self):
         import re
         from mote import cli
@@ -423,15 +413,14 @@ class Models(unittest.TestCase):
             self.assertEqual(sent["headers"]["authorization"], "Bearer fw-secret-1234")
             self.assertEqual(sent["body"]["model"], "accounts/deepseek-v4")
             from mote import secrets, tools  # and no shell command gets that key, by its name or by its value
-            c = tools.Ctx(cwd="/tmp", cfg=cfg, perms=perms.Perms(interactive=False, yolo=True))
+            c = tools.Ctx(cwd="/tmp", cfg=cfg)
             self.assertNotIn("FIREWORKS_API_KEY", c.vault.env("true"))
             self.assertEqual(c.vault.scrub("x fw-secret-1234"), "x $FIREWORKS_API_KEY")
 
     def test_serve_takes_the_name_from_the_request(self):
         fake, seen = FakeProvider([reply(text("a")), reply(text("b"))]), []
-        (perms.DIR / "cal.rules").write_text("default deny\nallow read **\n")
         for model in ("deepseek", "not-in-the-list"):
-            ok, _, agent = serve.answer("hi", [], None, "cal", fake, model=model)
+            ok, _, agent = serve.answer("hi", [], None, fake, model=model)
             seen.append((ok, agent.cfg["model"], agent.cfg["base_url"]))
         self.assertEqual(seen, [(True, "accounts/deepseek-v4", "https://fire.example/v1"),
                                 (True, home.config()["model"], home.config()["base_url"])])

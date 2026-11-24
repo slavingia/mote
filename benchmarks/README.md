@@ -57,14 +57,6 @@ The six requests of the table in the main README are from a private repo and are
 - `report.py`: one row per task and agent, with mean, lowest and highest. For mote it also
   says how long it waited for the model and what the reflection turn cost.
 
-## The permission rules on real commands
-
-    python benchmarks/commands.py ~/.claude/projects ~/.mote/sessions
-
-It takes every distinct shell command from the transcripts under those folders and asks the
-default owner rules about each. Nothing is run. It prints the count of each verdict, every
-command that made the checker raise, and the allowed commands that hold a risky word.
-
 ## How the numbers are taken
 
 - **Answer:** the last message of the agent with no tool call, read from its session store.
@@ -72,7 +64,7 @@ command that made the checker raise, and the allowed commands that hold a risky 
 - **Tokens sent:** input, cache read and cache write, summed over every request. For Hermes
   this includes the sessions it started. The calls it makes to a helper model for
   compression are not in its session totals, so its numbers are a lower bound.
-- **Both agents run with `--yolo`.** The sandbox is the guard, not the permission rules.
+- **Neither agent asks before a command.** Hermes runs with `--yolo`, and mote has no approvals. The sandbox is the guard.
 
 ## Limits
 

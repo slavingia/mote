@@ -3,7 +3,7 @@
 A small single agent that is careful with tokens. One model, one loop, four tools,
 and a home directory of plain files that holds everything it knows about itself.
 
-About 3,000 lines of Python in 15 files. No dependencies: only the standard library.
+About 2,400 lines of Python in 14 files. No dependencies: only the standard library.
 
 ## How it differs from Hermes
 
@@ -12,16 +12,16 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 
 | | Hermes | mote |
 |---|---|---|
-| Size | Hundreds of files; the CLI alone is 16,000 lines | About 3,000 lines in 15 files |
+| Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,400 lines in 14 files |
 | Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
-| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 2.5K tokens; about 8K with 103 skills listed |
+| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 2.4K tokens; about 8K with 103 skills listed |
 | Agents | Subagents and delegation | One agent, one conversation |
 | MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
 | Skills | Loaded whole on every use, however large they have grown | Any length, read in pieces: at most 8,000 chars per read, with `mote recall` to find the section |
 | Self-improvement | Skill and memory updates | The same. With `mote git`, every change is also a git commit you can read and undo |
 | State | SQLite database, config and backups spread over the home | Plain files in one folder; transcripts as JSONL. Git if you ask for it |
-| Approvals | Dangerous-command prompts | Per-role rule files: allow, ask, deny; once, always, never. With nobody there, nothing waits: the action is refused and written down as a problem |
-| Secrets | `.env` and external vaults | A `.env` beside the skill that uses it; the folder you may read is the secret you hold; values never shown to the model |
+| Approvals | Dangerous-command prompts | None. Every command runs. What may reach the agent, and what the machine lets it do, is set outside mote |
+| Secrets | `.env` and external vaults | A `.env` beside the skill that uses it; values never shown to the model |
 | Context growth | Its own compressor with a helper model | Its own summary, asked for on the cached conversation (the default), or the API's built-in compaction |
 | Models | Many providers | Claude through the Anthropic API or Vertex, or any server with the OpenAI chat completions API |
 | Unfinished work | Kanban | A `problems/` folder: one file for each thing it could not finish |
@@ -38,7 +38,7 @@ not general claims.
 ## Benchmark against Hermes
 
 These numbers are from the mote of 2026-11-23 (commit `e891be5`) and have not been run again.
-Since then the fixed prefix grew from 1.7K to about 2.5K tokens (problems, `mote fetch`, parallel
+Since then the fixed prefix grew from 1.7K to about 2.4K tokens (problems, `mote fetch`, parallel
 calls, the calendar, the starting body), and own compaction became the default. To run it yourself, on real Gumroad tasks that
 anyone can clone, see [benchmarks/](benchmarks/README.md).
 
@@ -90,18 +90,14 @@ mote -c                   continue the last session
 mote calendar             past and next events; `mote calendar run` runs the ones that are due
 mote serve [port]         the agent behind the Claude and OpenAI APIs
 mote git                  put the home under git; then log | diff | undo show and revert its changes
-mote rules [role]         permission rules, and requests waiting for approval
-mote fetch <url>          a web page as plain text (standard library only; asks first by default)
+mote fetch <url>          a web page as plain text (standard library only)
 mote shot <url> [file]    a web page as a picture, made by the Chrome on the machine
 mote recall <words>       best-matching sections of memory, skills and problems
 mote secret [folder NAME] list secrets by folder, or store one without the model seeing it
 mote mcp [server [tool [json]]]   list or call connectors without the model
 ```
 
-Flags: `-m model`, `-e effort`, `--role name`, `--yolo`. In chat: `/new /undo /cost /exit`.
-
-`--yolo` runs every `ask` with no question. A `deny` rule still holds where the text of a command shows
-the program. It cannot hold where the text does not: `x=sudo; $x ls` and `python3 -c "..."` run under `--yolo`.
+Flags: `-m model`, `-e effort`. In chat: `/new /undo /cost /exit`.
 
 ## The home: `~/.mote`
 
@@ -114,7 +110,6 @@ problems/<name>.md      work it could not finish, one file each
 calendar/<name>.md      what it does at a time, one file each
 connectors/<name>.py    MCP servers it can call
 mcp.json                other MCP servers (same shape as Claude Desktop's file)
-permissions/<role>.rules
 config.json
 sessions/               transcripts, one JSONL per session (never in git)
 ```
@@ -143,9 +138,9 @@ with the code, and a test fails when a command is missing from it. From the firs
 copy in the home belongs to the agent.
 
 A rule of thumb: if you would be surprised that the agent changed it by itself, it belongs in
-`SOUL.md`. `BODY.md` was `MEMORY.md` before; mote renames the file of an older home at the next
-start, and still reads `memory_in_prompt` from an older `config.json`. To make that a hard rule and not only an instruction, add
-`ask edit ~/.mote/SOUL.md` to the rules file.
+`SOUL.md`. This is an instruction to the agent and not a lock: nothing stops an edit.
+`BODY.md` was `MEMORY.md` before; mote renames the file of an older home at the next
+start, and still reads `memory_in_prompt` from an older `config.json`.
 
 A new home is plain files, with no git. `mote git` puts it under git. From then on the harness
 commits whatever changed after every turn, with your prompt as the commit message. `mote log` is
@@ -175,7 +170,7 @@ Say which of these orders need a person today. Answer [SILENT] if none does.
 
 - `when` is five cron fields, or `every 15m` (also `h` and `d`), or one date and time
   (`2026-12-01 09:00`). Times are local time.
-- `run` is a shell command, started in the home under the permission rules of the role. With no
+- `run` is a shell command, started in the home. With no
   prompt below it, no model is called and no token is spent.
 - The prompt is a normal new session. With `run`, it gets the command's output, and no output
   means there is nothing to do: the model is not called.
@@ -204,8 +199,7 @@ of a Claude request if the URL ends in `/messages`. So the receiver can be anyth
 one of those, and `mote serve` is one. If `calendar/.env` holds `KEY`
 (`mote secret calendar KEY`), it is sent as the API key. A redirect is never followed.
 
-An event runs with the role given to `mote calendar run [role]`, by default `owner`. So a role
-that may edit `calendar/` can do what that role can.
+An event can run any command, so whoever may write a file in `calendar/` can do what the agent can.
 
 ## Self-improvement
 
@@ -240,13 +234,12 @@ out  {"type": "text", "text": "..."}       the reply, as it streams
 out  {"type": "tool", "name": "bash", "summary": "bash  npm test"}
 out  {"type": "tool_result", "name": "bash", "error": false, "output": "first 2,000 chars"}
 out  {"type": "note", "text": "..."}       what the terminal shows in grey
-out  {"type": "turn_end", "ok": true, "usage": {...}, "context": 18250, "problems": ["approve-bash-curl.md"]}
+out  {"type": "turn_end", "ok": true, "usage": {...}, "context": 18250, "problems": ["deploy-key-missing.md"]}
 ```
 
-Nothing waits for an answer. An action that needs approval is refused and written to
-`problems/`, and each `turn_end` names the open problems, so the client can show them.
+Nothing waits for an answer. Each `turn_end` names the open problems, so the client can show them.
 
-`mote serve [[host:]port [role]]` puts the agent behind the API that it uses itself. It answers
+`mote serve [[host:]port]` puts the agent behind the API that it uses itself. It answers
 `POST /v1/messages` as Claude does and `POST /v1/chat/completions` as OpenAI does, so a client of
 either API can talk to the agent with a changed base URL.
 
@@ -276,13 +269,13 @@ curl localhost:8642/v1/chat/completions -H "Authorization: Bearer $MOTE_KEY" \
 (1280 pixels wide, the first 2000 down) and prints the path; the `read` tool then shows the
 picture to the model. It runs the Chrome or Chromium on the machine, once, with no window;
 `MOTE_CHROME` names another command. Both are shell commands and not tools, so they cost no
-tokens until they are used, and the `bash` rules decide whether they may run. There is no tool
+tokens until they are used. There is no tool
 that clicks or types in a page: that belongs to a connector or to the client.
 
 ## Problems
 
 Skills hold what was solved. `problems/` holds what was not. When a turn ends with part of
-the ask not done (a refused permission in an unattended run, a missing credential, a dead end),
+the ask not done (a missing credential, a dead end),
 the agent writes one file there and names it in its answer, so the work is not forgotten.
 The prompt lists the open problems, one line each, and `mote recall` searches them. A problem
 is not a goal: the agent leaves it alone until you ask, or until a task solves it. Then it
@@ -290,23 +283,19 @@ moves what it learned into a skill and deletes the file. `mote log` shows both s
 
 ## Secrets
 
-A secret lives in the folder of the knowledge that uses it, and being allowed to read
-that folder is what grants it. There is no separate vault and no separate access list.
+A secret lives in the folder of the knowledge that uses it. There is no separate vault.
 
 ```
-~/.mote/.env                      held by any role that may read BODY.md
-~/.mote/skills/github/.env        held by any role that may read skills/github/
-~/.mote/skills/github/admin/.env  a higher tier, for roles that may read admin/ too
+~/.mote/.env                      for every task
+~/.mote/skills/github/.env        beside the skill that uses it; a deeper folder wins over one above it
 ~/.mote/connectors/github.env     handed to the server `github` when it starts, and to nothing else
 ```
 
 - `mote secret skills/github GH_TOKEN` prompts you and saves it (mode 600). `mote secret`
   lists names by folder.
-- Held secrets are environment variables in the agent's shell commands. The model
+- Every secret in a `.env` of the home is an environment variable in the agent's shell commands. The model
   writes `$GH_TOKEN`; it never sees the value. Values are masked in every tool result
   before the model or the transcript gets it, and `.env` files are ignored by git.
-- A role that may not read a folder never gets its secrets:
-  `allow read ~/.mote/skills/github/*` but not `.../admin/*` is a read-only GitHub role.
 - A value can point somewhere else: `GH_TOKEN=$(security find-generic-password -s gh -w)`
   runs once, the first time a command uses `$GH_TOKEN`, so the secret itself can stay in
   Keychain or 1Password.
@@ -322,55 +311,30 @@ accidents, not against a hostile prompt. Because every value in a `.env` is mask
 wherever it appears, keep only real secrets there: a plain URL stored as a secret would
 be masked in every file the agent reads.
 
-## Permissions
+## No permissions
 
-One plain file per role. Each line is `allow|ask|deny  tool  pattern`, and the last
-matching line wins.
+mote asks nothing and refuses nothing. Every shell command, edit and connector call of the agent
+runs, in chat, in `mote calendar run`, in `mote --json` and in `mote serve`. There are no rule
+files, no roles and no approvals.
 
-```
-default ask
-allow read **
-ask   read ~/.ssh/**
-allow bash git status*
-deny  bash sudo*
-allow edit ~/code/app/*
-allow mcp  servant.read_*
-```
+An earlier mote had rules that read the text of each command (`allow`, `ask`, `deny`). They were a
+fifth of the code, a command could hide from them, and a machine with nobody there ran with
+`default allow` in any case. So the lines that matter are now outside mote:
 
-- `read` and `edit` patterns match the absolute path: `*` stays inside one folder, `**`
-  crosses folders. Matching ignores case on macOS.
-- `bash` patterns match each part of a command, split on `&& || ; | &`, and every part
-  must pass. A part with `$(...)`, backticks or `>` is only covered by a rule that names
-  it exactly. A path named in a command must also pass the `read` rules, so
-  `cat ~/.ssh/id_rsa` asks even when `cat *` is allowed. Words are read as bash expands them (quotes, `~`, `$VAR`,
-  globs, braces, an earlier `cd`); `cd ~/.ssh` asks too, and a word it can't work out asks. `command sudo`, `/usr/bin/sudo`
-  and `FOO=1 sudo` are all still `sudo`.
-  So are `if x; then sudo ls; fi`, `(sudo ls)`, `timeout 5 sudo`, `s"u"do`, `$(sudo ls)`,
-  `bash -c 'sudo ls'` and `find . -exec sudo`. No wildcard allows a program in a variable (`$x`).
-  A wildcard rule does not cover an option that runs code or writes a file (`rg --pre`,
-  `git diff --output`), or a longer name (`ls*` is not `lsof`), in any of these commands.
-- `mcp` patterns match `server.tool`. Starting a server runs code, so listing its tools
-  (`server.`) is checked too.
-- Connector files, `mcp.json`, `.env` files and the home's `.gitignore` ask before an
-  edit by default, because they run as code, hold secrets, or decide what git ignores.
-- The home's `.git` can run commands, so whatever the rules say, the edit tool never writes
-  there and a command that names it always asks, like a change to the rules.
-- At a prompt: once, always, no, never. "Always" and "never" append a line to the file.
-- When nobody is there (cron, a pipe, a client), nothing waits for an answer: the action is
-  refused and written down as a problem, `problems/approve-<rule>.md`, with the command and
-  the rule that would allow it. Approve by adding that line to the rules file; the problem
-  goes when the action next passes. `mote rules` lists what is waiting.
-- To run with no approvals at all, as on a machine with nobody there, the rules file is one line:
-  `default allow`. Every command then runs, in chat, in `mote calendar run` and in `mote serve`.
-  A `deny` line below it still holds, and a change to the rules files themselves is still refused.
-- Roles: `mote --role guest "..."` uses `permissions/guest.rules`. A role with no file can
-  do nothing. Whatever launches mote for someone else chooses the role.
-- The agent can't change the rules unattended, and is always asked when attended. The
-  rules files are compared before and after every shell command and put back if they
-  changed without your approval.
+- **Who may talk to the agent** is for the app in front of it (Coconut, Servant, your own client):
+  it decides which user and which prompt reach `mote serve` or `mote --json`. `mote serve` itself
+  has one key, `MOTE_KEY`.
+- **What the agent can touch** is for the machine: run mote as its own user, in a container or a
+  VM, or in a sandbox, and give that the files, network and credentials the agent should have.
+- **What the agent holds** is what you put in its home and its environment. A secret in a `.env`
+  of the home is available to every run.
 
-This is a policy layer, not a sandbox. Shell rules match text; a determined command can
-hide what it does. For untrusted callers, give the role no `bash` at all.
+What mote still does itself: secret values are masked in everything the model reads, the keys of
+the model providers and `MOTE_KEY` never reach a shell command, and with `mote git` each change of
+the home can be undone. A page that the agent reads can hold text that tells it what to do, and
+nothing in mote stops a command that follows from it. Do not run mote where that would be costly.
+
+A home made before this has a `permissions/` folder. Nothing reads it now; delete it.
 
 ## Connectors
 
@@ -398,7 +362,7 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 
 ## Where the tokens go
 
-- Fixed prefix (prompt plus tools) is about 2.5K tokens with a new home; about 320 of them are the starting `BODY.md`. Each listed skill adds its
+- Fixed prefix (prompt plus tools) is about 2.4K tokens with a new home; about 320 of them are the starting `BODY.md`. Each listed skill adds its
   name and up to 140 chars of its description, about 55 tokens at most.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
@@ -468,4 +432,4 @@ metadata server of a Google Cloud machine. A user login works; other credential 
 `tests/test_anthropic.py` checks that provider's request, stream reading, retries and fallback against recorded
 event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
 written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, `mote shot` and a home with no git.
-196 tests, about 18 seconds.
+147 tests, about 16 seconds. One of them fails when mote grows past 2,700 lines.

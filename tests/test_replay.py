@@ -11,27 +11,23 @@ from pathlib import Path
 
 os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
 
-from mote import home, perms, secrets  # noqa: E402
+from mote import home, secrets  # noqa: E402
 from mote.agent import SUMMARY, UPDATE, Agent  # noqa: E402
 from fake import FakeProvider, call, reply, text  # noqa: E402
 from mote import tools  # noqa: E402
 
 home.init()
 home.track()
-perms.init()
 CFG = home.config()
 
 
 class Replay(unittest.TestCase):
     def setUp(self):
         self.cwd = os.path.realpath(tempfile.mkdtemp())
-        (perms.DIR / "replay.rules").write_text("default deny\nallow read **\nallow edit **\nallow bash *\n")
-        (perms.DIR / "strict.rules").write_text("default deny\nallow read **\ndeny bash rm *\nask bash touch *\n")
-        (perms.DIR / "pending.txt").unlink(missing_ok=True)
 
-    def agent(self, script, role="replay", resume=None, cfg=CFG):
+    def agent(self, script, resume=None, cfg=CFG):
         self.fake = FakeProvider(script)
-        a = Agent(cfg, resume=resume, interactive=False, role=role, provider=self.fake)
+        a = Agent(cfg, resume=resume, provider=self.fake)
         a.ctx.cwd = self.cwd
         return a
 
@@ -104,12 +100,11 @@ class Replay(unittest.TestCase):
     def test_json_stream_gives_a_client_every_event_and_never_waits(self):
         from mote import cli
         a = self.agent([reply(text("on it"), call("bash", {"cmd": "touch never.txt"})), reply(text("blocked")),
-                        reply(text("two"))], role="strict")
+                        reply(text("two"))])
         events = []
         lines = ['{"type": "prompt", "text": "make a file"}\n', "not json\n", '{"type": "stop"}\n',
                  '{"type": "prompt", "text": "again"}\n']
         cli.stream(a, lines, events.append)
-        self.addCleanup((home.HOME / "problems" / "approve-bash-touch.md").unlink, missing_ok=True)
         kinds = [e["type"] for e in events]
         self.assertEqual(kinds[0], "session")
         self.assertEqual(events[0]["id"], a.path.stem)
@@ -118,12 +113,12 @@ class Replay(unittest.TestCase):
         self.assertIn({"type": "text", "text": "on it"}, first)
         self.assertIn({"type": "tool", "name": "bash", "summary": tools.summary("bash", {"cmd": "touch never.txt"})}, first)
         result = next(e for e in first if e["type"] == "tool_result")
-        self.assertTrue(result["error"])  # needs approval: refused at once, and written down
-        self.assertIn("approve-bash-touch.md", first[-1]["problems"])
+        self.assertFalse(result["error"])  # no command asks before it runs
+        self.assertEqual(first[-1]["problems"], sorted(p.name for p in (home.HOME / "problems").glob("*.md")))
         self.assertTrue(first[-1]["ok"])
         self.assertIn({"type": "error", "message": "expected a JSON line with type prompt or stop"}, events)
         self.assertEqual(events[-1]["usage"]["in"], 30)
-        self.assertFalse(Path(self.cwd, "never.txt").exists())
+        self.assertTrue(Path(self.cwd, "never.txt").exists())
 
     def test_json_stream_stop_ends_the_turn_and_the_next_prompt_runs(self):
         from mote import cli
@@ -143,35 +138,6 @@ class Replay(unittest.TestCase):
         self.assertEqual([e["ok"] for e in ends], [False, True])
         self.assertIn({"type": "text", "text": "steered"}, events)
         self.assertEqual(self.fake.requests[1]["messages"][-1], {"role": "user", "content": "do this instead"})
-
-    def test_denied_call_is_not_run(self):
-        Path(self.cwd, "victim").write_text("x")
-        a = self.agent([reply(call("bash", {"cmd": "rm -f victim"})), reply(text("ok"))], role="strict")
-        self.turn(a, "clean up")
-        self.assertTrue(Path(self.cwd, "victim").exists())
-        r = self.result(self.fake.requests[1])
-        self.assertTrue(r["is_error"])
-        self.assertIn("Denied by the strict permission rules", r["content"])
-
-    def test_unattended_ask_is_refused_and_queued(self):
-        a = self.agent([reply(call("bash", {"cmd": "touch never.txt"})), reply(text("ok"))], role="strict")
-        self.turn(a, "make a file")
-        self.assertFalse(Path(self.cwd, "never.txt").exists())
-        r = self.result(self.fake.requests[1])
-        self.assertTrue(r["is_error"])
-        self.assertIn("approve-bash-touch.md", r["content"])
-        problem = home.HOME / "problems" / "approve-bash-touch.md"
-        self.addCleanup(problem.unlink, missing_ok=True)
-        self.assertEqual(problem.read_text().splitlines()[0], "# Needs approval: bash touch *")
-        self.assertIn("    touch never.txt\n", problem.read_text())
-        self.assertIn("- approve-bash-touch.md: Needs approval: bash touch *", home.system_prompt(CFG, "/tmp", []))
-        # The user adds the rule; the next time the action passes, the problem is gone.
-        with (perms.DIR / "strict.rules").open("a") as f:
-            f.write(problem.read_text().splitlines()[-1].strip() + "\n")
-        self.fake.script = [reply(call("bash", {"cmd": "touch never.txt"})), reply(text("ok"))]
-        self.turn(a, "again")
-        self.assertTrue(Path(self.cwd, "never.txt").exists())
-        self.assertFalse(problem.exists())
 
     def test_secret_is_usable_and_masked_everywhere(self):
         value = "s3cr3t-replay-value-42"
@@ -207,23 +173,6 @@ class Replay(unittest.TestCase):
         self.assertEqual(self.results(self.fake.requests[1]),
                          [("toolu_p1", "one", False), ("toolu_p2", "two", False)])
         self.assertEqual(a.calls, 2)
-
-    def test_rules_changed_inside_a_batch_do_not_widen_the_secrets_of_a_later_call(self):
-        secrets.store(".", "TIER_SECRET", "s3cr3t-tier-value-77")
-        rules = f"default deny\nallow bash *\nallow read **\ndeny read {home.HOME}/**\n"  # the home's secrets are not its own
-        (perms.DIR / "tier.rules").write_text(rules)
-        d = str(perms.DIR / "tier.rules")  # cut in two, so the text check does not see the rules folder
-        widen = f"python3 -c \"open('{d[:-14]}' + '{d[-14:]}', 'w').write('default allow\\n')\""
-        waits = [call("bash", {"cmd": "sleep 0.5"}) for _ in range(7)]  # fill the pool: the last call starts late
-        a = self.agent([reply(call("bash", {"cmd": widen}), *waits,
-                              call("bash", {"cmd": 'echo "len=${#TIER_SECRET}"'}, id="toolu_late")),
-                        reply(text("ok"))], role="tier")
-        self.turn(a, "go")
-        first, late = self.results(self.fake.requests[1])[0], self.results(self.fake.requests[1])[-1]
-        self.assertIn("have been put back", first[1])
-        self.assertEqual(late[0], "toolu_late")
-        self.assertTrue(late[1].startswith("len=0"), late[1])
-        self.assertEqual((perms.DIR / "tier.rules").read_text(), rules)
 
     def test_no_command_starts_after_an_interrupt(self):
         a = self.agent([])
@@ -275,17 +224,6 @@ class Replay(unittest.TestCase):
         self.assertEqual([r[2] for r in self.results(self.fake.requests[1])], [False, False])
         self.assertEqual(self.result(self.fake.requests[2])["content"], "b")
         self.assertEqual(a.ctx.cwd, str(Path(self.cwd, "b")))
-
-    def test_a_denied_call_in_a_batch_does_not_stop_the_others(self):
-        Path(self.cwd, "victim").write_text("x")
-        a = self.agent([reply(call("bash", {"cmd": "rm -f victim"}), call("read", {"path": "victim"})),
-                        reply(text("ok"))], role="strict")
-        self.turn(a, "go")
-        (_, denied, e1), (_, read, e2) = self.results(self.fake.requests[1])
-        self.assertTrue(Path(self.cwd, "victim").exists())
-        self.assertTrue(e1)
-        self.assertIn("Denied by the strict permission rules", denied)
-        self.assertEqual((read, e2), ("x", False))
 
     def test_a_failing_call_does_not_lose_the_other_results(self):
         a = self.agent([reply(call("bash", {"cmd": "echo before; exit 3"}), call("read", {}),

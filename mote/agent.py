@@ -7,7 +7,6 @@ from collections import Counter
 from datetime import date
 
 from . import home, mcp, providers, tools
-from .perms import Perms
 
 # $ per million tokens: input, output, cache read. Cache writes cost 1.25x input.
 PRICES = {
@@ -77,10 +76,10 @@ def view(lines, path):
 
 
 class Agent:
-    def __init__(self, cfg, resume=None, interactive=True, yolo=False, role="owner", provider=None):
+    def __init__(self, cfg, resume=None, provider=None):
         self.cfg = cfg
         self.provider = provider or providers.get(cfg)  # tests pass a scripted fake
-        self.ctx = tools.Ctx(cwd=os.getcwd(), cfg=cfg, perms=Perms(role, interactive, yolo))
+        self.ctx = tools.Ctx(cwd=os.getcwd(), cfg=cfg)
         self.total = Counter()
         self.sink = None  # --json: a function that takes each event, in place of printing
         self.secs = Counter()  # where the time went since the last report: waiting for the model, running tools
