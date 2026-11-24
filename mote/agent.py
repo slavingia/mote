@@ -34,11 +34,12 @@ SUMMARISE = ("Do not call any tool now. The conversation above is about to be cu
              "values. Reply with the summary only.")
 UPDATE = (" The summary at the start of the conversation covers what came before it: write one new summary that "
           "covers both. Replace it, do not append to it, and keep what still matters from it.")
-SUMMARY = "The earlier conversation was compacted. Its summary:\n\n"
+SUMMARY = ("The earlier conversation was compacted. Its full text is in {path}: grep it for a detail the "
+           "summary lacks. The summary:\n\n")
 
 
-def summary_message(text):
-    return {"role": "user", "content": SUMMARY + text}
+def summary_message(text, path):
+    return {"role": "user", "content": SUMMARY.format(path=path) + text}
 
 
 def is_prompt(m):
@@ -59,13 +60,13 @@ def tail(messages, budget, start=0):
     return keep
 
 
-def view(lines):
+def view(lines, path):
     """The history the model sees, from a session file's lines: a marker swaps older messages for a summary."""
     messages, summary = [], None
     for line in lines:
         if "compacted" in line:
             summary = line["compacted"]
-            messages = [summary_message(summary)] + (messages[-line["keep"]:] if line["keep"] else [])
+            messages = [summary_message(summary, path)] + (messages[-line["keep"]:] if line["keep"] else [])
         else:
             messages.append(line)
     return messages, summary
@@ -84,7 +85,7 @@ class Agent:
             # Reuse the stored prompt byte for byte: history is only ever appended to.
             lines = [json.loads(line) for line in resume.read_text().splitlines()]
             self.path, self.system = resume, lines[0]["system"]
-            self.messages, self.summary = view(lines[1:])
+            self.messages, self.summary = view(lines[1:], resume)
             if lines[0].get("provider", self.provider.name) != self.provider.name:
                 self.messages = providers.portable(self.messages)  # its opaque blocks mean nothing to this one
             if os.path.isdir(lines[0].get("cwd", "")):
@@ -131,7 +132,7 @@ class Agent:
         keep = tail(self.messages, self.cfg["keep_recent"], start=1 if self.summary else 0)
         dropped = len(self.messages) - keep
         self.summary = summary
-        self.messages = [summary_message(summary)] + (self.messages[-keep:] if keep else [])
+        self.messages = [summary_message(summary, self.path)] + (self.messages[-keep:] if keep else [])
         self._write({"compacted": summary, "keep": keep})  # append-only: resume replays this marker
         self.note(f"  compacted {dropped} messages at {fmt(self.context)} context; kept {keep}")
         return reply.usage

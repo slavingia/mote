@@ -291,7 +291,7 @@ class Replay(unittest.TestCase):
         self.assertIn("## Goal", ask[-1]["content"])
         self.assertNotIn(UPDATE, ask[-1]["content"])
         self.assertEqual(sent[2]["tools"], sent[1]["tools"])  # same prefix: the summary request reads the cache
-        self.assertEqual(sent[3]["messages"], [{"role": "user", "content": SUMMARY + "SUMMARY-1"},
+        self.assertEqual(sent[3]["messages"], [{"role": "user", "content": SUMMARY.format(path=a.path) + "SUMMARY-1"},
                                                {"role": "user", "content": "third " + self.BIG}])
         self.assertEqual(a.total["read"], 990)  # the summary request is counted
         self.assertEqual(len(a.path.with_suffix(".usage").read_text().splitlines()), 4)
@@ -302,9 +302,9 @@ class Replay(unittest.TestCase):
         a.context = 1000
         self.turn(a, "fourth " + self.BIG)
         ask = self.fake.requests[4]["messages"]
-        self.assertEqual(ask[0]["content"], SUMMARY + "SUMMARY-1")
+        self.assertEqual(ask[0]["content"], SUMMARY.format(path=a.path) + "SUMMARY-1")
         self.assertIn(UPDATE, ask[-1]["content"])
-        self.assertEqual(self.fake.requests[5]["messages"], [{"role": "user", "content": SUMMARY + "SUMMARY-2"},
+        self.assertEqual(self.fake.requests[5]["messages"], [{"role": "user", "content": SUMMARY.format(path=a.path) + "SUMMARY-2"},
                                                              {"role": "user", "content": "fourth " + self.BIG}])
 
     def test_compaction_never_splits_a_tool_exchange(self):
@@ -316,7 +316,7 @@ class Replay(unittest.TestCase):
         self.turn(a, "go")
         before, after = self.fake.requests[2]["messages"][:-1], self.fake.requests[3]["messages"]
         self.assertEqual(len(before), 5)
-        self.assertEqual(after, [{"role": "user", "content": SUMMARY + "SUMMARY"}])  # keep less, never break a pair
+        self.assertEqual(after, [{"role": "user", "content": SUMMARY.format(path=a.path) + "SUMMARY"}])  # keep less, never break a pair
         for request in self.fake.requests:
             self.assert_pairs_intact(request["messages"])
 
@@ -328,7 +328,7 @@ class Replay(unittest.TestCase):
         self.fake.script = script
         self.turn(a, "go")
         after = self.fake.requests[4]["messages"]
-        self.assertEqual(after[0]["content"], SUMMARY + "SUMMARY")
+        self.assertEqual(after[0]["content"], SUMMARY.format(path=a.path) + "SUMMARY")
         self.assertEqual(after[1], {"role": "user", "content": "go"})
         self.assertEqual(len(after), 6)
         self.assert_pairs_intact(after)
