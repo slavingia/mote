@@ -88,6 +88,7 @@ class Agent:
         self.context = 0  # tokens the model read on the latest request
         self.summary = None  # the latest own compaction's summary
         self.retry_at = 0  # context size below which own compaction is not tried again
+        self.answer = ""  # the text of the last reply to a prompt; a reflection does not change it
         if resume:
             # Reuse the stored prompt byte for byte: history is only ever appended to.
             lines = [json.loads(line) for line in resume.read_text().splitlines()]
@@ -181,7 +182,9 @@ class Agent:
         """Run one user message to completion. Returns the usage of this turn."""
         spent = Counter()
         self.calls = 0
-        label = label or " ".join(text.split())[:72] or "session"
+        if not label:
+            self.answer = ""
+        mine, label = not label, label or " ".join(text.split())[:72] or "session"
         if (today := date.today().isoformat()) != self.day:  # the prompt is frozen, with the date of the first day
             self.day, text = today, f"(The date is now {today}.)\n\n{text}"
         self._add({"role": "user", "content": text})
@@ -204,6 +207,8 @@ class Agent:
                 if reply.stop == "max_tokens":
                     self.note("  reply hit max_tokens")
                 if not calls:
+                    if mine:
+                        self.answer = "\n".join(b["text"] for b in reply.content if b["type"] == "text").strip()
                     break
                 results, started = [], time.monotonic()
                 try:

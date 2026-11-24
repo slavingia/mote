@@ -1,0 +1,284 @@
+"""The calendar, `mote serve`, `mote shot` and a home with no git. Offline: no model calls."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from datetime import datetime
+from http.server import HTTPServer
+from pathlib import Path
+
+os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
+
+from mote import calendar, home, perms, serve  # noqa: E402
+from mote.calendar import following  # noqa: E402
+from mote.fetch import CHROMES, shot  # noqa: E402
+from fake import FakeProvider, reply, text  # noqa: E402
+
+home.init()
+home.track()
+perms.init()
+KEY = "a-key-of-sixteen-chars"
+
+
+def at(s):
+    return datetime.fromisoformat(s)
+
+
+class When(unittest.TestCase):
+    def test_cron_fields(self):
+        t = at("2026-11-24 10:07")  # a Tuesday
+        self.assertEqual(following("*/15 * * * *", t), at("2026-11-24 10:15"))
+        self.assertEqual(following("0 9 * * 1-5", t), at("2026-11-25 09:00"))
+        self.assertEqual(following("0 9 * * 1-5", at("2026-11-27 09:00")), at("2026-11-30 09:00"))  # over the weekend
+        self.assertEqual(following("30 8 1 * *", t), at("2026-12-01 08:30"))
+        self.assertEqual(following("0 0 29 2 *", t), at("2028-02-29 00:00"))
+        self.assertEqual(following("0 12 * * 7", t), following("0 12 * * 0", t))  # both are Sunday
+        self.assertEqual(following("0 12 * * 0", t), at("2026-11-29 12:00"))
+        self.assertEqual(following("0 0 1 * 5", t), at("2026-11-27 00:00"))  # the 1st or a Friday, as cron does
+        self.assertEqual(following("5,35 9-10 * * *", t), at("2026-11-24 10:35"))
+        self.assertIsNone(following("0 0 31 2 *", t))  # a day that never comes
+
+    def test_interval_and_one_time(self):
+        t = at("2026-11-24 10:07")
+        self.assertEqual(following("every 15m", t), at("2026-11-24 10:22"))
+        self.assertEqual(following("every 6 hours", t), at("2026-11-24 16:07"))
+        self.assertEqual(following("2026-12-01 09:00", t), at("2026-12-01 09:00"))
+        self.assertIsNone(following("2026-11-01 09:00", t))  # one time, and it has passed
+        for bad in ("soon", "61 * * * *", "* * * *", "a b c d e"):
+            with self.assertRaises(ValueError, msg=bad):
+                following(bad, t)
+
+
+class Events(unittest.TestCase):
+    def setUp(self):
+        for folder in (calendar.DIR, calendar.RAN):
+            shutil.rmtree(folder, ignore_errors=True)
+        calendar.DIR.mkdir()
+        calendar.LOG.unlink(missing_ok=True)
+        (perms.DIR / "cal.rules").write_text("default deny\nallow read **\nallow bash echo *\nallow bash true\nallow bash false\n")
+        self.sent, self.fake = [], FakeProvider([])
+
+    def event(self, name, head, prompt="", written="2026-11-24 10:00"):
+        path = calendar.DIR / f"{name}.md"
+        path.write_text(f"---\n{head}\n---\n{prompt}\n")
+        os.utime(path, (at(written).timestamp(),) * 2)
+
+    def run_due(self, now, script=()):
+        self.fake.script, lines = list(script), []
+        code = calendar.run_due("cal", at(now), self.fake, lambda *a: self.sent.append(a), lines.append)
+        self.assertEqual(self.fake.script, [])
+        return code, lines
+
+    def log(self):
+        return [json.loads(line) for line in calendar.LOG.read_text().splitlines()]
+
+    def test_a_command_with_no_prompt_never_calls_the_model(self):
+        self.event("disk", "when: every 5m\nrun: echo 91% full\nto: http://team/v1/messages")
+        self.assertEqual(self.run_due("2026-11-24 10:04"), (0, []))  # not due yet
+        code, lines = self.run_due("2026-11-24 10:05")
+        self.assertEqual((code, len(lines), self.fake.requests), (0, 1, []))
+        self.assertEqual(self.sent, [("http://team/v1/messages", "disk", "91% full")])
+        self.assertEqual(self.run_due("2026-11-24 10:06")[1], [])  # it ran: not due again
+        self.assertEqual(len(self.run_due("2026-11-24 10:10")[1]), 1)
+        self.assertEqual([(e["event"], e["ok"], e["said"]) for e in self.log()], [("disk", True, "91% full")] * 2)
+
+    def test_many_missed_times_are_one_run(self):
+        self.event("tick", "when: * * * * *\nrun: echo hi")
+        self.assertEqual(len(self.run_due("2026-11-24 18:00")[1]), 1)
+
+    def test_the_prompt_gets_the_output_and_the_answer_is_sent(self):
+        self.event("sales", "when: 0 9 * * *\nrun: echo 12 sales\nmodel: small-model", "Say if this is unusual.")
+        cfg = json.loads((home.HOME / "config.json").read_text())
+        (home.HOME / "config.json").write_text(json.dumps({**cfg, "to": "http://default/v1/chat/completions"}))
+        try:
+            code, _ = self.run_due("2026-11-25 09:00", [reply(text("Normal for a Wednesday."))])
+        finally:
+            (home.HOME / "config.json").write_text(json.dumps(cfg))
+        asked = self.fake.requests[0]["messages"][0]["content"]
+        self.assertEqual(asked, "Say if this is unusual.\n\nOutput of `echo 12 sales`:\n12 sales")
+        self.assertEqual(self.sent, [("http://default/v1/chat/completions", "sales", "Normal for a Wednesday.")])
+        entry = self.log()[0]
+        session = home.HOME / "sessions" / f"{entry['session']}.jsonl"
+        self.assertEqual(json.loads(session.read_text().splitlines()[0])["model"], "small-model")
+
+    def test_no_output_and_silent_send_nothing(self):
+        self.event("quiet", "when: every 1m\nrun: true\nto: http://team", "Never asked.")
+        self.event("silent", "when: every 1m\nto: http://team", "Anything new?")
+        code, lines = self.run_due("2026-11-24 10:01", [reply(text("[SILENT]"))])
+        self.assertEqual((code, self.sent, len(self.fake.requests)), (0, [], 1))
+        self.assertTrue(all("said nothing" in line for line in lines), lines)
+
+    def test_a_failure_goes_to_its_own_address(self):
+        self.event("broken", "when: every 1m\nrun: echo no disk; false\nto: http://team\nfail: http://alerts", "Never asked.")
+        code, lines = self.run_due("2026-11-24 10:01")
+        self.assertEqual((code, self.fake.requests), (1, []))
+        self.assertEqual(self.sent, [("http://alerts", "broken", "calendar/broken failed: no disk\n[exit 1]")])
+        self.assertIn("failed", lines[0])
+
+    def test_a_command_the_rules_do_not_allow_is_a_problem_not_a_run(self):
+        self.event("risky", "when: every 1m\nrun: touch /tmp/mote-calendar-risky")
+        (perms.DIR / "cal.rules").write_text("default ask\nallow read **\n")
+        code, _ = self.run_due("2026-11-24 10:01")
+        self.assertEqual(code, 1)
+        self.assertFalse(Path("/tmp/mote-calendar-risky").exists())
+        waiting = list((home.HOME / "problems").glob("approve-*touch*.md"))
+        self.assertTrue(waiting)
+        for path in waiting:
+            path.unlink()
+
+    def test_two_callers_never_start_one_event_twice(self):
+        self.event("once", "when: every 1m\nrun: echo x")
+        now = at("2026-11-24 10:01")
+        self.assertEqual(calendar.claim(now)[0], "once")
+        self.assertIsNone(calendar.claim(now))
+
+    def test_listing_shows_past_and_next(self):
+        self.event("disk", "when: every 5m\nrun: echo ok")
+        self.event("standup", "when: 0 9 * * 1-5", "What is open?")
+        self.event("party", "when: 2026-11-01 20:00", "Too late.")
+        self.event("typo", "when: tomorrow", "x")
+        self.run_due("2026-11-24 10:05")
+        shown = calendar.listing(at("2026-11-24 10:06"))
+        past, coming = shown.split("# next\n")
+        self.assertIn("disk  ok  ok", past)
+        self.assertEqual([line.split("  ")[1] for line in coming.splitlines()], ["disk", "standup", "party", "typo"])
+        self.assertIn("2026-11-25 09:00  standup  (0 9 * * 1-5)", coming)
+        self.assertIn("never again  party", coming)
+        self.assertIn("bad `when`", coming)
+
+
+class Serve(unittest.TestCase):
+    def setUp(self):
+        (perms.DIR / "cal.rules").write_text("default deny\nallow read **\n")
+        self.fake = FakeProvider([])
+        self.server = HTTPServer(("127.0.0.1", 0), serve.handler(KEY, "cal", self.fake))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def post(self, path, body, headers=None):
+        headers = {"Authorization": f"Bearer {KEY}"} if headers is None else headers
+        request = urllib.request.Request(self.url + path, json.dumps(body).encode(), headers)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_openai_and_claude_requests_get_their_own_reply(self):
+        self.fake.script = [reply(text("four"), usage=(10, 2, 0, 0)), reply(text("five"), usage=(10, 2, 0, 0))]
+        status, body = self.post("/chat/completions", {"model": "x", "messages": [
+            {"role": "system", "content": "ignored"}, {"role": "user", "content": "2+2?"}]})
+        self.assertEqual((status, body["choices"][0]["message"]), (200, {"role": "assistant", "content": "four"}))
+        self.assertEqual(body["usage"], {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12})
+        status, body = self.post("/messages", {"model": "x", "max_tokens": 9, "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "2+3?"}]}]}, {"x-api-key": KEY})
+        self.assertEqual((status, body["content"], body["stop_reason"]), (200, [{"type": "text", "text": "five"}], "end_turn"))
+        self.assertEqual([r["messages"][-1]["content"] for r in self.fake.requests], ["2+2?", "2+3?"])
+
+    def test_the_same_user_is_one_session(self):
+        self.fake.script = [reply(text("Hello Ada.")), reply(text("Ada.")), reply(text("Who?"))]
+        for user, said in (("ada", "I am Ada."), ("ada", "Who am I?"), ("bob", "Who am I?")):
+            self.assertEqual(self.post("/chat/completions", {"user": user, "messages": [{"role": "user", "content": said}]})[0], 200)
+        self.assertEqual([len(r["messages"]) for r in self.fake.requests], [1, 3, 1])
+
+    def test_refusals(self):
+        ask = {"messages": [{"role": "user", "content": "hi"}]}
+        self.assertEqual(self.post("/messages", ask, {})[0], 401)
+        self.assertEqual(self.post("/messages", ask, {"x-api-key": "wrong"})[0], 401)
+        self.assertEqual(self.post("/models", ask)[0], 404)
+        self.assertEqual(self.post("/messages", {**ask, "stream": True})[0], 400)
+        self.assertEqual(self.post("/messages", {"messages": []})[0], 400)
+        self.assertEqual(self.fake.requests, [])
+        with self.assertRaises(SystemExit):  # no key, no server
+            os.environ.pop("MOTE_KEY", None)
+            serve.serve()
+
+    def test_a_calendar_event_can_tell_another_mote(self):
+        """The meta case: what an event said arrives at `mote serve` as a prompt, in both body shapes."""
+        self.fake.script = [reply(text("noted")), reply(text("noted again"))]
+        (calendar.DIR).mkdir(exist_ok=True)
+        (calendar.DIR / ".env").write_text(f"KEY={KEY}\n")
+        try:
+            calendar.post(self.url + "/messages", "disk", "91% full")
+            calendar.post(self.url + "/chat/completions", "disk", "92% full")
+        finally:
+            (calendar.DIR / ".env").unlink()
+        self.assertEqual([r["messages"][-1]["content"] for r in self.fake.requests], ["91% full", "92% full"])
+        self.assertEqual(len(self.fake.requests[1]["messages"]), 3)  # both came from calendar/disk: one session
+
+
+class NoGit(unittest.TestCase):
+    def mote(self, *args):
+        env = {**os.environ, "MOTE_HOME": self.home}
+        return subprocess.run([sys.executable, "-m", "mote.cli", *args], capture_output=True, text=True, env=env)
+
+    def test_a_new_home_has_no_git_until_asked(self):
+        self.home = os.path.join(tempfile.mkdtemp(), "home")
+        self.assertEqual(self.mote("home").stdout.strip(), os.path.realpath(self.home))
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".git")))
+        self.assertTrue(os.path.isdir(os.path.join(self.home, "calendar")))
+        for command in ("log", "diff", "undo"):
+            result = self.mote(command)
+            self.assertEqual((result.returncode, result.stdout), (1, ""))
+            self.assertIn("mote git", result.stderr)
+        self.assertIn("now under git", self.mote("git").stdout)
+        self.assertIn("already", self.mote("git").stdout)
+        self.assertIn("permissions/owner.rules", self.mote("log").stdout)
+        Path(self.home, "skills/.env").write_text("TOKEN=supersecret\n")
+        Path(self.home, "MEMORY.md").write_text("a fact\n")
+        self.assertIn("undid: changes made outside a session", self.mote("undo").stdout)
+        tracked = subprocess.run(["git", "-C", self.home, "ls-files"], capture_output=True, text=True).stdout
+        self.assertNotIn(".env", tracked.replace(".gitignore", ""))
+
+    def test_no_commit_reaches_a_repo_above_the_home(self):
+        above = tempfile.mkdtemp()
+        subprocess.run(["git", "init", "-q", above], check=True)
+        self.home = os.path.join(above, "home")
+        self.mote("home")
+        self.mote("undo")
+        self.assertEqual(subprocess.run(["git", "-C", above, "log", "--oneline"], capture_output=True, text=True).stdout, "")
+        self.assertEqual(subprocess.run(["git", "-C", above, "diff", "--cached", "--name-only"],
+                                        capture_output=True, text=True).stdout, "")
+
+
+CHROME = os.environ.get("MOTE_CHROME") or next((c for c in CHROMES if shutil.which(c)), None)
+
+
+@unittest.skipUnless(CHROME, "no Chrome on this machine")
+class Shot(unittest.TestCase):
+    def test_a_page_becomes_a_png(self):
+        from http.server import BaseHTTPRequestHandler
+
+        class Page(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(b"<h1 style='background:red'>hello</h1>")
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Page)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            path = shot(f"http://127.0.0.1:{server.server_address[1]}/", os.path.join(tempfile.mkdtemp(), "a/page.png"))
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(Path(path).read_bytes()[:4], b"\x89PNG")
+
+    def test_only_web_addresses(self):
+        from mote.fetch import address
+        self.assertEqual(address("file:///etc/passwd"), "https://file:///etc/passwd")
+        self.assertEqual(address("example.com"), "https://example.com")

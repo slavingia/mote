@@ -1,7 +1,7 @@
 [project]
 name = "mote"
 version = "0.1.0"
-description = "A small, token-frugal single agent: a soul, memory, skills, git, and a tiny MCP client."
+description = "A small, token-frugal single agent: a soul, memory, skills, a calendar, and a tiny MCP client."
 requires-python = ">=3.10"
 dependencies = []
 

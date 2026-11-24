@@ -22,7 +22,7 @@ from pathlib import Path
 from .home import HOME
 
 POINTER = re.compile(r"\$\((.+)\)\Z", re.S)
-PROVIDER = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY")  # the harness's own credentials stay with the harness
+PROVIDER = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "MOTE_KEY")  # the harness's own credentials stay with the harness
 SENSITIVE = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL", re.I)
 followed = {}  # value -> name, for every pointer followed in this process, so its output is masked too
 

@@ -3,13 +3,19 @@ mote "do this"  run one prompt and exit (stdin is appended if piped)
 mote -c         continue the last session
 mote --json     for a client: prompts in and events out, as JSON lines (see README)
 
-mote log [n]    what the agent changed about itself
+mote calendar        past and next events of the calendar (files in calendar/)
+mote calendar run [role]     run the events that are due, then exit; cron or a client calls this each minute
+mote serve [[host:]port [role]]   answer Claude and OpenAI API requests with the agent (needs MOTE_KEY)
+
+mote git        put the home under git: from then on every turn is one commit
+mote log [n]    what the agent changed about itself (needs `mote git`)
 mote diff [rev] show one of those changes (default: the latest)
 mote undo [n]   revert the last n changes
 mote mcp [server [tool [json-args]]]   list or call connectors without spending tokens
 mote rules [role]   show a role's permission rules and anything waiting for approval
 mote recall <words>          the sections of memory, skills and problems that best match
 mote fetch <url>             a web page as plain text
+mote shot <url> [file.png]   a web page as a picture, made by the Chrome on this machine
 mote secret                  list which folders hold which secrets (names only)
 mote secret <folder> <NAME>  store one; you are prompted, so it never passes through the model
 mote home       print the home directory
@@ -45,7 +51,8 @@ def is_command(argv):
     """`mote undo` is a command; `mote undo the last change` is a prompt."""
     n, number = len(argv) - 1, len(argv) == 2 and argv[1].isdigit()
     return {"home": n == 0, "log": n == 0 or number, "undo": n == 0 or number, "diff": n <= 1, "rules": n <= 1,
-            "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1}.get(argv[0], False)
+            "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1, "shot": n in (1, 2), "git": n == 0,
+            "calendar": n == 0 or argv[1] == "run" and n <= 2, "serve": n <= 2}.get(argv[0], False)
 
 
 def manage(cmd, rest):
@@ -60,6 +67,33 @@ def manage(cmd, rest):
         except Exception as e:  # no network, a bad address, an HTTP error
             print(f"could not fetch {rest[0]}: {e}", file=sys.stderr)
             return 1
+    elif cmd == "shot":
+        from .fetch import shot
+        try:
+            print(shot(rest[0], rest[1] if len(rest) > 1 else home.HOME / "spill" / f"shot-{os.getpid()}.png"))
+        except Exception as e:  # no browser, no network, a page that never loads
+            print(f"could not take a picture of {rest[0]}: {e}", file=sys.stderr)
+            return 1
+    elif cmd == "calendar":
+        from . import calendar
+        if not rest:
+            print(calendar.listing())
+            return 0
+        try:
+            return calendar.run_due(rest[1] if len(rest) > 1 else "owner")
+        finally:
+            mcp.close_all()
+    elif cmd == "serve":
+        from .serve import serve
+        try:
+            serve(*rest)
+        finally:
+            mcp.close_all()
+    elif cmd == "git":
+        print(f"{home.HOME} is now under git: every turn is one commit" if home.track() else f"{home.HOME} is already under git")
+    elif cmd in ("log", "diff", "undo") and not home.tracked():
+        print(home.OFF, file=sys.stderr)
+        return 1
     elif cmd == "secret":
         if len(rest) == 2:
             path = secrets.store(rest[0], rest[1], getpass.getpass(f"{rest[1]}: "))

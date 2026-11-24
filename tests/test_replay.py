@@ -17,6 +17,7 @@ from fake import FakeProvider, call, reply, text  # noqa: E402
 from mote import tools  # noqa: E402
 
 home.init()
+home.track()
 perms.init()
 CFG = home.config()
 

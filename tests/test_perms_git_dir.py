@@ -9,6 +9,7 @@ os.environ.setdefault("MOTE_HOME", tempfile.mkdtemp(prefix="mote-test-"))  # ano
 from mote import home, perms, tools  # noqa: E402
 
 home.init()
+home.track()
 perms.init()
 H = home.HOME
 CFG = home.config()
