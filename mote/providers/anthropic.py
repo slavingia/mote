@@ -1,14 +1,12 @@
-"""Claude through the Anthropic API or Vertex: HTTPS and server-sent events on the standard library, no SDK."""
+"""Claude through the Anthropic API: HTTPS and server-sent events on the standard library, no SDK."""
 import email.utils
 import http.client
 import json
 import os
 import random
 import ssl
-import subprocess
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 
 from . import AuthError, ProviderError, RateLimited, Reply, StatusError, Unreachable
@@ -17,9 +15,6 @@ VERSION = "2026-10-21"  # the anthropic-version the SDK sent
 COMPACT = "compact-2026-01-12"
 FALLBACK = "fallback-credit-2026-07-01"  # a refusal then carries a credit token for the retry on the fallback model
 RETRIES, TIMEOUT = 2, 600  # the SDK's defaults: two retries, ten minutes
-GCLOUD = ["gcloud", "auth", "print-access-token"]
-HOSTS = {"global": "aiplatform.googleapis.com", "us": "aiplatform.us.rep.googleapis.com",
-         "eu": "aiplatform.eu.rep.googleapis.com"}  # any other region: <region>-aiplatform.googleapis.com
 # Anything else (end_turn, stop_sequence, ...) ends the turn.
 STOP = {"tool_use": "tool_use", "max_tokens": "max_tokens", "refusal": "refusal", "pause_turn": "pause"}
 # An error event inside a stream names a type, not a status.
@@ -28,15 +23,13 @@ STATUS = {"invalid_request_error": 400, "authentication_error": 401, "permission
 
 
 class Provider:
-    name = "anthropic"  # Vertex too: same blocks, same signatures
+    name = "anthropic"
 
-    def __init__(self, cfg, opener=None, sleep=time.sleep, run=subprocess.run):  # tests pass fakes
+    def __init__(self, cfg, opener=None, sleep=time.sleep):  # tests pass fakes
         self.open = opener or urllib.request.build_opener(
             urllib.request.HTTPSHandler(context=ssl.create_default_context())).open
         self.sleep = sleep
         self.pinned = False  # the fallback model took over once; later requests start there
-        self.vertex = cfg["provider"] == "vertex" and (cfg["vertex_project"], cfg["vertex_region"])
-        self.run, self.token, self.token_at = run, None, 0.0
 
     def request(self, system, messages, tools, cfg, on_text):
         body = {
@@ -96,14 +89,6 @@ class Provider:
         """The URL, headers and bytes of one request."""
         headers = {"content-type": "application/json", "user-agent": "mote",
                    **({"anthropic-beta": ",".join(betas)} if betas else {})}
-        if self.vertex:  # the model moves into the URL and the version into the body; betas stay a header
-            project, region = self.vertex
-            host = HOSTS.get(region, f"{region}-aiplatform.googleapis.com")
-            base = os.environ.get("ANTHROPIC_VERTEX_BASE_URL") or f"https://{host}/v1"
-            url = (f"{base.rstrip('/')}/projects/{project}/locations/{region}/publishers/anthropic/models/"
-                   f"{urllib.parse.quote(body['model'], safe='@')}:streamRawPredict")
-            body = {**{k: v for k, v in body.items() if k != "model"}, "anthropic_version": VERSION}
-            return url, {**headers, "authorization": f"Bearer {self.access_token()}"}, json.dumps(body).encode()
         key, token = os.environ.get("ANTHROPIC_API_KEY"), os.environ.get("ANTHROPIC_AUTH_TOKEN")
         if not (key or token):
             raise AuthError("set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN")
@@ -112,29 +97,9 @@ class Provider:
         base = os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
         return base.rstrip("/") + "/v1/messages", headers, json.dumps(body).encode()
 
-    def access_token(self):
-        """A Vertex token from gcloud, kept ten minutes: gcloud hands out its cached token, whose expiry it hides."""
-        if not self.token or time.monotonic() - self.token_at > 600:
-            self.token = None
-            try:
-                out = self.run(GCLOUD, capture_output=True, text=True, timeout=60)
-            except (OSError, subprocess.TimeoutExpired) as e:
-                raise AuthError(f"Vertex needs `{' '.join(GCLOUD)}` to work: {e}") from e
-            if out.returncode or not out.stdout.strip():
-                last = (out.stderr.strip().splitlines() or ["no token"])[-1]
-                raise AuthError(f"`{' '.join(GCLOUD)}` failed: {last}")
-            self.token, self.token_at = out.stdout.strip(), time.monotonic()
-        return self.token
-
     def stream(self, body, betas, on_text, retries=RETRIES):
         """One streamed request, joined into the final message (a plain dict)."""
-        try:
-            resp = self.send(*self.post(body, betas), retries)
-        except AuthError:
-            if not (self.vertex and self.token):
-                raise
-            self.token = None  # revoked or expired early: one more try with a new token
-            resp = self.send(*self.post(body, betas), retries)
+        resp = self.send(*self.post(body, betas), retries)
         with resp:
             try:
                 return accumulate(resp, on_text)

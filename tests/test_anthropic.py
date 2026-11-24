@@ -4,7 +4,6 @@ import io
 import json
 import os
 import ssl
-import subprocess
 import unittest
 import urllib.error
 from pathlib import Path
@@ -141,14 +140,12 @@ class AnthropicProvider(unittest.TestCase):
             with self.assertRaises(providers.AuthError):
                 self.request(message(BLOCKS))
 
-    def test_unknown_provider_or_missing_project_fails_with_one_line(self):
-        with self.assertRaises(SystemExit) as e:
-            providers.get({**CFG, "provider": "bedrock"})
-        self.assertEqual(str(e.exception), "mote: provider 'bedrock' is not supported; "
-                                           "set \"provider\" to \"anthropic\" or \"vertex\" in config.json")
-        with self.assertRaises(SystemExit) as e:
-            providers.get({**CFG, "provider": "vertex", "vertex_project": ""})
-        self.assertEqual(str(e.exception), "mote: Vertex needs \"vertex_project\" in config.json")
+    def test_unknown_provider_fails_with_one_line(self):
+        for name in ("bedrock", "vertex"):
+            with self.assertRaises(SystemExit) as e:
+                providers.get({**CFG, "provider": name})
+            self.assertEqual(str(e.exception), f"mote: provider {name!r} is not supported; "
+                                               "set \"provider\" to \"anthropic\" in config.json")
 
     # The stream
 
@@ -354,86 +351,6 @@ class AnthropicProvider(unittest.TestCase):
                          http_error(500), cfg=self.FALLBACK)[0]
         self.assertEqual([b["messages"][-1]["role"] for b in (self.body(1), self.body(2))], ["assistant", "user"])
         self.assertEqual((r.stop, r.usage["out"], len(self.opener.requests), self.sleeps), ("refusal", 9, 3, []))
-
-
-VERTEX = {**CFG, "provider": "vertex", "vertex_project": "proj-1", "vertex_region": "us-east5"}
-
-
-class Gcloud:
-    """Stands in for subprocess.run: hands out tok1, tok2, ... or fails as told."""
-    def __init__(self, fail=None):
-        self.calls, self.fail = [], fail
-
-    def __call__(self, args, **kw):
-        self.calls.append(args)
-        if isinstance(self.fail, BaseException):
-            raise self.fail
-        if self.fail:
-            return subprocess.CompletedProcess(args, 1, "", f"WARNING: x\n{self.fail}\n")
-        return subprocess.CompletedProcess(args, 0, f"tok{len(self.calls)}\n", "")
-
-
-@mock.patch.dict(os.environ, {"ANTHROPIC_VERTEX_BASE_URL": "", **ENV})
-class VertexProvider(unittest.TestCase):
-    def request(self, *answers, cfg=VERTEX, gcloud=None, provider=None):
-        self.opener, self.gcloud = Opener(*answers), gcloud or Gcloud()
-        p = provider or Provider(cfg, opener=self.opener, sleep=lambda s: None, run=self.gcloud)
-        return p.request("the prompt", [{"role": "user", "content": "hi"}], [], cfg, lambda t: None), p
-
-    def test_url_body_and_headers_for_a_region(self):
-        r = self.request(message(BLOCKS))[0]
-        req = self.opener.requests[0]
-        self.assertEqual(req["url"], "https://us-east5-aiplatform.googleapis.com/v1/projects/proj-1/locations/us-east5"
-                                     "/publishers/anthropic/models/claude-opus-5-5:streamRawPredict")
-        self.assertNotIn("model", req["body"])
-        self.assertEqual((req["body"]["anthropic_version"], req["body"]["stream"]), ("2026-10-21", True))
-        self.assertEqual(req["headers"]["authorization"], "Bearer tok1")
-        self.assertEqual(req["headers"]["anthropic-beta"], "compact-2026-01-12")
-        self.assertNotIn("x-api-key", req["headers"])
-        self.assertNotIn("anthropic-version", req["headers"])  # the SDK's Vertex client sent none
-        self.assertEqual((r.content, self.gcloud.calls), (BLOCKS, [["gcloud", "auth", "print-access-token"]]))
-
-    def test_global_and_multi_region_hosts(self):
-        for region, host in (("global", "aiplatform.googleapis.com"), ("eu", "aiplatform.eu.rep.googleapis.com"),
-                             ("us", "aiplatform.us.rep.googleapis.com")):
-            self.request(message(BLOCKS), cfg={**VERTEX, "vertex_region": region})
-            self.assertEqual(self.opener.requests[0]["url"], f"https://{host}/v1/projects/proj-1/locations/{region}"
-                                                             "/publishers/anthropic/models/claude-opus-5-5:streamRawPredict")
-
-    def test_fallback_model_goes_into_the_url(self):
-        cfg = {**VERTEX, "fallback_model": "claude-sonnet-5-5"}
-        self.request((STREAMS / "refusal_token.sse").read_text(), (STREAMS / "fallback_answer.sse").read_text(), cfg=cfg)
-        self.assertTrue(self.opener.requests[1]["url"].endswith("/models/claude-sonnet-5-5:streamRawPredict"))
-        self.assertEqual(self.opener.requests[1]["body"]["fallback_credit_token"]["token"], "fct_abc")
-
-    def test_token_is_cached_then_fetched_again_after_ten_minutes(self):
-        self.opener, gcloud = Opener(message(BLOCKS), message(BLOCKS), message(BLOCKS)), Gcloud()
-        p = Provider(VERTEX, opener=self.opener, sleep=lambda s: None, run=gcloud)
-        ask = lambda: p.request("the prompt", [{"role": "user", "content": "hi"}], [], VERTEX, lambda t: None)
-        ask()
-        ask()
-        with mock.patch("time.monotonic", return_value=p.token_at + 601):
-            ask()
-        self.assertEqual([r["headers"]["authorization"] for r in self.opener.requests],
-                         ["Bearer tok1", "Bearer tok1", "Bearer tok2"])
-
-    def test_a_401_fetches_a_new_token_once(self):
-        gcloud = Gcloud()
-        self.request(http_error(401, "expired"), message(BLOCKS), gcloud=gcloud)
-        self.assertEqual([r["headers"]["authorization"] for r in self.opener.requests], ["Bearer tok1", "Bearer tok2"])
-        with self.assertRaises(providers.AuthError):
-            self.request(http_error(401, "no"), http_error(401, "still no"), message(BLOCKS))
-        self.assertEqual(len(self.opener.requests), 2)
-
-    def test_missing_or_failing_gcloud_names_the_command(self):
-        with self.assertRaises(providers.AuthError) as e:
-            self.request(message(BLOCKS), gcloud=Gcloud(fail=FileNotFoundError(2, "No such file", "gcloud")))
-        self.assertTrue(e.exception.message.startswith("Vertex needs `gcloud auth print-access-token` to work: "))
-        with self.assertRaises(providers.AuthError) as e:
-            self.request(message(BLOCKS), gcloud=Gcloud(fail="ERROR: (gcloud.auth) You do not currently have an active account"))
-        self.assertEqual(e.exception.message, "`gcloud auth print-access-token` failed: "
-                                              "ERROR: (gcloud.auth) You do not currently have an active account")
-        self.assertEqual((len(self.gcloud.calls), self.opener.requests), (1, []))
 
 
 if __name__ == "__main__":
