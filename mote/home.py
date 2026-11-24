@@ -29,9 +29,13 @@ SOUL = """You are mote, a personal agent. Be direct. Match the length of a reply
 """
 
 
+# Settings in .git/config that make git run a command; a home whose config was ever tampered with stays inert.
+INERT = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false"]
+
+
 def git(*args, check=False):
     return subprocess.run(
-        ["git", "-C", str(HOME), "-c", "user.name=mote", "-c", "user.email=mote@localhost", *args],
+        ["git", "-C", str(HOME), "-c", "user.name=mote", "-c", "user.email=mote@localhost", *INERT, *args],
         capture_output=True, text=True, check=check,
     )
 
@@ -107,12 +111,15 @@ def undo(n=1):
     return undone, ""
 
 
-def skills():
-    """[(name, one-line description)] for every skill in the home."""
+def skills(listed=True):
+    """[(name, one-line description)] for the skills whose `listed:` frontmatter matches; absent means listed."""
     out = []
     for path in sorted((HOME / "skills").glob("*/SKILL.md")):
-        m = re.search(r"^description:\s*(.+)$", path.read_text(errors="replace")[:2000], re.M)
-        out.append((path.parent.name, (m.group(1).strip().strip("\"'") if m else "")[:160]))
+        head = path.read_text(errors="replace")[:2000]
+        hidden = re.search(r"^listed:\s*[\"']?(false|no|0)[\"']?\s*$", head, re.M | re.I)
+        if listed == (not hidden):
+            m = re.search(r"^description:\s*(.+)$", head, re.M)
+            out.append((path.parent.name, (m.group(1).strip().strip("\"'") if m else "")[:160]))
     return out
 
 
@@ -133,7 +140,10 @@ def memory(shown):
 
 def system_prompt(cfg, cwd, servers):
     """Built once per session and then frozen, so the prompt cache holds."""
-    skill_lines = "\n".join(f"- {n}: {d}" for n, d in skills()) or "(none yet)"
+    lines = [f"- {n}: {d}" for n, d in skills()]
+    if hidden := len(skills(listed=False)):
+        lines.append(f"({hidden} more not listed; `mote recall <words>` finds them)")
+    skill_lines = "\n".join(lines) or "(none yet)"
     return f"""{read("SOUL.md")}
 
 # Harness
@@ -141,7 +151,7 @@ You run in mote, a small single-agent harness with four tools: bash, read, edit,
 
 {HOME} is your home. It is a git repo and the harness commits every change you make there, so the user can review and undo anything. Changing these files, with the edit tool, is how you get better over time:
 - MEMORY.md: durable facts about the user and their environment that would change what you do in a later session. Add one when you learn it, correct what has gone stale. Task progress does not belong there. It can grow without limit, but only its first {cfg["memory_in_prompt"]} chars are shown below, so keep what matters in every session at the top and use `mote recall` for the rest.
-- skills/<name>/: what you know about one subject, as long as it needs to be, a book if the subject deserves one. SKILL.md starts with frontmatter lines `name:` and a one-line `description:`, then a short contents list pointing at sections or sibling files. Before a task a listed skill covers, read its opening, then pull the part you need with `mote recall <words>` (best-matching sections across memory and skills) or grep; never read a long skill end to end. Give sections headings, since recall cuts at them. When something in it turns out wrong, correct it where it stands in the same session, so it stays true and does not just get longer.
+- skills/<name>/: what you know about one subject, as long as it needs to be, a book if the subject deserves one. SKILL.md starts with frontmatter lines `name:` and a one-line `description:`, then a short contents list pointing at sections or sibling files. Before a task a listed skill covers, read its opening, then pull the part you need with `mote recall <words>` (best-matching sections across memory and skills) or grep; never read a long skill end to end. Give sections headings, since recall cuts at them. `listed: false` keeps a rarely needed skill out of this list. When something in it turns out wrong, correct it where it stands in the same session, so it stays true and does not just get longer.
 - connectors/<name>.py: a new MCP server, written like {SRC}/examples/connector.py. It runs as code, so writing one needs the user's approval; after that it is callable through the mcp tool. Its credentials go in connectors/<name>.env.
 - Secrets sit beside what uses them, in a `.env` file inside a skill's folder (a subfolder holds a higher tier). The secrets of every folder you are allowed to read are already in the environment of your shell commands; use them as $NAME. You never see the values and they are masked in output. If a credential is missing, ask the user to run `mote secret <folder> <NAME>`; never ask them to paste one into the chat.
 - SOUL.md: your identity and voice. Change it only when the user asks.

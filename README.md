@@ -122,6 +122,9 @@ Markdown headings) across memory and skills. It is plain word matching over the 
 no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `MEMORY.md` is always in mind, the rest
 is searched. Cost follows what is recalled, not what is known.
 
+A skill that is rarely needed can say `listed: false` in its frontmatter. It stays on disk
+and `mote recall` still finds it, but the prompt shows only a count of such skills, not their lines.
+
 ## Secrets
 
 A secret lives in the folder of the knowledge that uses it, and being allowed to read
@@ -180,10 +183,14 @@ allow mcp  servant.read_*
   and `FOO=1 sudo` are all still `sudo`.
   So are `if x; then sudo ls; fi`, `(sudo ls)`, `timeout 5 sudo`, `s"u"do`, `$(sudo ls)`,
   `bash -c 'sudo ls'` and `find . -exec sudo`. No wildcard allows a program in a variable (`$x`).
+  A wildcard rule does not cover an option that runs code or writes a file (`rg --pre`,
+  `git diff --output`), or a longer name (`ls*` is not `lsof`), in any of these commands.
 - `mcp` patterns match `server.tool`. Starting a server runs code, so listing its tools
   (`server.`) is checked too.
 - Connector files, `mcp.json`, `.env` files and the home's `.gitignore` ask before an
   edit by default, because they run as code, hold secrets, or decide what git ignores.
+- The home's `.git` can run commands, so whatever the rules say, the edit tool never writes
+  there and a command that names it always asks, like a change to the rules.
 - At a prompt: once, always, no, never. "Always" and "never" append a line to the file.
 - When nobody is there (cron, a pipe), `ask` means no: the action is refused and the rule
   that would allow it is appended to `permissions/pending.txt`. Approve by moving the line
@@ -244,3 +251,5 @@ uv venv && uv pip install -e .
 .venv/bin/python -m unittest discover tests     # offline, no model calls
 MOTE_HOME=/tmp/scratch mote "hello"             # a throwaway home
 ```
+
+`tests/test_replay.py` runs the whole loop against `tests/fake.py`, a client that plays back scripted replies.

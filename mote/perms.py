@@ -36,6 +36,7 @@ from .home import HOME, commit
 DIR = HOME / "permissions"
 RANK = {"allow": 0, "ask": 1, "deny": 2}
 FOLD = sys.platform in ("darwin", "win32")  # filesystems that ignore case
+GIT = re.compile(r"(^|/)\.git(/|$)", re.I if FOLD else 0)
 
 OWNER = f"""# Rules for the owner role. Last matching line wins. See `mote rules`.
 # For read and edit, * stays inside one folder and ** crosses folders.
@@ -56,7 +57,8 @@ ask   edit **.env
 
 allow bash cd *
 allow bash pwd
-allow bash ls*
+allow bash ls
+allow bash ls *
 allow bash wc *
 allow bash head *
 allow bash tail *
@@ -159,6 +161,10 @@ HARMLESS = re.compile(r"\d*>&\d+|\d*>>?\s*/dev/null|&>\s*/dev/null")  # 2>&1 and
 RUNNERS = {"python", "python3", "node", "npx", "uv", "uvx", "bash", "sh", "zsh", "ruby", "perl", "env", "xargs"}
 WRAPPERS = {"command", "exec", "env", "nohup", "time", "builtin", "nice", "timeout", "xargs", "stdbuf",
             "caffeinate", "setsid", "ionice"}
+# Options that make an otherwise read-only program run a command or write a file.
+# Neither program accepts an abbreviation of these (checked: rg 15, git 2.54).
+OPTIONS = {"rg": re.compile(r"--(pre|hostname-bin)(=|$)"),
+           "git": re.compile(r"--(output|ext-diff|textconv)(=|$)")}
 
 
 def init():
@@ -211,8 +217,67 @@ def normalize(segment):
     return " ".join(words)
 
 
+def unquote(segment):
+    """`s"u"do` and `\\sudo` are sudo."""
+    try:
+        return normalize(" ".join(shlex.split(segment)))
+    except ValueError:
+        return normalize(segment)
+
+
+def words(segment):
+    """The words bash would see, quotes removed. A character bash could still expand
+    ($, {, *, ?, [ outside single quotes) becomes \\0, since its result is unknown here."""
+    out, cur, quote, i = [], None, "", 0
+    while i < len(segment):
+        c = segment[i]
+        if not quote and c.isspace():
+            out, cur = out + [cur] if cur is not None else out, None
+        elif not quote and c in "'\"":
+            quote, cur = c, cur or ""
+        elif quote and c == quote:
+            quote = ""
+        elif c == "\\" and quote != "'" and i + 1 < len(segment):
+            cur, i = (cur or "") + segment[i + 1], i + 1
+        else:
+            cur = (cur or "") + ("\0" if quote != "'" and c in ("$" if quote else "${*?[") else c)
+        i += 1
+    return out + [cur] if cur is not None else out
+
+
+def runs(segment):
+    """Does this part carry an option that runs a command or writes a file, or a word
+    that could expand into one (`{--pre,x}`, `$'--pre'`, `*` next to a file named --pre)?"""
+    ws = words(normalize(segment))
+    opts = OPTIONS.get(ws[0] if ws else "")
+    return bool(opts) and any(opts.match(w) or w.startswith("\0") or (w.startswith("-") and "\0" in w)
+                              for w in ws[1:])
+
+
+def stretched(pattern, target):
+    """`ls*` names ls, not lsappinfo, and `git diff*` not git difftool: a wildcard
+    glued to a name does not cover a longer name."""
+    head = re.split(r"[*?\[]", pattern)[0]
+    if not head or head[-1].isspace() or "/" in head.split()[-1]:
+        return False
+    n = len(head.split())
+    tw = target.split()
+    return len(tw) >= n and tw[n - 1] != head.split()[-1]
+
+
 def resolve(path, cwd):
     return str((Path(cwd) / Path(path).expanduser()).resolve())
+
+
+def inside(path, folder):
+    """Is path the folder or under it? Ignores case where the filesystem does."""
+    path, folder = (str(path).lower(), str(folder).lower()) if FOLD else (str(path), str(folder))
+    return path == folder or path.startswith(folder + "/")
+
+
+def in_home_git(path):
+    """A .git folder in the home: git runs the commands its config and hooks name."""
+    return inside(path, HOME) and bool(GIT.search(str(path)[len(str(HOME)):]))
 
 
 class Perms:
@@ -241,30 +306,33 @@ class Perms:
 
     def _match(self, tool, target):
         default, rules = self.rules()
-        verdict, exact = default, None  # exact: None = no rule matched, the role's default applies
+        verdict, rule = default, None  # rule: None = no rule matched, the role's default applies
         for action, rule_tool, pattern in rules:
             if rule_tool != tool:
                 continue
             hit = (path_pattern(pattern).match(target) if tool in ("read", "edit")
                    else fnmatch.fnmatchcase(target, pattern))
             if hit:
-                verdict, exact = action, pattern == target
-        return verdict, exact
+                verdict, rule = action, pattern
+        return verdict, rule
+
+    def _bash(self, target):
+        verdict, rule = self._match("bash", target)
+        # Allowed by a wildcard rule (not by name, and not by a role whose default is allow): the
+        # wildcard can't vouch for a substitution, a write to a file, an option that runs a
+        # command, a longer program name, or a program named by a variable.
+        if verdict == "allow" and rule not in (None, target) and (
+                META.search(HARMLESS.sub("", target)) or runs(target) or stretched(rule, target)
+                or unquote(target)[:1] == "$"):
+            return "ask"
+        return verdict
 
     def decide(self, tool, target, cwd=None):
-        verdict, exact = self._match(tool, target)
         if tool != "bash":
-            return verdict
-        # Allowed by a wildcard rule (not by name, and not by a role whose default is allow):
-        # the wildcard can't vouch for a substitution or a write to a file.
-        try:
-            plain = normalize(" ".join(shlex.split(target)))  # s"u"do and \\sudo are sudo
-        except ValueError:
-            plain = normalize(target)
-        if verdict == "allow" and exact is False and (META.search(HARMLESS.sub("", target)) or plain[:1] == "$"):
-            verdict = "ask"  # nor for a program named by a variable
-        stricter = [self._match("bash", normalize(target))[0]] if normalize(target) != target else []
-        unquoted, hit = self._match("bash", plain)
+            return self._match(tool, target)[0]
+        verdict = self._bash(target)
+        stricter = [self._bash(normalize(target))] if normalize(target) != target else []
+        unquoted, hit = self._match("bash", unquote(target))
         if hit is not None:  # only a rule counts here: the default must not undo an exact quoted rule
             stricter.append(unquoted)
         for word in target.split():  # a path in a command answers to the read rules as well
@@ -285,11 +353,20 @@ class Perms:
     def guarded(self, tool, target, cwd):
         """Is this an attempt to change the rules themselves?"""
         if tool == "edit":
-            return Path(target) == DIR or DIR in Path(target).parents
+            return inside(target, DIR)
         if tool == "bash":
             text = target.replace("~", str(Path.home()))
             here = Path(cwd)
             return str(DIR) in text or ((here == HOME or HOME in here.parents) and "permissions" in text) or here == DIR
+        return False
+
+    def git_dir(self, tool, target, cwd):
+        """Does this touch a .git folder in the home?"""
+        if tool == "edit":
+            return in_home_git(target)
+        if tool == "bash":
+            words = [w.strip("'\"") for w in re.split(r"[\s=]+", target) if w.strip("'\"")]
+            return in_home_git(os.path.realpath(cwd)) or any(in_home_git(resolve(w, cwd)) for w in words)
         return False
 
     def check(self, tool, args, cwd):
@@ -300,15 +377,20 @@ class Perms:
             return False, "Names and paths can't contain line breaks."
         verdicts = {t: self.decide(tool, t, cwd) for t in targets}
         guarded = [t for t in targets if self.guarded(tool, t, cwd)]
-        for t in guarded:  # the agent may not quietly rewrite its own permissions
+        git_dir = [t for t in targets if self.git_dir(tool, t, cwd)]
+        if tool == "edit" and git_dir:  # whatever the rules file says: an old home has no line for it
+            return False, "The home's .git folder belongs to the harness and can't be edited."
+        for t in guarded + git_dir:  # the agent may not quietly rewrite its own permissions or git config
             verdicts[t] = max(verdicts[t], "ask", key=RANK.get)
         worst = max(verdicts.values(), key=RANK.get, default="allow")
         if worst == "deny":
             return False, f"Denied by the {self.role} permission rules. Don't try another route; tell the user what you need."
-        if worst == "allow" or (self.yolo and not guarded):
+        if worst == "allow" or (self.yolo and not guarded and not git_dir):
             return True, ""
         if not self.interactive and guarded:
             return False, "Changing the permission rules is the user's job. Tell them which rule you need."
+        if not self.interactive and git_dir:
+            return False, "Commands on the home's .git folder need the user, and nobody is here. Tell them what you need."
         asking = [t for t, v in verdicts.items() if v == "ask"]
         proposals = list(dict.fromkeys(f"{tool} {suggest(tool, t)}" for t in asking))
         if not self.interactive:
@@ -320,12 +402,12 @@ class Perms:
                            "queued for them. Don't try another route; finish what you can and say what is waiting.")
         shown = str(args.get("cmd") or args.get("path") or targets[0])
         print(f"\n  \033[1m{tool}\033[0m {shown}", flush=True)
-        menu = "[y] once  [n] no" if guarded else f"[y] once  [a] always ({'; '.join(proposals)})  [n] no  [d] never"
+        menu = "[y] once  [n] no" if guarded or git_dir else f"[y] once  [a] always ({'; '.join(proposals)})  [n] no  [d] never"
         try:
             answer = input(f"  {menu} › ").strip().lower()[:1]
         except EOFError:
             answer = "n"
-        if answer in ("a", "d") and not guarded:
+        if answer in ("a", "d") and not (guarded or git_dir):
             have = self.file.read_text().splitlines() if self.file.exists() else []
             lines = [f"{'allow' if answer == 'a' else 'deny'} {p}" for p in proposals]
             with self.file.open("a") as f:
@@ -342,8 +424,9 @@ def suggest(tool, target):
         words = target.split()
         keep = 2 if len(words) > 1 and re.fullmatch(r"[a-z][\w:-]*", words[1]) else 1
         prefix = " ".join(words[:keep])
-        # "python3 *" would allow anything, and a wildcard never covers a redirect or substitution.
-        if prefix == target or META.search(target) or (keep == 1 and words[0] in RUNNERS):
+        # "python3 *" would allow anything, and a wildcard never covers a redirect, a substitution
+        # or an option that runs a command.
+        if prefix == target or META.search(target) or runs(target) or (keep == 1 and words[0] in RUNNERS):
             return target
         return prefix + " *"
     if tool in ("edit", "read"):
