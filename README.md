@@ -253,4 +253,6 @@ uv venv && uv pip install -e .
 MOTE_HOME=/tmp/scratch mote "hello"             # a throwaway home
 ```
 
-`tests/test_replay.py` runs the whole loop against `tests/fake.py`, a client that plays back scripted replies.
+The loop speaks plain messages; `mote/providers/anthropic.py` is the only file that knows the model SDK.
+`tests/test_replay.py` runs the whole loop against `tests/fake.py`, a provider that plays back scripted replies.
+`tests/test_anthropic.py` checks that provider's request and translation against a stub client.

@@ -114,7 +114,7 @@ class Secrets:
         every pointer's output, and anything in the harness's own environment that looks like one."""
         if not isinstance(text, str):
             return text
-        pairs = set(followed.items())
+        pairs = set(followed.copy().items())  # a parallel call may follow a pointer meanwhile
         for f in files():
             pairs |= {(v, k) for k, v in parse(f).items() if len(v) >= 4 and not POINTER.match(v)}
         pairs |= {(v, k) for k, v in os.environ.items() if len(v) >= 8 and (k in PROVIDER or SENSITIVE.search(k))}
