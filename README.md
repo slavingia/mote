@@ -3,7 +3,7 @@
 A small single agent that is careful with tokens. One model, one loop, four tools,
 and a home directory under git that holds everything it knows about itself.
 
-About 1,900 lines of Python. No dependencies: only the standard library.
+About 2,000 lines of Python. No dependencies: only the standard library.
 
 ## How it differs from Hermes
 
@@ -250,7 +250,7 @@ The loop speaks plain messages; `mote/providers/anthropic.py` is the only file t
 over HTTPS with `urllib`. It reads the key from `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) and honours `ANTHROPIC_BASE_URL`.
 Vertex signs in with Google's application default credentials and runs no other program: the file named by
 `GOOGLE_APPLICATION_CREDENTIALS`, else the one `gcloud auth application-default login` writes, else the
-metadata server of a Google Cloud machine. A user login works; other credential types are refused.
+metadata server of a Google Cloud machine. A user login and a service account key work; other credential types are refused.
 `tests/test_replay.py` runs the whole loop against `tests/fake.py`, a provider that plays back scripted replies.
 `tests/test_anthropic.py` checks that provider's request, stream reading, retries and fallback against recorded
 event streams in `tests/streams/`.

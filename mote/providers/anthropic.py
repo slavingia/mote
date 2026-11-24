@@ -1,5 +1,7 @@
 """Claude through the Anthropic API or Vertex: HTTPS and server-sent events on the standard library, no SDK."""
+import base64
 import email.utils
+import hashlib
 import http.client
 import json
 import os
@@ -144,6 +146,17 @@ class Provider:
             form = {"grant_type": "refresh_token", **{k: creds.get(k) for k in keys}}
             req = urllib.request.Request(TOKEN_URI, urllib.parse.urlencode(form).encode())
             fix = f"Google refused the credentials in {path}: run `gcloud auth application-default login` again"
+        elif creds.get("type") == "service_account":
+            try:
+                now, aud = int(time.time()), creds["token_uri"]
+                claims = {"iss": creds["client_email"], "scope": "https://www.googleapis.com/auth/cloud-platform",
+                          "aud": aud, "iat": now, "exp": now + 3600}
+                form = {"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                        "assertion": jwt(claims, creds["private_key"])}
+            except (KeyError, ValueError, IndexError) as e:
+                raise AuthError(f"cannot read the service account key in {path}: {e!r}") from e
+            req = urllib.request.Request(aud, urllib.parse.urlencode(form).encode())
+            fix = f"Google refused the service account key in {path}: create a new key for the account"
         else:
             raise AuthError(f"Google credentials of type {creds.get('type')!r} in {path} are not supported: "
                             "use a user login or a service account key")
@@ -291,3 +304,29 @@ def unseam(messages):
 def plain(u):
     return {"in": u.get("input_tokens") or 0, "out": u.get("output_tokens") or 0,
             "read": u.get("cache_read_input_tokens") or 0, "write": u.get("cache_creation_input_tokens") or 0}
+
+
+def jwt(claims, pem):
+    """An RS256 JWT, signed in pure Python, as the standard library has no RSA: n and d from the PKCS#8 key,
+    PKCS#1 v1.5 padding around the SHA-256 DigestInfo, then m^d mod n."""
+    b64 = lambda raw: base64.urlsafe_b64encode(raw).rstrip(b"=")
+    signed = b64(b'{"alg":"RS256","typ":"JWT"}') + b"." + b64(json.dumps(claims).encode())
+    der = base64.b64decode("".join(line for line in pem.splitlines() if not line.startswith("-----")))
+    key = der_items(der_items(der_items(der_items(der)[0])[2])[0])  # PrivateKeyInfo > OCTET STRING > RSAPrivateKey
+    n, d = int.from_bytes(key[1], "big"), int.from_bytes(key[3], "big")
+    digest = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(signed).digest()
+    size = (n.bit_length() + 7) // 8
+    padded = int.from_bytes(b"\0\1" + b"\xff" * (size - len(digest) - 3) + b"\0" + digest, "big")
+    return (signed + b"." + b64(pow(padded, d, n).to_bytes(size, "big"))).decode()
+
+
+def der_items(data):
+    """The contents of each DER element in a row of them."""
+    out, i = [], 0
+    while i < len(data):
+        size, i = data[i + 1], i + 2
+        if size & 0x80:  # long form: the low bits count the length bytes
+            size, i = int.from_bytes(data[i:i + (size & 0x7f)], "big"), i + (size & 0x7f)
+        out.append(data[i:i + size])
+        i += size
+    return out

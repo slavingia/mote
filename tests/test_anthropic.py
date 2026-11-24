@@ -2,8 +2,11 @@
 import email.message
 import io
 import json
+import base64
 import os
+import shutil
 import ssl
+import subprocess
 import tempfile
 import unittest
 import urllib.error
@@ -498,6 +501,41 @@ class VertexProvider(unittest.TestCase):
         for secret in ("csecret", "rtok"):
             self.assertNotIn(secret, e.exception.message)
         self.assertEqual(self.opener.requests, [])
+
+    @unittest.skipUnless(shutil.which("openssl"), "needs the openssl program to make and check a throwaway key")
+    def test_a_service_account_key_signs_a_jwt_that_openssl_accepts(self):
+        openssl = lambda *args: subprocess.run(["openssl", *args], cwd=self.home, capture_output=True, check=True)
+        openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", "key.pem")
+        openssl("pkey", "-in", "key.pem", "-pubout", "-out", "pub.pem")
+        self.write(self.adc, {"type": "service_account", "client_email": "bot@proj-1.iam.gserviceaccount.com",
+                              "token_uri": "https://oauth2.example.test/token",
+                              "private_key": (self.home / "key.pem").read_text()})
+        with mock.patch("time.time", return_value=1700000000.5):
+            self.request(message(BLOCKS))
+        auth = self.opener.auth[0]
+        self.assertEqual((auth["url"], auth["form"]["grant_type"]),
+                         ("https://oauth2.example.test/token", "urn:ietf:params:oauth:grant-type:jwt-bearer"))
+        self.assertEqual(self.opener.requests[0]["headers"]["authorization"], "Bearer tok1")
+        head, claims, sig = auth["form"]["assertion"].split(".")
+        unb64 = lambda part: base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+        self.assertEqual(json.loads(unb64(head)), {"alg": "RS256", "typ": "JWT"})
+        self.assertEqual(json.loads(unb64(claims)), {
+            "iss": "bot@proj-1.iam.gserviceaccount.com", "scope": "https://www.googleapis.com/auth/cloud-platform",
+            "aud": "https://oauth2.example.test/token", "iat": 1700000000, "exp": 1700003600})
+        (self.home / "signed").write_text(f"{head}.{claims}")
+        (self.home / "sig").write_bytes(unb64(sig))
+        out = openssl("dgst", "-sha256", "-verify", "pub.pem", "-signature", "sig", "signed")
+        self.assertEqual(out.stdout.strip(), b"Verified OK")
+
+    def test_a_broken_service_account_key_says_so(self):
+        self.write(self.adc, {"type": "service_account", "client_email": "bot@x", "token_uri": "https://t.test",
+                              "private_key": "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"})
+        with self.assertRaises(providers.AuthError) as e:
+            self.request(message(BLOCKS))
+        self.assertTrue(e.exception.message.startswith(f"cannot read the service account key in {self.adc}: "))
+        self.assertNotIn("AAAA", e.exception.message)
+        self.assertEqual((self.opener.auth, self.opener.requests), ([], []))
+
 
 if __name__ == "__main__":
     unittest.main()
