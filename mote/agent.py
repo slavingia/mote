@@ -3,6 +3,7 @@ import json
 import os
 import sys
 from collections import Counter
+from datetime import date
 
 from . import home, mcp, providers, tools
 from .perms import Perms
@@ -84,7 +85,7 @@ class Agent:
         if resume:
             # Reuse the stored prompt byte for byte: history is only ever appended to.
             lines = [json.loads(line) for line in resume.read_text().splitlines()]
-            self.path, self.system = resume, lines[0]["system"]
+            self.path, self.system, self.day = resume, lines[0]["system"], lines[0].get("day", date.today().isoformat())
             self.messages, self.summary = view(lines[1:], resume)
             if lines[0].get("provider", self.provider.name) != self.provider.name:
                 self.messages = providers.portable(self.messages)  # its opaque blocks mean nothing to this one
@@ -98,7 +99,7 @@ class Agent:
                         {"type": "tool_result", "tool_use_id": i, "content": "Not run: the session ended first.",
                          "is_error": True} for i in dangling]})
         else:
-            self.path = home.new_session_path()
+            self.path, self.day = home.new_session_path(), date.today().isoformat()
             self.system = home.system_prompt(cfg, self.ctx.cwd, list(mcp.specs()))
             self.messages = []
 
@@ -117,7 +118,8 @@ class Agent:
         if not self.path.exists():
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps({"system": self.system, "model": self.cfg["model"],
-                                             "provider": self.provider.name, "cwd": self.start_cwd}) + "\n")
+                                             "provider": self.provider.name, "cwd": self.start_cwd,
+                                             "day": self.day}) + "\n")
         with self.path.open("a") as f:
             f.write(json.dumps(line) + "\n")
 
@@ -159,6 +161,9 @@ class Agent:
         """Run one user message to completion. Returns the usage of this turn."""
         spent = Counter()
         self.calls = 0
+        label = label or " ".join(text.split())[:72] or "session"
+        if (today := date.today().isoformat()) != self.day:  # the prompt is frozen, with the date of the first day
+            self.day, text = today, f"(The date is now {today}.)\n\n{text}"
         self._add({"role": "user", "content": text})
         try:
             while True:
@@ -194,7 +199,7 @@ class Agent:
                 if reply.stop == "refusal":
                     break
         finally:
-            changed = home.commit(label or " ".join(text.split())[:72] or "session")
+            changed = home.commit(label)
             if changed:
                 more = f" and {len(changed) - 5} more" if len(changed) > 5 else ""
                 self.note(f"  committed to {home.HOME}: {', '.join(changed[:5])}{more}")

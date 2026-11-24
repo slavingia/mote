@@ -58,6 +58,18 @@ class Replay(unittest.TestCase):
                                      {"role": "assistant", "content": [{"type": "text", "text": "hello"}]}])
         self.assertEqual(len(a.path.with_suffix(".usage").read_text().splitlines()), 1)
 
+    def test_a_turn_on_a_later_day_tells_the_model_the_date(self):
+        from datetime import date
+        a = self.agent([reply(text("one"))])
+        self.turn(a, "first")
+        self.assertEqual(json.loads(a.path.read_text().splitlines()[0])["day"], date.today().isoformat())
+        a.day = "2001-01-01"  # the session started on an earlier day
+        for prompt in ("second", "third"):
+            self.fake.script = [reply(text("ok"))]
+            self.turn(a, prompt)
+        said = [m["content"] for m in self.fake.requests[2]["messages"] if m["role"] == "user"]
+        self.assertEqual(said, ["first", f"(The date is now {date.today().isoformat()}.)\n\nsecond", "third"])
+
     def test_tool_round_trip(self):
         a = self.agent([reply(call("bash", {"cmd": "touch made.txt && echo ran"}, id="toolu_1")),
                         reply(text("done"))])
