@@ -1,10 +1,11 @@
 (version 1)
 (allow default)
-;; The runner replaces <BENCH> with its own absolute path before launching.
-;; Edit the second subpath list to allow caches your agents need.
-(deny file-write* (subpath "/Users"))
+;; Writes stay inside the benchmark folder, the agents' own homes and a few caches.
+;; run.py fills in <BENCH>, <HOME> and <HERMES> before each launch.
+(deny file-write* (subpath "<HOME>"))
 (allow file-write*
   (subpath "<BENCH>")
-  (subpath "/Users/you/.npm")
-  (subpath "/Users/you/.cache")
-  (subpath "/Users/you/Library/Caches"))
+  (subpath "<HERMES>")
+  (subpath "<HOME>/.npm")
+  (subpath "<HOME>/.cache")
+  (subpath "<HOME>/Library/Caches"))

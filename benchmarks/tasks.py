@@ -1,36 +1,43 @@
-"""The tasks the runner iterates. Edit for your own setup.
+"""The sample tasks. They need no private repo: run.py builds the small repo they use.
 
-Each task is one of:
+For your own tasks, write a file with the same shape and name it in TASKS:
 
-- kind="qa": a question. `repo` is optional; if set, the agent runs in a
-  clone of ~/<repo> at the given `before` timestamp.
-- kind="code": a change request. `repo` is required. The agent is told to
-  make the change and commit it on the local branch.
+    TASKS=~/private/tasks.py python benchmarks/run.py
 
-`before` is a unix timestamp. The runner checks out the last commit of
-`main` before that moment, so the agent sees the repo as it was then.
+Each task has:
+- kind: "qa" (a question; nothing may change) or "code" (a change, with a commit).
+- repo: None, "fixture" (the sample repo), or the path of a git repo on this machine.
+- before: optional unix time. The agent gets the repo as `main` was just before it.
+- ask: the request, as the user wrote it.
 """
 
-SAMPLE_QA = (
-    'ACCOUNT (from the app, current):\n'
-    '{"today":"2026-11-13","balance":{"status":"known","totalDue":2480},'
-    '"refund":{"status":"noneOnFile","taxYear":2025},'
-    '"ipPin":{"status":"notEnrolled","canEnrollInApp":true},'
-    '"informationReturns":{"status":"known","docs":[]}}\n\n'
-    'QUESTION:\nCan I get an IP PIN so nobody files a return in my name?'
-)
+ACCOUNT = ('ACCOUNT (from the app, current):\n'
+           '{"today":"2026-11-13","balance":{"status":"known","totalDue":2480},'
+           '"refund":{"status":"noneOnFile","taxYear":2025},'
+           '"ipPin":{"status":"notEnrolled","canEnrollInApp":true}}\n\n'
+           'QUESTION:\nCan I get an IP PIN so nobody files a return in my name?')
 
 TASKS = {
-    # A short Q&A with no repo and no tools needed.
-    "ippin":   dict(kind="qa", repo=None, ask=SAMPLE_QA),
+    "ippin": dict(kind="qa", repo=None, ask=ACCOUNT),  # an answer from the prompt alone, no tools
+    "share": dict(kind="qa", repo="fixture", ask="how do i share a report with a teammate?"),  # an answer from the repo
+    "slug": dict(kind="code", repo="fixture",  # a small fix with a test that fails before it
+                 ask="slugify('Hello,  World!') gives 'hello--world'. It should give 'hello-world'. Fix it."),
+}
 
-    # A Q&A that needs the agent to read the repo.
-    # Replace `your-repo` and the timestamp with your own.
-    "share":   dict(kind="qa",   repo="your-repo",     before=1795207269,
-                    ask="how do i share this app with a teammate?"),
-
-    # A code task. Replace with your own request.
-    "pinch":   dict(kind="code", repo="your-repo",     before=1794636824,
-                    ask="Image viewer should default to pinch-to-zoom "
-                        "instead of needing a tap first."),
+# The sample repo, as {path: text}.
+FIXTURE = {
+    "README.md": "# reports\n\nSmall helpers for the weekly report. Docs are in `docs/`. Run the tests with "
+                 "`python -m unittest`.\n",
+    "docs/sharing.md": "# Sharing\n\nA report is private until you share it. Open the report, choose **Share**, and "
+                       "enter the teammate's email. They get view access. For edit access, an admin must add them "
+                       "in Settings > Members first.\n",
+    "docs/export.md": "# Export\n\n`python -m reports export <id>` writes a PDF next to the report.\n",
+    "reports/__init__.py": "",
+    "reports/text.py": 'import re\n\n\ndef slugify(title):\n    """A title as a URL slug: lower case, words joined by '
+                       'one dash."""\n    return re.sub(r"[^a-z0-9]", "-", title.lower()).strip("-")\n',
+    "tests/__init__.py": "",
+    "tests/test_text.py": "import unittest\n\nfrom reports.text import slugify\n\n\nclass Slug(unittest.TestCase):\n"
+                          "    def test_one_word(self):\n        self.assertEqual(slugify('Hello'), 'hello')\n\n"
+                          "    def test_spaces_and_marks_become_one_dash(self):\n"
+                          "        self.assertEqual(slugify('Hello,  World!'), 'hello-world')\n",
 }

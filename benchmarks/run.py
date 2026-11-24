@@ -1,144 +1,222 @@
-"""Run each task on two agents, side by side, in identical throwaway clones.
+"""Run each task on mote and on Hermes, side by side, each in its own throwaway clone.
 
-Call as `python run.py` to run every task in `tasks.py` on both agents, or
-`python run.py pinch share` for a subset. Set `AGENTS="mote"` to run one.
+    python benchmarks/run.py                 every task, both agents, one run each
+    python benchmarks/run.py slug --runs 3   one task, three runs
+    AGENTS=mote EFFORT=low python benchmarks/run.py
 
-Each `(task, agent)` writes three files in `results/`:
-- <task>-<agent>.json  — usage, exit code, seconds, final answer, base SHA
-- <task>-<agent>.diff  — unified diff from the base SHA
-- <task>-<agent>.log   — last 20K of stdout + 20K of stderr
+Each run writes results/<task>-<agent>-<n>.json (usage, seconds, exit code, the final answer),
+a .diff from the commit the agent started at, and a .log with the end of the console output.
+See README.md for the setup.
 """
-import json, os, re, shutil, sqlite3, subprocess, sys, threading, time
+import argparse
+import importlib.util
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 
-from tasks import TASKS
-
 B = Path(__file__).resolve().parent
-HOME = Path.home()
-CODE = ("[Benchmark run: local only.] You are in a throwaway clone of the {repo} repository, checked out as it was "
-        "when this request first came in. Work only inside this folder. Pushing, GitHub, messaging and deploys are "
+SRC = B.parent
+HERMES_HOME = Path(os.environ.get("HERMES_HOME", "~/.hermes")).expanduser()
+MOTE_HOME = B / "mote-home"
+TIMEOUT = 45 * 60  # seconds for one run
+REFLECTION = "Before moving on, look back over the work above."  # how mote's reflection turn starts
+CODE = ("[Benchmark run: local only.] You are in a throwaway clone of a repository, checked out as it was when "
+        "this request first came in. Work only inside this folder. Pushing, GitHub, messaging and deploys are "
         "disabled here; do not attempt them, and do not build to devices, simulators or emulators. Make the change, "
         "run the checks that cover it (unit tests, typecheck or lint), commit your work on the current local branch, "
         "and end with a short report of what changed and what you verified.\n\nThe request:\n{ask}")
-QA = ("[Benchmark run: local only.] Answer here only. Do not post, send, file or change anything.{where}\n\n{ask}")
+QA = "[Benchmark run: local only.] Answer here only. Do not post, send, file or change anything.{where}\n\n{ask}"
 
-ENV = dict(os.environ)
-for line in (B / "env.sh").read_text().splitlines():
-    m = re.match(r"export (.+)", line)
-    if m:
-        for pair in re.findall(r"(\w+)=(\S*)", m.group(1)):
-            ENV[pair[0]] = pair[1]
-for k in ("GH_TOKEN", "GITHUB_TOKEN"):
-    ENV.pop(k, None)
+# Nothing may leave the machine: no GitHub token, no git credentials, no SSH.
+ENV = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+ENV.update(GH_CONFIG_DIR=str(B / "empty-gh"), GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="credential.helper",
+           GIT_CONFIG_VALUE_0="", GIT_SSH_COMMAND="false", GIT_TERMINAL_PROMPT="0", TMPDIR=str(B / "tmp") + "/",
+           HERMES_HOME=str(HERMES_HOME), MOTE_HOME=str(MOTE_HOME),
+           PYTHONPATH=os.pathsep.join(filter(None, [str(SRC), os.environ.get("PYTHONPATH")])))
+
+
+def load_tasks():
+    path = Path(os.environ.get("TASKS", B / "tasks.py")).expanduser()
+    spec = importlib.util.spec_from_file_location("bench_tasks", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def sh(*cmd, cwd=None):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
 
 
-def prepare(name, task, agent):
-    work = B / "work" / f"{name}-{agent}"
+def fixture(files):
+    """The sample repo, built once: a git repo with one commit on main."""
+    src = B / "work" / "fixture-src"
+    if not (src / ".git").exists():
+        for name, text in files.items():
+            (src / name).parent.mkdir(parents=True, exist_ok=True)
+            (src / name).write_text(text)
+        sh("git", "init", "-q", "-b", "main", cwd=src)
+        sh("git", "add", "-A", cwd=src)
+        sh("git", "-c", "user.name=bench", "-c", "user.email=bench@example.com", "commit", "-qm", "init", cwd=src)
+    return src
+
+
+def setup():
+    """Give mote the same soul, memory and skills as the Hermes home, in a home of its own."""
+    for d in ("tmp", "empty-gh", "work", "results"):
+        (B / d).mkdir(exist_ok=True)
+    if (MOTE_HOME / ".git").exists():
+        return
+    subprocess.run([sys.executable, "-m", "mote.cli", "home"], env=ENV, capture_output=True, check=True)
+    if (HERMES_HOME / "SOUL.md").exists():
+        shutil.copy(HERMES_HOME / "SOUL.md", MOTE_HOME / "SOUL.md")
+    memories = sorted((HERMES_HOME / "memories").glob("*.md"))
+    (MOTE_HOME / "MEMORY.md").write_text("\n\n".join(p.read_text(errors="replace") for p in memories))
+    for skill in (HERMES_HOME / "skills").glob("**/SKILL.md"):
+        shutil.copytree(skill.parent, MOTE_HOME / "skills" / skill.parent.name, dirs_exist_ok=True)
+    mine = Path("~/.mote/config.json").expanduser()  # the provider and model you already use
+    if mine.exists():
+        shutil.copy(mine, MOTE_HOME / "config.json")
+    print(f"made {MOTE_HOME}: {len(list((MOTE_HOME / 'skills').glob('*/SKILL.md')))} skills. "
+          f"Set the provider and model in its config.json.", flush=True)
+
+
+def prepare(name, task, agent, n, files):
+    work = B / "work" / f"{name}-{agent}-{n}"
     shutil.rmtree(work, ignore_errors=True)
     if not task["repo"]:
         work.mkdir(parents=True)
         return work, None
-    src = HOME / task["repo"]
-    sha = sh("git", "-C", str(src), "rev-list", "-1", f"--before={task['before']}", "main").stdout.strip()
+    src = fixture(files) if task["repo"] == "fixture" else Path(task["repo"]).expanduser()
+    before = [f"--before={task['before']}"] if task.get("before") else []
+    sha = sh("git", "-C", str(src), "rev-list", "-1", *before, "main").stdout.strip()
     sh("git", "clone", "-q", str(src), str(work))
     sh("git", "checkout", "-q", "-b", "bench", sha, cwd=work)
     sh("git", "remote", "remove", "origin", cwd=work)
-    for nm in src.glob("node_modules"), src.glob("*/node_modules"):
-        for d in nm:  # copy-on-write clone of installed dependencies, identical for both agents
+    for found in (src.glob("node_modules"), src.glob("*/node_modules")):
+        for d in found:  # a copy-on-write clone of the installed dependencies, the same for both agents
             sh("cp", "-Rc", str(d), str(work / d.relative_to(src)))
     return work, sha
 
 
-def prompt_for(task):
-    if task["kind"] == "code":
-        return CODE.format(repo=task["repo"], ask=task["ask"])
-    where = f" You are in a clone of the {task['repo']} repository." if task["repo"] else ""
-    return QA.format(where=where, ask=task["ask"])
-
-
 def hermes_usage(session_id):
-    db = sqlite3.connect(f"file:{B}/hermes-home/state.db?mode=ro", uri=True)
+    db = sqlite3.connect(f"file:{HERMES_HOME}/state.db?mode=ro", uri=True)
     ids, frontier = [session_id], [session_id]
-    while frontier:  # include any sub-sessions it spawned
+    while frontier:  # with the sessions it started
         frontier = [r[0] for p in frontier for r in db.execute("select id from sessions where parent_session_id=?", (p,))]
         ids += frontier
-    q = ("select sum(api_call_count), sum(input_tokens), sum(cache_read_tokens), sum(cache_write_tokens), "
-         "sum(output_tokens), sum(tool_call_count) from sessions where id in (" + ",".join("?" * len(ids)) + ")")
-    calls, inp, read, write, out, tools = db.execute(q, ids).fetchone()
-    return {"requests": calls or 0, "in": inp or 0, "read": read or 0, "write": write or 0,
-            "out": out or 0, "tool_calls": tools or 0, "sessions": len(ids)}
+    marks = ",".join("?" * len(ids))
+    calls, inp, read, write, out, tools = db.execute(
+        "select sum(api_call_count), sum(input_tokens), sum(cache_read_tokens), sum(cache_write_tokens), "
+        f"sum(output_tokens), sum(tool_call_count) from sessions where id in ({marks})", ids).fetchone()
+    # The answer is the last thing the agent said with no tool call, not the console output.
+    final = db.execute("select content from messages where session_id=? and role='assistant' and content != '' "
+                       "and tool_calls is null order by id desc limit 1", (session_id,)).fetchone()
+    return ({"requests": calls or 0, "in": inp or 0, "read": read or 0, "write": write or 0, "out": out or 0,
+             "tool_calls": tools or 0, "sessions": len(ids)}, final[0] if final else "")
 
 
 def mote_usage(before):
-    sessions = B / "mote-home" / "sessions"
-    new = [p for p in sessions.glob("*.usage") if p.name not in before]
-    u = {"requests": 0, "in": 0, "read": 0, "write": 0, "out": 0, "tool_calls": 0, "sessions": len(new)}
+    """Usage from the session files this run made. The reflection turn is counted, and also shown on its own."""
+    new = [p for p in (MOTE_HOME / "sessions").glob("*.usage") if p.name not in before]
+    u = {"requests": 0, "in": 0, "read": 0, "write": 0, "out": 0, "tool_calls": 0, "sessions": len(new),
+         "model_seconds": 0, "reflection": {"requests": 0, "in": 0, "read": 0, "write": 0, "out": 0}}
     final = ""
     for p in new:
-        for line in p.read_text().splitlines():
-            r = json.loads(line)
-            u["requests"] += 1
-            for k in ("in", "read", "write", "out"):
-                u[k] += r[k]
+        replies, reflecting = [], False
         for line in p.with_suffix(".jsonl").read_text().splitlines()[1:]:
             m = json.loads(line)
-            if m["role"] == "assistant":
-                u["tool_calls"] += sum(b["type"] == "tool_use" for b in m["content"])
-                texts = [b["text"] for b in m["content"] if b["type"] == "text"]
-                if texts and not any(b["type"] == "tool_use" for b in m["content"]):
-                    final = final or "\n".join(texts)  # first tool-free answer = the task's answer (reflection comes after)
+            if m.get("role") == "user" and isinstance(m["content"], str):
+                reflecting = REFLECTION in m["content"]
+            if m.get("role") == "assistant":
+                calls = sum(b["type"] == "tool_use" for b in m["content"])
+                u["tool_calls"] += calls
+                replies.append(reflecting)
+                if not calls and not reflecting:
+                    final = "\n".join(b["text"] for b in m["content"] if b["type"] == "text") or final
+        requests = [json.loads(line) for line in p.read_text().splitlines()]
+        late = sum(replies)  # the reflection's requests are the last ones of the file
+        for i, r in enumerate(requests):
+            u["requests"] += 1
+            u["model_seconds"] += r.get("secs", 0)
+            for k in ("in", "read", "write", "out"):
+                u[k] += r[k]
+                if late and i >= len(requests) - late:
+                    u["reflection"][k] += r[k]
+        u["reflection"]["requests"] += late
+    u["model_seconds"] = round(u["model_seconds"])
     return u, final
 
 
-def run(name, task, agent, out):
-    work, sha = prepare(name, task, agent)
-    prompt = prompt_for(task)
-    if agent == "hermes":
-        cmd = [str(HOME / "hermes-agent/venv/bin/hermes"), "chat", "-Q", "--yolo", "-q", prompt]
+def run(name, task, agent, n, files):
+    work, sha = prepare(name, task, agent, n, files)
+    if task["kind"] == "code":
+        prompt = CODE.format(ask=task["ask"])
     else:
-        cmd = ["mote", prompt]
-    before = {p.name for p in (B / "mote-home" / "sessions").glob("*.usage")}
+        prompt = QA.format(where=" You are in a clone of a repository." if task["repo"] else "", ask=task["ask"])
+    effort = os.environ.get("EFFORT")
+    if agent == "hermes":
+        cmd = [os.environ.get("HERMES", "hermes"), "chat", "-Q", "--yolo", *(["--reasoning", effort] if effort else []),
+               "-q", prompt]
+    else:
+        cmd = [sys.executable, "-m", "mote.cli", "--yolo", *(["-e", effort] if effort else []), prompt]
+    profile = (B / "sandbox.sb").read_text().replace("<BENCH>", str(B)).replace("<HOME>", str(Path.home())) \
+        .replace("<HERMES>", str(HERMES_HOME))
+    before = {p.name for p in (MOTE_HOME / "sessions").glob("*.usage")}
     start = time.time()
     try:
-        r = subprocess.run(["sandbox-exec", "-f", str(B / "sandbox.sb"), *cmd], cwd=work, env=ENV,
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=45 * 60)
+        r = subprocess.run(["sandbox-exec", "-p", profile, *cmd], cwd=work, env=ENV, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=TIMEOUT)
         stdout, stderr, code = r.stdout, r.stderr, r.returncode
     except subprocess.TimeoutExpired as e:
         stdout, stderr, code = (e.stdout or b"").decode(errors="replace"), (e.stderr or b"").decode(errors="replace"), "timeout"
     seconds = time.time() - start
     if agent == "hermes":
         sid = re.search(r"session_id:\s*(\S+)", stdout + stderr)
-        usage = hermes_usage(sid.group(1)) if sid else {}
-        answer = re.sub(r"session_id:.*\n?", "", stdout).strip()
+        usage, answer = hermes_usage(sid.group(1)) if sid else ({}, "")
     else:
         usage, answer = mote_usage(before)
-    diff = stat = ""
+    diff = stat = commits = ""
     if sha:
         sh("git", "add", "-A", "-N", cwd=work)
         stat = sh("git", "diff", "--stat", sha, "--", ".", ":(exclude)**/node_modules", cwd=work).stdout[-1500:]
         diff = sh("git", "diff", sha, "--", ".", ":(exclude)**/node_modules", ":(exclude)*.lock",
                   ":(exclude)*.png", cwd=work).stdout
-    res = dict(task=name, agent=agent, seconds=round(seconds), exit=code, usage=usage, answer=answer, base=sha,
-               commits=sh("git", "log", "--oneline", f"{sha}..HEAD", cwd=work).stdout if sha else "", stat=stat)
-    d = B / "results"
-    d.mkdir(exist_ok=True)
-    (d / f"{name}-{agent}.json").write_text(json.dumps(res, indent=1))
-    (d / f"{name}-{agent}.diff").write_text(diff)
-    (d / f"{name}-{agent}.log").write_text(stdout[-20000:] + "\n=====STDERR=====\n" + stderr[-20000:])
-    out.append(res)
-    print(f"{time.strftime('%H:%M:%S')} {name:8} {agent:6} {seconds:6.0f}s exit={code} {usage}", flush=True)
+        commits = sh("git", "log", "--oneline", f"{sha}..HEAD", cwd=work).stdout
+    res = dict(task=name, agent=agent, run=n, ask=task["ask"], effort=effort or "default", seconds=round(seconds), exit=code,
+               usage=usage, answer=answer, base=sha, commits=commits, stat=stat)
+    stem = B / "results" / f"{name}-{agent}-{n}"
+    stem.with_suffix(".json").write_text(json.dumps(res, indent=1))
+    stem.with_suffix(".diff").write_text(diff)
+    stem.with_suffix(".log").write_text(stdout[-20000:] + "\n=====STDERR=====\n" + stderr[-20000:])
+    sent = sum(usage.get(k, 0) for k in ("in", "read", "write"))
+    print(f"{time.strftime('%H:%M:%S')} {name:8} {agent:6} run {n} {seconds:5.0f}s exit={code} "
+          f"requests={usage.get('requests')} sent={sent}", flush=True)
 
 
-for name in sys.argv[1:] or TASKS:
-    done = []
-    threads = [threading.Thread(target=run, args=(name, TASKS[name], a, done))
-               for a in os.environ.get("AGENTS", "hermes mote").split()]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-print("ALL DONE", flush=True)
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("tasks", nargs="*")
+    p.add_argument("--runs", type=int, default=1)
+    a = p.parse_args()
+    module = load_tasks()
+    setup()
+    for name in a.tasks or module.TASKS:
+        for n in range(1, a.runs + 1):  # the two agents work at the same time; runs and tasks go one after another
+            threads = [threading.Thread(target=run, args=(name, module.TASKS[name], agent, n, getattr(module, "FIXTURE", {})))
+                       for agent in os.environ.get("AGENTS", "hermes mote").split()]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+    print("done; next: python benchmarks/grade.py, then python benchmarks/report.py", flush=True)
+
+
+if __name__ == "__main__":
+    main()
