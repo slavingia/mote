@@ -4,11 +4,9 @@ MCP server <name>. Try it without the model:  mote mcp <name>
 import ssl
 import urllib.request
 
-import certifi
-
 from mote.connector import run, tool
 
-CERTS = ssl.create_default_context(cafile=certifi.where())
+CERTS = ssl.create_default_context()
 
 
 @tool

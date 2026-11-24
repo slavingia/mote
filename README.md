@@ -3,7 +3,7 @@
 A small single agent that is careful with tokens. One model, one loop, four tools,
 and a home directory under git that holds everything it knows about itself.
 
-About 1,400 lines of Python. One dependency (`anthropic`).
+About 1,900 lines of Python. No dependencies: only the standard library.
 
 ## How it differs from Hermes
 
@@ -23,7 +23,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 | Approvals | Dangerous-command prompts | Per-role rule files: allow, ask, deny; once, always, never |
 | Secrets | `.env` and external vaults | A `.env` beside the skill that uses it; the folder you may read is the secret you hold; values never shown to the model |
 | Context growth | Its own compressor with a helper model | The API's built-in compaction, or its own summary on the cached conversation |
-| Models | Many providers | Claude, through the Anthropic API or Vertex |
+| Models | Many providers | Claude, through the Anthropic API |
 
 What mote does not have: a messaging gateway (Telegram, Slack and so on), scheduled jobs,
 subagents, a browser tool, voice, image generation, or support for other model providers.
@@ -243,19 +243,20 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 
 ## Config
 
-`~/.mote/config.json`: `provider` (`anthropic` or `vertex`), `vertex_project`,
-`vertex_region`, `model`, `effort`, `fallback_model` (retry there if the main model
+`~/.mote/config.json`: `provider` (`anthropic`, the only one), `model`, `effort`, `fallback_model` (retry there if the main model
 declines a request), `max_tokens`, `compact_at`, `compaction` (`api` or `own`), `keep_recent`, `memory_in_prompt`, `output_cap`,
 `learn_after`.
 
 ## Development
 
 ```
-uv venv && uv pip install -e .
+uv venv && uv pip install -e .                  # installs mote and nothing else
 .venv/bin/python -m unittest discover tests     # offline, no model calls
 MOTE_HOME=/tmp/scratch mote "hello"             # a throwaway home
 ```
 
-The loop speaks plain messages; `mote/providers/anthropic.py` is the only file that knows the model SDK.
+The loop speaks plain messages; `mote/providers/anthropic.py` is the only file that talks to the model API,
+over HTTPS with `urllib`. It reads the key from `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) and honours `ANTHROPIC_BASE_URL`.
 `tests/test_replay.py` runs the whole loop against `tests/fake.py`, a provider that plays back scripted replies.
-`tests/test_anthropic.py` checks that provider's request and translation against a stub client.
+`tests/test_anthropic.py` checks that provider's request, stream reading, retries and fallback against recorded
+event streams in `tests/streams/`.

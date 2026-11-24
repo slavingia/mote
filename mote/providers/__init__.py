@@ -52,7 +52,10 @@ class Unreachable(ProviderError):
 
 
 def get(cfg):
-    from .anthropic import Provider  # "anthropic" and "vertex" both; the SDK import is slow, so only here
+    if cfg["provider"] != "anthropic":  # never fall back to the direct API in silence
+        raise SystemExit(f"mote: provider {cfg['provider']!r} is not supported; "
+                         "set \"provider\": \"anthropic\" in config.json")
+    from .anthropic import Provider
     return Provider(cfg)
 
 

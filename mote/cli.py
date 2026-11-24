@@ -95,8 +95,8 @@ def run_turn(agent, text):
         agent.note("  rate limited after retries; wait a moment and send again")
     except providers.StatusError as e:
         agent.note(f"  API error {e.status}: {e.message}")
-    except providers.Unreachable:
-        agent.note("  could not reach the model provider")
+    except providers.Unreachable as e:
+        agent.note(f"  could not reach the model provider: {e.message}")
     return 1
 
 
@@ -144,7 +144,7 @@ def main():
     p.add_argument("--yolo", action="store_true", help="treat `ask` as `allow` (deny rules still hold)")
     a = p.parse_args(argv)
 
-    from .agent import Agent  # the model SDK is half a second to import; commands above never pay it
+    from .agent import Agent  # the commands above never need the loop
     cfg = home.config()
     cfg.update({k: v for k, v in (("model", a.model), ("effort", a.effort)) if v})
     home.sweep_spill()
