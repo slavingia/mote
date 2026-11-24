@@ -28,9 +28,10 @@ class Provider:
         self.sleep = sleep
 
     def request(self, system, messages, tools, cfg, on_text):
-        # No max_tokens and no effort: the servers of this shape do not agree on their names or limits.
+        # No max_tokens and no effort by default: the servers of this shape do not agree on their names or limits.
         body = {"model": cfg["model"], "messages": chat(system, messages), "stream": True,
                 "stream_options": {"include_usage": True}}
+        body.update(cfg.get("request") or {})  # what this server wants besides: reasoning_effort, max_completion_tokens
         if tools:
             body["tools"] = [{"type": "function", "function": {
                 "name": t["name"], "description": t.get("description", ""),

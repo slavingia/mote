@@ -17,10 +17,10 @@ PRICES = {
 }
 
 
-def cost(model, u):
-    if model not in PRICES:
+def cost(model, u, prices=None):
+    if model not in PRICES and not prices:
         return None
-    i, o, r = PRICES[model]
+    i, o, r = prices or PRICES[model]
     return (u["in"] * i + u["write"] * i * 1.25 + u["read"] * r + u["out"] * o) / 1e6
 
 
@@ -238,7 +238,7 @@ class Agent:
         return f"model {model:.0f}s · tools {used:.0f}s"
 
     def report(self, u):
-        dollars = cost(self.cfg["model"], u)
+        dollars = cost(self.cfg["model"], u, self.cfg.get("prices"))
         price = f" · ${dollars:.3f}" if dollars is not None else ""
         return (f"in {fmt(u['in'] + u['write'])} · cached {fmt(u['read'])} · out {fmt(u['out'])}"
                 f"{price} · context {fmt(self.context)}")

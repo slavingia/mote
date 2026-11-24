@@ -14,6 +14,8 @@ Other forms:
     python benchmarks/run.py slug             # one task
     AGENTS=mote python benchmarks/run.py      # one agent
     EFFORT=low python benchmarks/run.py       # the same effort for both agents
+    TASKS=benchmarks/gumroad.py python benchmarks/run.py --runs 3   # real Gumroad tasks
+    PROVIDER=openai MODEL=<model> python benchmarks/run.py   # another provider and model, for both agents
     TASKS=~/private/tasks.py python benchmarks/run.py   # your own tasks
 
 ## What it needs
@@ -29,11 +31,19 @@ Other forms:
 
 ## The tasks
 
-`tasks.py` holds three sample tasks that need no private repo: an answer from the prompt
-alone, an answer from a small repo, and a small fix with a test that fails before it. The
-runner builds that repo. For real work, write your own file in the same shape and name it
-in `TASKS`. The six requests of the table in the main README are from a private repo and
-are not here.
+- `tasks.py`: three sample tasks that need no other repo: an answer from the prompt alone, an
+  answer from a small repo, and a small fix with a test that fails before it. The runner
+  builds that repo. Use it to check the setup.
+- `gumroad.py`: eight real tasks from Gumroad, which is open source. Six are pull requests
+  that were merged into antiwork/gumroad, from a 6-line accessibility fix to a new MCP tool
+  across five files. The agent gets the repo as it was just before the merge and the problem
+  in a user's words. The grader also sees what was really merged. Two are questions that
+  the repo answers. The first run clones the repo once.
+- Your own: a file in the same shape, named in `TASKS`. A task names a `repo` (a folder or a
+  URL), a `base` commit or a `before` time, and for the grader a `reference` (the commit that
+  fixed it, or the answer).
+
+The six requests of the table in the main README are from a private repo and are not here.
 
 ## What each file does
 
