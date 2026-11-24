@@ -107,7 +107,7 @@ the program. It cannot hold where the text does not: `x=sudo; $x ls` and `python
 
 ```
 SOUL.md                 who it is and how it talks
-MEMORY.md               durable facts, any length; the top 4,000 chars ride in every request
+BODY.md                 its memory: durable facts, any length; the top 4,000 chars ride in every request
 skills/<name>/          what it knows about one subject, any length; SKILL.md is the way in
 skills/<name>/.env      the secrets for that subject (never in git, never shown to the model)
 problems/<name>.md      work it could not finish, one file each
@@ -119,25 +119,27 @@ config.json
 sessions/               transcripts, one JSONL per session (never in git)
 ```
 
-### `SOUL.md` and `MEMORY.md`
+### `SOUL.md` and `BODY.md`
 
-Both files are in the prompt of every request. They are two files because two different
-writers own them.
+The soul is what you give the agent. The body is what the agent makes of its life: the store
+of its memories, which it writes by itself. Both files are in the prompt of every request.
+They are two files because two different writers own them.
 
-| | `SOUL.md` | `MEMORY.md` |
+| | `SOUL.md` | `BODY.md` |
 |---|---|---|
-| What it holds | Who the agent is and how it talks | What the agent knows about you and your setup |
-| Who writes it | You. The agent changes it only when you ask | The agent, whenever it learns a fact or finds one that is stale |
+| What it holds | Who the agent is and how it talks | The agent's memory: what it has learned about you and your setup |
+| Who writes it | You, with the agent. It changes the file only when you ask | The agent, by itself, whenever it learns a fact or finds one that is stale |
 | How often it changes | Almost never | All the time |
-| How much is in the prompt | All of it, so keep it short | The first 4,000 chars (`memory_in_prompt`); `mote recall` finds the rest |
+| How much is in the prompt | All of it, so keep it short | The first 4,000 chars (`body_in_prompt`); `mote recall` finds the rest |
 | Example | "Be direct. No emoji. Answer in English." | "The user deploys with `make ship`. Staging is on Fly." |
 
-The reason for the split: after a long turn the agent looks back and rewrites its memory. With
+The reason for the split: after a long turn the agent looks back and rewrites its body. With
 one file, that step could rewrite the agent's voice by accident. With two, the file that the
 agent edits all the time is not the file that says who it is.
 
 A rule of thumb: if you would be surprised that the agent changed it by itself, it belongs in
-`SOUL.md`. To make that a hard rule and not only an instruction, add
+`SOUL.md`. `BODY.md` was `MEMORY.md` before; mote renames the file of an older home at the next
+start, and still reads `memory_in_prompt` from an older `config.json`. To make that a hard rule and not only an instruction, add
 `ask edit ~/.mote/SOUL.md` to the rules file.
 
 A new home is plain files, with no git. `mote git` puts it under git. From then on the harness
@@ -212,7 +214,7 @@ recalled at once: any single read returns at most 8,000 chars and says how much 
 there is, and the agent is told to read a skill's opening and then fetch the part it
 needs with `mote recall <words>`, which returns the best-matching sections (cut at
 Markdown headings) across memory and skills. It is plain word matching over the files:
-no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `MEMORY.md` is always in mind, the rest
+no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `BODY.md` is always in mind, the rest
 is searched. Cost follows what is recalled, not what is known.
 
 A skill that is rarely needed can say `listed: false` in its frontmatter. It stays on disk
@@ -281,7 +283,7 @@ A secret lives in the folder of the knowledge that uses it, and being allowed to
 that folder is what grants it. There is no separate vault and no separate access list.
 
 ```
-~/.mote/.env                      held by any role that may read MEMORY.md
+~/.mote/.env                      held by any role that may read BODY.md
 ~/.mote/skills/github/.env        held by any role that may read skills/github/
 ~/.mote/skills/github/admin/.env  a higher tier, for roles that may read admin/ too
 ~/.mote/connectors/github.env     handed to the server `github` when it starts, and to nothing else
@@ -397,7 +399,7 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 
 `~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `request`, `prices`, `vertex_project`,
 `vertex_region`, `model`, `effort`, `fallback_model` (retry there if the main model
-declines a request), `max_tokens`, `compact_at`, `compaction` (`own` or `api`), `keep_recent`, `memory_in_prompt`, `output_cap`,
+declines a request), `max_tokens`, `compact_at`, `compaction` (`own` or `api`), `keep_recent`, `body_in_prompt`, `output_cap`,
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time), `learn_after`,
 `to` (the URL that gets what a calendar event said).
 

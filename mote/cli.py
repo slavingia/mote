@@ -36,7 +36,7 @@ from .perms import Perms
 
 LEARN = ("Before moving on, look back over the work above. If you worked out a procedure you would want next "
          "time, hit a dead end worth avoiding, or were corrected, create or fix the skill that covers it, and "
-         "put any durable fact about me or my setup in MEMORY.md. Replace text instead of appending. "
+         "put any durable fact about me or my setup in BODY.md. Replace text instead of appending. "
          "The bar is high: keep only what would change how you act in a different session, and most turns "
          "leave nothing. Reply with one line saying what you changed, or `nothing to keep`.")
 

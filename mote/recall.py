@@ -20,7 +20,7 @@ def sections(text):
 def recall(query, limit=5, width=1200):
     terms = {t for t in re.findall(r"\w+", query.lower()) if len(t) > 2}
     hits = []
-    for path in [HOME / "MEMORY.md", *sorted(HOME.glob("skills/**/*.md")), *sorted(HOME.glob("problems/*.md"))]:
+    for path in [HOME / "BODY.md", *sorted(HOME.glob("skills/**/*.md")), *sorted(HOME.glob("problems/*.md"))]:
         try:
             text = path.read_text(errors="replace")
         except OSError:

@@ -92,7 +92,7 @@ def setup():
     if (HERMES_HOME / "SOUL.md").exists():
         shutil.copy(HERMES_HOME / "SOUL.md", MOTE_HOME / "SOUL.md")
     memories = sorted((HERMES_HOME / "memories").glob("*.md"))
-    (MOTE_HOME / "MEMORY.md").write_text("\n\n".join(p.read_text(errors="replace") for p in memories))
+    (MOTE_HOME / "BODY.md").write_text("\n\n".join(p.read_text(errors="replace") for p in memories))
     for skill in (HERMES_HOME / "skills").glob("**/SKILL.md"):
         shutil.copytree(skill.parent, MOTE_HOME / "skills" / skill.parent.name, dirs_exist_ok=True)
     mine = Path("~/.mote/config.json").expanduser()  # the provider and model you already use

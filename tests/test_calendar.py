@@ -235,7 +235,7 @@ class NoGit(unittest.TestCase):
         self.assertIn("already", self.mote("git").stdout)
         self.assertIn("permissions/owner.rules", self.mote("log").stdout)
         Path(self.home, "skills/.env").write_text("TOKEN=supersecret\n")
-        Path(self.home, "MEMORY.md").write_text("a fact\n")
+        Path(self.home, "BODY.md").write_text("a fact\n")
         self.assertIn("undid: changes made outside a session", self.mote("undo").stdout)
         tracked = subprocess.run(["git", "-C", self.home, "ls-files"], capture_output=True, text=True).stdout
         self.assertNotIn(".env", tracked.replace(".gitignore", ""))
@@ -282,3 +282,16 @@ class Shot(unittest.TestCase):
         from mote.fetch import address
         self.assertEqual(address("file:///etc/passwd"), "https://file:///etc/passwd")
         self.assertEqual(address("example.com"), "https://example.com")
+
+
+class OldHome(unittest.TestCase):
+    def test_memory_md_becomes_body_md(self):
+        old = tempfile.mkdtemp()
+        Path(old, "MEMORY.md").write_text("User prefers tabs.\n")
+        Path(old, "config.json").write_text('{"memory_in_prompt": 9}')
+        env = {**os.environ, "MOTE_HOME": old}
+        code = ("from mote import home; home.init(); c = home.config(); "
+                "print(c['body_in_prompt'], 'memory_in_prompt' in c, home.memory(99))")
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env).stdout
+        self.assertEqual(out.strip(), "9 False User prefers tabs.")
+        self.assertEqual(sorted(p.name for p in Path(old).glob("*.md")), ["BODY.md"])

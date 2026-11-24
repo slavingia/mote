@@ -1,6 +1,6 @@
 """Secrets live beside the knowledge that uses them. The folder is the vault.
 
-    ~/.mote/.env                      held by any role that may read MEMORY.md
+    ~/.mote/.env                      held by any role that may read BODY.md
     ~/.mote/skills/github/.env        held by any role that may read skills/github/
     ~/.mote/skills/github/admin/.env  a higher tier, for roles that may read admin/ too
     ~/.mote/connectors/github.env     given to the server `github` when it starts, and to nothing else
@@ -92,7 +92,7 @@ class Secrets:
         for f in sorted(files(), key=lambda p: len(p.parts)):
             if f.name != ".env":
                 continue  # connectors/<name>.env belongs to that server, not to the shell
-            probe = f.parent / ("MEMORY.md" if f.parent == HOME else "SKILL.md")
+            probe = f.parent / ("BODY.md" if f.parent == HOME else "SKILL.md")
             if self.perms.decide("read", str(probe)) == "allow":
                 found.update(parse(f))
         return found

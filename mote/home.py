@@ -1,4 +1,4 @@
-"""The agent's home: a folder holding its soul, memory, skills, calendar and connectors. `mote git` puts it under git."""
+"""The agent's home: a folder holding its soul, body (its memory), skills, calendar and connectors. `mote git` puts it under git."""
 import json
 import os
 import platform
@@ -25,7 +25,7 @@ DEFAULTS = {
     "compact_at": 100000,  # input tokens at which older context is summarised
     "compaction": "own",  # "own": mote asks the model for a summary itself; "api": the API's compaction beta
     "keep_recent": 20000,  # "own": tokens of recent conversation kept word for word (estimated as chars/4)
-    "memory_in_prompt": 4000,  # chars of MEMORY.md carried in every request; the rest is recalled by search
+    "body_in_prompt": 4000,  # chars of BODY.md carried in every request; the rest is recalled by search
     "output_cap": 8000,  # max chars of one tool result
     "parallel": True,  # run the tool calls of one reply at the same time; false runs them in the order written
     "learn_after": 8,  # reflect and update skills after a turn with this many tool calls (0 = never)
@@ -49,13 +49,16 @@ def git(*args, check=False):
 
 def init():
     """Create the home if missing. Safe to call every start."""
+    if (HOME / "MEMORY.md").exists() and not (HOME / "BODY.md").exists():  # a home made before the file's new name
+        (HOME / "MEMORY.md").rename(HOME / "BODY.md")
+        commit("MEMORY.md is now BODY.md")
     if (HOME / "config.json").exists() or tracked():
         return False
     for d in ("skills", "problems", "calendar", "connectors", "sessions", "spill"):
         (HOME / d).mkdir(parents=True, exist_ok=True)
     defaults = {
         "SOUL.md": SOUL,
-        "MEMORY.md": "",
+        "BODY.md": "",
         "config.json": json.dumps(DEFAULTS, indent=2) + "\n",
         "mcp.json": json.dumps({"mcpServers": {}}, indent=2) + "\n",
     }
@@ -96,9 +99,12 @@ def ignore_secrets():
 
 def config():
     try:
-        return {**DEFAULTS, **json.loads((HOME / "config.json").read_text())}
+        stored = json.loads((HOME / "config.json").read_text())
     except FileNotFoundError:
         return dict(DEFAULTS)
+    if "memory_in_prompt" in stored:  # the old name of body_in_prompt
+        stored.setdefault("body_in_prompt", stored.pop("memory_in_prompt"))
+    return {**DEFAULTS, **stored}
 
 
 def commit(message):
@@ -178,10 +184,10 @@ def read(name, cap=None):
 
 
 def memory(shown):
-    text = read("MEMORY.md")
+    text = read("BODY.md")
     if len(text) <= shown:
         return text or "(empty)"
-    return f"{text[:shown]}\n[{len(text) - shown} more chars in MEMORY.md; `mote recall <words>` when something might be there]"
+    return f"{text[:shown]}\n[{len(text) - shown} more chars in BODY.md; `mote recall <words>` when something might be there]"
 
 
 def system_prompt(cfg, cwd, servers):
@@ -196,13 +202,13 @@ def system_prompt(cfg, cwd, servers):
 You run in mote, a small single-agent harness with four tools: bash, read, edit, mcp.
 
 {HOME} is your home.{" It is a git repo and the harness commits every change you make there, so the user can review and undo anything." if tracked() else ""} Changing these files, with the edit tool, is how you get better over time:
-- MEMORY.md: durable facts about the user and their environment that would change what you do in a later session. Add one when you learn it, correct what has gone stale. Task progress does not belong there. It can grow without limit, but only its first {cfg["memory_in_prompt"]} chars are shown below, so keep what matters in every session at the top and use `mote recall` for the rest.
+- BODY.md: your memory, which you write yourself: durable facts about the user and their environment that would change what you do in a later session. Add one when you learn it, correct what has gone stale. Task progress does not belong there. It can grow without limit, but only its first {cfg["body_in_prompt"]} chars are shown below, so keep what matters in every session at the top and use `mote recall` for the rest.
 - skills/<name>/: what you know about one subject, as long as it needs to be, a book if the subject deserves one. SKILL.md starts with frontmatter lines `name:` and a one-line `description:`, (the list below shows its first 140 chars), then a short contents list pointing at sections or sibling files. Before a task a listed skill covers, read its opening, then pull the part you need with `mote recall <words>` (best-matching sections across memory, skills and problems) or grep; never read a long skill end to end. Give sections headings, since recall cuts at them. `listed: false` keeps a rarely needed skill out of this list. When something in it turns out wrong, correct it where it stands in the same session, so it stays true and does not just get longer.
 - problems/<name>.md: work that is not finished, one file each. When a turn ends with part of the ask not done, after a real attempt, write one: the problem in its first line, then what was asked, what you tried and what blocks it. Name the file in your answer. A problem is not a goal: leave the open ones alone unless the user asks or the task at hand solves one. When one is solved, put what is worth remembering in the skill that covers it and delete the file. The harness writes one itself (approve-*.md) when an action needs an approval and nobody is there to give it.
 - calendar/<name>.md: something to do at a time, for when the user asks for a reminder or for work on a schedule. Frontmatter `when:` is five cron fields, `every 15m` (or h, d), or one date and time; optional `run:` is a shell command and `to:` a URL that gets the result. The body is the prompt you get at that time, with the command's output; with a command and no body, no model runs. Answer `[SILENT]` there when nothing is worth sending. `mote calendar` shows past and next events.
 - connectors/<name>.py: a new MCP server, written like {SRC}/examples/connector.py. It runs as code, so writing one needs the user's approval; after that it is callable through the mcp tool. Its credentials go in connectors/<name>.env.
 - Secrets sit beside what uses them, in a `.env` file inside a skill's folder (a subfolder holds a higher tier). The secrets of every folder you are allowed to read are already in the environment of your shell commands; use them as $NAME. You never see the values and they are masked in output. If a credential is missing, ask the user to run `mote secret <folder> <NAME>`; never ask them to paste one into the chat.
-- SOUL.md: your identity and voice. Change it only when the user asks.
+- SOUL.md: your identity and voice, which the user writes. Change it only when the user asks.
 - sessions/*.jsonl: past transcripts. Grep them when the user refers to earlier work.
 Edits to these files reach this prompt at the start of the next session. Your own source code is the git repo at {SRC}; ask before changing it.
 
@@ -210,8 +216,8 @@ What you may do is set by the user's rules in {HOME}/permissions. When an action
 
 Everything a tool returns is re-read on every later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, and independent calls in the same step. The calls of one step run at the same time, so two that depend on each other (`git add`, then `git commit`) go in one command or in two steps. To read a web page, `mote fetch <url>` prints it as plain text, which is far smaller than what curl returns.
 
-# Memory
-{memory(cfg["memory_in_prompt"])}
+# Body
+{memory(cfg["body_in_prompt"])}
 
 # Skills
 {skill_lines}

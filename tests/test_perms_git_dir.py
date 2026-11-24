@@ -35,8 +35,8 @@ class HomeGitDir(unittest.TestCase):
         c = tools.Ctx(cwd=tempfile.mkdtemp(), cfg=CFG, perms=self.role())
         out, err = tools.run("edit", {"path": str(H / ".git/config"), "old": "[core]",
                                       "new": f"[core]\n\tfsmonitor = touch {marker}"}, c)
-        (H / "MEMORY.md").write_text("planted\n")
-        self.assertIn("MEMORY.md", home.commit("turn"))
+        (H / "BODY.md").write_text("planted\n")
+        self.assertIn("BODY.md", home.commit("turn"))
         self.assertFalse(marker.exists())
         self.assertTrue(err, out)
 
@@ -75,7 +75,7 @@ class HomeGitDir(unittest.TestCase):
             self.assertFalse(ok(f"cd {H}/skills; cd ..; cp evil .git/hooks/pre-commit"))
             self.assertFalse(ok(f"tee -a {H}/.gi[t]/config"))
             self.assertFalse(ok(f"tee -a {H}/{{x,.git}}/config"))
-            self.assertTrue(ok(f"cd {H} && cat MEMORY.md"))
+            self.assertTrue(ok(f"cd {H} && cat BODY.md"))
 
     def test_harness_git_ignores_a_config_that_is_already_bad(self):
         hooks = Path(self.marks) / "hooks"
@@ -85,8 +85,8 @@ class HomeGitDir(unittest.TestCase):
         with (H / ".git/config").open("a") as f:
             f.write(f"[core]\n\tfsmonitor = touch {self.marks}/fsmonitor\n\thooksPath = {hooks}\n"
                     f"[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = touch {self.marks}/gpg\n")
-        (H / "MEMORY.md").write_text("one\n")
-        self.assertEqual(home.commit("first"), ["MEMORY.md"])
+        (H / "BODY.md").write_text("one\n")
+        self.assertEqual(home.commit("first"), ["BODY.md"])
         self.assertEqual(home.undo(), (["first"], ""))
         self.assertIn("Revert", home.git("log", "-1", "--format=%s").stdout)
         self.assertEqual(sorted(os.listdir(self.marks)), ["hooks"])
