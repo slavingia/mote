@@ -146,7 +146,7 @@ class AnthropicProvider(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             providers.get({**CFG, "provider": "bedrock"})
         self.assertEqual(str(e.exception), "mote: provider 'bedrock' is not supported; "
-                                           "set \"provider\" to \"anthropic\" or \"vertex\" in config.json")
+                                           "set \"provider\" to \"anthropic\", \"vertex\" or \"openai\" in config.json")
         with self.assertRaises(SystemExit) as e:
             providers.get({**CFG, "provider": "vertex", "vertex_project": ""})
         self.assertEqual(str(e.exception), "mote: Vertex needs \"vertex_project\" in config.json")
