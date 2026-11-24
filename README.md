@@ -119,6 +119,27 @@ config.json
 sessions/               transcripts, one JSONL per session (never in git)
 ```
 
+### `SOUL.md` and `MEMORY.md`
+
+Both files are in the prompt of every request. They are two files because two different
+writers own them.
+
+| | `SOUL.md` | `MEMORY.md` |
+|---|---|---|
+| What it holds | Who the agent is and how it talks | What the agent knows about you and your setup |
+| Who writes it | You. The agent changes it only when you ask | The agent, whenever it learns a fact or finds one that is stale |
+| How often it changes | Almost never | All the time |
+| How much is in the prompt | All of it, so keep it short | The first 4,000 chars (`memory_in_prompt`); `mote recall` finds the rest |
+| Example | "Be direct. No emoji. Answer in English." | "The user deploys with `make ship`. Staging is on Fly." |
+
+The reason for the split: after a long turn the agent looks back and rewrites its memory. With
+one file, that step could rewrite the agent's voice by accident. With two, the file that the
+agent edits all the time is not the file that says who it is.
+
+A rule of thumb: if you would be surprised that the agent changed it by itself, it belongs in
+`SOUL.md`. To make that a hard rule and not only an instruction, add
+`ask edit ~/.mote/SOUL.md` to the rules file.
+
 A new home is plain files, with no git. `mote git` puts it under git. From then on the harness
 commits whatever changed after every turn, with your prompt as the commit message. `mote log` is
 the history of the agent changing itself; `mote undo` takes back the last change with a new
