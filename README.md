@@ -245,3 +245,5 @@ uv venv && uv pip install -e .
 .venv/bin/python -m unittest discover tests     # offline, no model calls
 MOTE_HOME=/tmp/scratch mote "hello"             # a throwaway home
 ```
+
+`tests/test_replay.py` runs the whole loop against `tests/fake.py`, a client that plays back scripted replies.

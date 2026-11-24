@@ -39,9 +39,9 @@ def fmt(n):
 
 
 class Agent:
-    def __init__(self, cfg, resume=None, interactive=True, yolo=False, role="owner"):
+    def __init__(self, cfg, resume=None, interactive=True, yolo=False, role="owner", client=None):
         self.cfg = cfg
-        self.client = make_client(cfg)
+        self.client = client or make_client(cfg)  # tests pass a scripted fake
         self.fallback = anthropic.BetaFallbackState() if cfg["fallback_model"] else contextlib.nullcontext()
         self.ctx = tools.Ctx(cwd=os.getcwd(), cfg=cfg, perms=Perms(role, interactive, yolo))
         self.total = Counter()
