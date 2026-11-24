@@ -208,6 +208,21 @@ class Recall(unittest.TestCase):
         self.assertEqual(recall("zzzxqy"), "nothing found")
         (d / "SKILL.md").unlink()
 
+    def test_unlisted_skill_stays_out_of_the_prompt_but_is_recalled(self):
+        from mote.recall import recall
+        for name, flag in (("bree", ""), ("moria", "listed: False\n")):
+            d = home.HOME / "skills" / name
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {name} lore.\n{flag}---\n# Gates\nSpeak friend and enter.\n")
+        prompt = home.system_prompt(CFG, "/tmp", [])
+        self.assertIn("- bree: bree lore.", prompt)
+        self.assertNotIn("moria", prompt)
+        self.assertIn("(1 more not listed; `mote recall <words>` finds them)", prompt)
+        self.assertIn("skills/moria/SKILL.md", recall("moria gates"))
+        for name in ("bree", "moria"):
+            (home.HOME / "skills" / name / "SKILL.md").unlink()
+        self.assertNotIn("more not listed", home.system_prompt(CFG, "/tmp", []))
+
 
 class AuditRegressions(unittest.TestCase):
     """Each of these was a reproduced defect from the independent audit."""

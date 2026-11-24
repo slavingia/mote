@@ -47,6 +47,8 @@ IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 
 _spills = itertools.count(1)  # shared by the parallel calls of a batch, so no two spill to one file
 _procs = set()  # shell commands of a parallel batch, killed by the main thread on Ctrl-C
+_starting = threading.Lock()  # held to start a command and to end a batch: after Ctrl-C none starts
+_interrupted = threading.Event()
 # One stdio pipe and one inbox per server: two requests at once could take each other's replies.
 _mcp = threading.Lock()
 
@@ -82,7 +84,7 @@ def _path(p, ctx):
     return (Path(ctx.cwd) / Path(p).expanduser()).resolve()
 
 
-def bash(ctx, cmd, timeout=120, guard=True):
+def bash(ctx, cmd, timeout=120, guard=True, env=None):
     moved = ""
     while not os.path.isdir(ctx.cwd):  # the folder we were in was deleted
         ctx.cwd, moved = os.path.dirname(ctx.cwd), "\n[the working directory no longer exists; now in its parent]"
@@ -92,12 +94,16 @@ def bash(ctx, cmd, timeout=120, guard=True):
     # The command travels in a variable and is eval'd, so nothing in it (an unclosed heredoc, say)
     # can swallow the lines that record where the shell ended up.
     runner = f'__c=$MOTE_CMD; unset MOTE_CMD; eval "$__c"\n__s=$?; pwd -P > {shlex.quote(str(marker))} 2>/dev/null; exit $__s'
-    proc = subprocess.Popen(["/bin/bash", "-c", runner], cwd=ctx.cwd, stdin=subprocess.DEVNULL,
-                            env={**ctx.vault.env(cmd), "MOTE_CMD": cmd},
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, errors="replace", start_new_session=True)
+    env = ctx.vault.env(cmd) if env is None else env
+    with _starting:
+        if _interrupted.is_set():
+            return "Interrupted by the user.", True
+        proc = subprocess.Popen(["/bin/bash", "-c", runner], cwd=ctx.cwd, stdin=subprocess.DEVNULL,
+                                env={**env, "MOTE_CMD": cmd},
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors="replace", start_new_session=True)
+        _procs.add(proc)
     note = ""
-    _procs.add(proc)
     try:
         out, _ = proc.communicate(timeout=timeout)
         if proc.returncode:
@@ -175,10 +181,10 @@ def check(name, args, ctx):
         return f"{type(e).__name__}: {e}", False
 
 
-def run(name, args, ctx, checked=None, guard=True):
+def run(name, args, ctx, checked=None, guard=True, env=None):
     """Execute one tool call. Returns (content, is_error); never raises on bad input."""
     refused, approved = checked or check(name, args, ctx)
-    out, err = (refused, True) if refused else _run(name, args, ctx, guard and not approved)
+    out, err = (refused, True) if refused else _run(name, args, ctx, guard and not approved, env)
     return ctx.vault.scrub(out), err
 
 
@@ -187,6 +193,7 @@ def batch(calls, ctx, before):
     run at once. A batch with an edit or a touch on the rules runs as the model wrote it, each call
     checked just before it runs, as a later call may depend on what an earlier one did."""
     p = ctx.perms
+    _interrupted.clear()
     if len(calls) < 2 or any(n == "edit" or n == "bash" and isinstance(a, dict) and any(
             p.guarded(n, t, ctx.cwd) for t in p.targets(n, a, ctx.cwd)) for n, a in calls):
         for n, a in calls:
@@ -195,14 +202,19 @@ def batch(calls, ctx, before):
         return
     checked = [(before(n, a), check(n, a, ctx))[1] for n, a in calls]  # on this thread: a check may prompt
     views = [replace(ctx) for _ in calls]  # every call starts in the batch's folder
+    # Secrets are handed out here, under the rules as they stand: a call that changes the rules
+    # mid-batch must not widen what a later call of the same batch holds.
+    envs = [_env(n, a, ctx) if not c[0] else None for (n, a), c in zip(calls, checked)]
     rules, pool = perms.snapshot(), ThreadPoolExecutor(min(8, len(calls)))
-    futures = [pool.submit(run, n, a, v, c, False) for (n, a), v, c in zip(calls, views, checked)]
+    futures = [pool.submit(run, n, a, v, c, False, e) for (n, a), v, c, e in zip(calls, views, checked, envs)]
     try:
         wait(futures)
     except KeyboardInterrupt:
-        for proc in list(_procs):
-            with contextlib.suppress(ProcessLookupError):  # it may have ended meanwhile
-                os.killpg(proc.pid, signal.SIGKILL)
+        with _starting:  # a worker is either before its start, and now won't, or its command is in _procs
+            _interrupted.set()
+            for proc in list(_procs):
+                with contextlib.suppress(ProcessLookupError):  # it may have ended meanwhile
+                    os.killpg(proc.pid, signal.SIGKILL)
         raise
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
@@ -216,10 +228,17 @@ def batch(calls, ctx, before):
     yield from ((o + note, e) if put_back and n == "bash" else (o, e) for (n, _), (o, e) in zip(calls, out))
 
 
-def _run(name, args, ctx, guard):
+def _env(name, args, ctx):
+    try:
+        return ctx.vault.env(str(args["cmd"])) if name == "bash" else None
+    except Exception:
+        return None  # the call fails the same way when it runs
+
+
+def _run(name, args, ctx, guard, env=None):
     try:
         if name == "bash":
-            return bash(ctx, str(args["cmd"]), int(args.get("timeout") or 120), guard)
+            return bash(ctx, str(args["cmd"]), int(args.get("timeout") or 120), guard, env)
         if name == "read":
             return read(ctx, str(args["path"]), int(args.get("offset") or 1), int(args.get("limit") or 300))
         if name == "edit":

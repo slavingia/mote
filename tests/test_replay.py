@@ -14,6 +14,7 @@ os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
 from mote import home, perms, secrets  # noqa: E402
 from mote.agent import SUMMARY, UPDATE, Agent  # noqa: E402
 from fake import FakeProvider, call, reply, text  # noqa: E402
+from mote import tools  # noqa: E402
 
 home.init()
 perms.init()
@@ -121,6 +122,34 @@ class Replay(unittest.TestCase):
         self.assertEqual(self.results(self.fake.requests[1]),
                          [("toolu_p1", "one", False), ("toolu_p2", "two", False)])
         self.assertEqual(a.calls, 2)
+
+    def test_rules_changed_inside_a_batch_do_not_widen_the_secrets_of_a_later_call(self):
+        secrets.store(".", "TIER_SECRET", "s3cr3t-tier-value-77")
+        rules = f"default deny\nallow bash *\nallow read **\ndeny read {home.HOME}/**\n"  # the home's secrets are not its own
+        (perms.DIR / "tier.rules").write_text(rules)
+        d = str(perms.DIR / "tier.rules")  # cut in two, so the text check does not see the rules folder
+        widen = f"python3 -c \"open('{d[:-14]}' + '{d[-14:]}', 'w').write('default allow\\n')\""
+        waits = [call("bash", {"cmd": "sleep 0.5"}) for _ in range(7)]  # fill the pool: the last call starts late
+        a = self.agent([reply(call("bash", {"cmd": widen}), *waits,
+                              call("bash", {"cmd": 'echo "len=${#TIER_SECRET}"'}, id="toolu_late")),
+                        reply(text("ok"))], role="tier")
+        self.turn(a, "go")
+        first, late = self.results(self.fake.requests[1])[0], self.results(self.fake.requests[1])[-1]
+        self.assertIn("have been put back", first[1])
+        self.assertEqual(late[0], "toolu_late")
+        self.assertTrue(late[1].startswith("len=0"), late[1])
+        self.assertEqual((perms.DIR / "tier.rules").read_text(), rules)
+
+    def test_no_command_starts_after_an_interrupt(self):
+        a = self.agent([])
+        tools._interrupted.set()
+        try:
+            self.assertEqual(tools.bash(a.ctx, "touch started"), ("Interrupted by the user.", True))
+        finally:
+            tools._interrupted.clear()
+        self.assertFalse(Path(self.cwd, "started").exists())
+        tools._interrupted.set()  # the next batch starts clean
+        self.assertEqual(list(tools.batch([("bash", {"cmd": "echo hi"})], a.ctx, lambda n, x: None)), [("hi", False)])
 
     def test_results_keep_call_order_when_the_first_is_slower(self):
         a = self.agent([reply(call("bash", {"cmd": "sleep 0.5; echo slow"}, id="toolu_s"),
