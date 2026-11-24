@@ -12,7 +12,9 @@ HOME = Path(os.environ.get("MOTE_HOME", "~/.mote")).expanduser().resolve()
 SRC = Path(__file__).resolve().parent.parent
 
 DEFAULTS = {
-    "provider": "anthropic",  # the only one
+    "provider": "anthropic",  # "anthropic" or "vertex"
+    "vertex_project": "",
+    "vertex_region": "global",
     "model": "claude-opus-5-5",
     "effort": "medium",  # low | medium | high | xhigh | max
     "fallback_model": "",  # model to retry on if the main one declines a request
