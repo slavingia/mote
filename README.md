@@ -14,7 +14,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 |---|---|---|
 | Size | Hundreds of files; the CLI alone is 16,000 lines | About 3,000 lines in 15 files |
 | Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
-| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 2.2K tokens; about 8K with 103 skills listed |
+| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 2.5K tokens; about 8K with 103 skills listed |
 | Agents | Subagents and delegation | One agent, one conversation |
 | MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
 | Skills | Loaded whole on every use, however large they have grown | Any length, read in pieces: at most 8,000 chars per read, with `mote recall` to find the section |
@@ -38,8 +38,8 @@ not general claims.
 ## Benchmark against Hermes
 
 These numbers are from the mote of 2026-11-23 (commit `e891be5`) and have not been run again.
-Since then the fixed prefix grew from 1.7K to about 2.2K tokens (problems, `mote fetch`, parallel
-calls, the calendar), and own compaction became the default. To run it yourself, on real Gumroad tasks that
+Since then the fixed prefix grew from 1.7K to about 2.5K tokens (problems, `mote fetch`, parallel
+calls, the calendar, the starting body), and own compaction became the default. To run it yourself, on real Gumroad tasks that
 anyone can clone, see [benchmarks/](benchmarks/README.md).
 
 Six real requests taken from one team's Hermes history, each run once on Hermes and once
@@ -136,6 +136,11 @@ They are two files because two different writers own them.
 The reason for the split: after a long turn the agent looks back and rewrites its body. With
 one file, that step could rewrite the agent's voice by accident. With two, the file that the
 agent edits all the time is not the file that says who it is.
+
+A new home does not start with an empty body. It gets a copy of [`mote/BODY.md`](mote/BODY.md)
+from this repo: what every mote knows about itself, such as its own commands. That file changes
+with the code, and a test fails when a command is missing from it. From the first turn on, the
+copy in the home belongs to the agent.
 
 A rule of thumb: if you would be surprised that the agent changed it by itself, it belongs in
 `SOUL.md`. `BODY.md` was `MEMORY.md` before; mote renames the file of an older home at the next
@@ -384,7 +389,7 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 
 ## Where the tokens go
 
-- Fixed prefix (prompt plus tools) is about 2.2K tokens with an empty home. Each listed skill adds its
+- Fixed prefix (prompt plus tools) is about 2.5K tokens with a new home; about 320 of them are the starting `BODY.md`. Each listed skill adds its
   name and up to 140 chars of its description, about 55 tokens at most.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
@@ -429,4 +434,4 @@ metadata server of a Google Cloud machine. A user login works; other credential 
 `tests/test_anthropic.py` checks that provider's request, stream reading, retries and fallback against recorded
 event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
 written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, `mote shot` and a home with no git.
-184 tests, about 18 seconds.
+187 tests, about 18 seconds.

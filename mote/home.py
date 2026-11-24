@@ -58,7 +58,7 @@ def init():
         (HOME / d).mkdir(parents=True, exist_ok=True)
     defaults = {
         "SOUL.md": SOUL,
-        "BODY.md": "",
+        "BODY.md": (Path(__file__).parent / "BODY.md").read_text(),  # what every mote knows about itself
         "config.json": json.dumps(DEFAULTS, indent=2) + "\n",
         "mcp.json": json.dumps({"mcpServers": {}}, indent=2) + "\n",
     }

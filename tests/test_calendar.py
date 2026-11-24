@@ -295,3 +295,23 @@ class OldHome(unittest.TestCase):
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env).stdout
         self.assertEqual(out.strip(), "9 False User prefers tabs.")
         self.assertEqual(sorted(p.name for p in Path(old).glob("*.md")), ["BODY.md"])
+
+
+class StartingBody(unittest.TestCase):
+    def test_the_body_in_the_repo_names_every_command(self):
+        import re
+        from mote import cli
+        body = (Path(home.__file__).parent / "BODY.md").read_text()
+        commands = set(re.findall(r"^mote ([a-z]+)", cli.__doc__, re.M))
+        self.assertGreater(len(commands), 10)
+        self.assertEqual([c for c in sorted(commands) if f"`mote {c}" not in body], [])
+        self.assertIn("`mote --json`", body)
+        self.assertLess(len(body), home.DEFAULTS["body_in_prompt"] // 2)  # room for what the agent learns
+
+    def test_a_new_home_starts_with_it(self):
+        fresh = os.path.join(tempfile.mkdtemp(), "home")
+        code = "from mote import home; home.init(); print(home.memory(4000))"
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                             env={**os.environ, "MOTE_HOME": fresh}).stdout
+        self.assertIn("mote calendar", out)
+        self.assertEqual(Path(fresh, "BODY.md").read_text(), (Path(home.__file__).parent / "BODY.md").read_text())
