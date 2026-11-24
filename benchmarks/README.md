@@ -47,6 +47,14 @@ are not here.
 - `report.py`: one row per task and agent, with mean, lowest and highest. For mote it also
   says how long it waited for the model and what the reflection turn cost.
 
+## The permission rules on real commands
+
+    python benchmarks/commands.py ~/.claude/projects ~/.mote/sessions
+
+It takes every distinct shell command from the transcripts under those folders and asks the
+default owner rules about each. Nothing is run. It prints the count of each verdict, every
+command that made the checker raise, and the allowed commands that hold a risky word.
+
 ## How the numbers are taken
 
 - **Answer:** the last message of the agent with no tool call, read from its session store.

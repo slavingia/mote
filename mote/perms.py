@@ -60,8 +60,11 @@ allow bash cd *
 allow bash pwd
 allow bash ls
 allow bash ls *
+allow bash wc
 allow bash wc *
+allow bash head
 allow bash head *
+allow bash tail
 allow bash tail *
 allow bash grep *
 allow bash rg *
@@ -298,7 +301,8 @@ def stretched(pattern, target):
 
 
 def resolve(path, cwd):
-    return str((Path(cwd) / Path(path).expanduser()).resolve())
+    # os.path.expanduser leaves `~nobody` as it is; Path.expanduser raises on it.
+    return str((Path(cwd) / os.path.expanduser(path)).resolve())
 
 
 def inside(path, folder):
