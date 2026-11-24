@@ -232,6 +232,7 @@ writes one event per line on stdout. Start one process per chat; `--session <id>
 
 ```
 in   {"type": "prompt", "text": "fix the failing test"}
+in   {"type": "prompt", "text": "what is wrong here?", "images": ["data:image/png;base64,..."]}
 in   {"type": "stop"}                      ends the turn that is running; the next prompt steers
 
 out  {"type": "session", "id": "20261124-101500-a1b2", "model": "claude-opus-5-5"}
@@ -256,13 +257,18 @@ curl localhost:8642/v1/chat/completions -H "Authorization: Bearer $MOTE_KEY" \
 ```
 
 - The last user message is the prompt, and the answer of the turn is the reply.
+- A picture in that message goes to the model, in the form of either API: an `image` block, or an
+  `image_url` with a `data:` URL (base64) or a web address. No file on the machine of the agent is
+  necessary. `mote --json` takes the same URLs in `images`.
+- With `"stream": true` the text arrives while the model writes it, as the server-sent events of
+  the API asked for. A stream carries text only: what the agent does between the pieces of text
+  (its tool calls) is in `mote --json`, not here.
 - The agent keeps its own history. Requests with the same `user` (OpenAI) or `metadata.user_id`
   (Claude) are one session. A request with neither is a new session. Earlier messages, the system
   prompt, the model and the tools of a request are not read.
 - Every request needs the key, as `Authorization: Bearer` or `x-api-key`. With no `MOTE_KEY` the
   server does not start. The key is never given to shell commands.
-- One request runs at a time and nothing streams: `"stream": true` is refused.
-  `mote --json` is the way to follow a turn while it runs.
+- One request runs at a time. A second one waits.
 
 ## Web pages
 
@@ -354,6 +360,9 @@ allow mcp  servant.read_*
   refused and written down as a problem, `problems/approve-<rule>.md`, with the command and
   the rule that would allow it. Approve by adding that line to the rules file; the problem
   goes when the action next passes. `mote rules` lists what is waiting.
+- To run with no approvals at all, as on a machine with nobody there, the rules file is one line:
+  `default allow`. Every command then runs, in chat, in `mote calendar run` and in `mote serve`.
+  A `deny` line below it still holds, and a change to the rules files themselves is still refused.
 - Roles: `mote --role guest "..."` uses `permissions/guest.rules`. A role with no file can
   do nothing. Whatever launches mote for someone else chooses the role.
 - The agent can't change the rules unattended, and is always asked when attended. The
@@ -434,4 +443,4 @@ metadata server of a Google Cloud machine. A user login works; other credential 
 `tests/test_anthropic.py` checks that provider's request, stream reading, retries and fallback against recorded
 event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
 written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, `mote shot` and a home with no git.
-188 tests, about 18 seconds.
+193 tests, about 18 seconds.

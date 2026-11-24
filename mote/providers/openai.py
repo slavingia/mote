@@ -79,7 +79,7 @@ def part(block):
     if block["type"] == "text":
         return {"type": "text", "text": block["text"]}
     source = block["source"]
-    return {"type": "image_url", "image_url": {"url": f"data:{source['media_type']};base64,{source['data']}"}}
+    return {"type": "image_url", "image_url": {"url": source.get("url") or f"data:{source['media_type']};base64,{source['data']}"}}
 
 
 def accumulate(lines, on_text):

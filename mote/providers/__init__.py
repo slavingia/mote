@@ -66,6 +66,12 @@ def get(cfg):
     return Provider(cfg)
 
 
+def image(url):
+    """The image block for a picture a client sent as a URL. A data: URL holds the picture itself, as base64."""
+    kind, found, data = url[5:].partition(";base64,") if url.startswith("data:") else ("", "", "")
+    return {"type": "image", "source": {"type": "base64", "media_type": kind, "data": data} if found else {"type": "url", "url": url}}
+
+
 def portable(messages):
     """The history without the blocks another provider could not read."""
     out = []
