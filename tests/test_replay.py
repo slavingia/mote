@@ -106,8 +106,19 @@ class Replay(unittest.TestCase):
         self.assertFalse(Path(self.cwd, "never.txt").exists())
         r = self.result(self.fake.requests[1])
         self.assertTrue(r["is_error"])
-        self.assertIn("queued", r["content"])
-        self.assertEqual((perms.DIR / "pending.txt").read_text(), "allow bash touch *\n")
+        self.assertIn("approve-bash-touch.md", r["content"])
+        problem = home.HOME / "problems" / "approve-bash-touch.md"
+        self.addCleanup(problem.unlink, missing_ok=True)
+        self.assertEqual(problem.read_text().splitlines()[0], "# Needs approval: bash touch *")
+        self.assertIn("    touch never.txt\n", problem.read_text())
+        self.assertIn("- approve-bash-touch.md: Needs approval: bash touch *", home.system_prompt(CFG, "/tmp", []))
+        # The user adds the rule; the next time the action passes, the problem is gone.
+        with (perms.DIR / "strict.rules").open("a") as f:
+            f.write(problem.read_text().splitlines()[-1].strip() + "\n")
+        self.fake.script = [reply(call("bash", {"cmd": "touch never.txt"})), reply(text("ok"))]
+        self.turn(a, "again")
+        self.assertTrue(Path(self.cwd, "never.txt").exists())
+        self.assertFalse(problem.exists())
 
     def test_secret_is_usable_and_masked_everywhere(self):
         value = "s3cr3t-replay-value-42"

@@ -21,8 +21,8 @@ broad rules first and exceptions after.
   listing servers is `.`.
 
 Answering "always" or "never" at a prompt appends a line to the role's file.
-When nobody is there to ask, the action is refused and the rule that would
-allow it is written to permissions/pending.txt; approve by moving the line.
+When nobody is there to ask, nothing waits: the action is refused and written down
+as a problem, <home>/problems/approve-*.md, with the rule that would allow it.
 """
 import fnmatch
 import glob
@@ -184,6 +184,11 @@ WRAPPERS = {"command", "exec", "env", "nohup", "time", "builtin", "nice", "timeo
 # Neither program accepts an abbreviation of these (checked: rg 15, git 2.54).
 OPTIONS = {"rg": re.compile(r"--(pre|hostname-bin)(=|$)"),
            "git": re.compile(r"--(output|ext-diff|textconv)(=|$)")}
+
+
+def approval(proposal):
+    """The problem file for an action that needs an approval nobody was there to give."""
+    return HOME / "problems" / f"approve-{re.sub(r'[^a-z0-9]+', '-', proposal.lower()).strip('-')[:60]}.md"
 
 
 def init():
@@ -554,6 +559,9 @@ class Perms:
         if worst == "deny":
             return False, f"Denied by the {self.role} permission rules. Don't try another route; tell the user what you need."
         if worst == "allow" or (self.yolo and not guarded and not git_dir):
+            if worst == "allow":  # a rule covers it now, so the problem that asked for one is solved
+                for t in targets:
+                    approval(f"{tool} {suggest(tool, t)}").unlink(missing_ok=True)
             return True, ""
         if not self.interactive and guarded:
             return False, "Changing the permission rules is the user's job. Tell them which rule you need."
@@ -561,14 +569,19 @@ class Perms:
             return False, "Commands on the home's .git folder need the user, and nobody is here. Tell them what you need."
         asking = [t for t, v in verdicts.items() if v == "ask"]
         proposals = list(dict.fromkeys(f"{tool} {suggest(tool, t)}" for t in asking))
-        if not self.interactive:
-            pending = DIR / "pending.txt"
-            queued = pending.read_text().splitlines() if pending.exists() else []
-            with pending.open("a") as f:
-                f.writelines(f"allow {p}\n" for p in proposals if f"allow {p}" not in queued)
-            return False, ("This needs the user's approval and nobody is here to give it. The request is "
-                           "queued for them. Don't try another route; finish what you can and say what is waiting.")
         shown = str(args.get("cmd") or args.get("path") or targets[0])
+        if not self.interactive:  # no question that blocks: a problem the user can solve later
+            for p in proposals:
+                if not approval(p).exists():
+                    approval(p).parent.mkdir(parents=True, exist_ok=True)
+                    approval(p).write_text(
+                        f"# Needs approval: {p}\n\nRefused, because nobody was there to ask:\n\n"
+                        + "".join(f"    {line}\n" for line in shown.splitlines())
+                        + f"\nTo allow it, add this line to {self.file}:\n\n    allow {p}\n")
+            names = ", ".join(approval(p).name for p in proposals)
+            return False, (f"This needs the user's approval and nobody is here to give it. It is written down "
+                           f"in {HOME}/problems as {names}. Don't try another route; finish what you can and "
+                           "name the problem in your answer.")
         print(f"\n  \033[1m{tool}\033[0m {shown}", flush=True)
         menu = "[y] once  [n] no" if guarded or git_dir else f"[y] once  [a] always ({'; '.join(proposals)})  [n] no  [d] never"
         try:
