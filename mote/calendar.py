@@ -4,7 +4,7 @@
     when: 0 9 * * 1-5          five cron fields, or `every 15m` (h, d), or one time: 2026-12-01 09:00
     run: ./check-disk.sh       optional: a shell command, run in the home
     to: https://host/v1/...    optional: the URL that gets what the event said
-    model: claude-sonnet-5-5   optional: any text setting of config.json, for this event only
+    model: deepseek            optional: a name from `models` in config.json; so is any text setting, as `effort`
     ---
     The prompt. With `run`, the command's output is added, and no output means no model call.
 
@@ -116,9 +116,8 @@ def perform(name, keys, prompt, provider=None):
     """Do one event. Returns (ok, what it said, session id or "")."""
     from .agent import Agent
     from .cli import run_turn
-    cfg = home.config()
-    cfg.update({k: v for k, v in keys.items() if isinstance(home.DEFAULTS.get(k), str)})
-    cfg = home.choose(cfg, keys.get("model"))
+    cfg = home.choose(home.config(), keys.get("model"))
+    cfg.update({k: v for k, v in keys.items() if isinstance(home.DEFAULTS.get(k), str) and k != "model"})
     ok, said, session, command = True, "", "", keys.get("run")
     if command:
         ctx = tools.Ctx(cwd=str(home.HOME), cfg=cfg)
@@ -139,9 +138,9 @@ def post(url, name, text):
     from .providers.anthropic import NoRedirect
     sender, message = f"calendar/{name}", [{"role": "user", "content": text}]
     if url.rstrip("/").endswith("/messages"):
-        body = {"model": "mote", "max_tokens": 1024, "messages": message, "metadata": {"user_id": sender}}
+        body = {"model": "auto", "max_tokens": 1024, "messages": message, "metadata": {"user_id": sender}}
     else:
-        body = {"model": "mote", "messages": message, "user": sender}
+        body = {"model": "auto", "messages": message, "user": sender}
     headers = {"Content-Type": "application/json", "User-Agent": "mote", "anthropic-version": "2023-06-01"}
     held = secrets.parse(DIR / ".env")
     if "KEY" in held:  # `mote secret calendar KEY`

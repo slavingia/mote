@@ -226,7 +226,10 @@ def main():
     a = p.parse_args(argv)
 
     from .agent import Agent  # the commands above never need the loop
-    cfg = {**home.choose(home.config(), a.model), **({"effort": a.effort} if a.effort else {})}
+    try:
+        cfg = {**home.choose(home.config(), a.model), **({"effort": a.effort} if a.effort else {})}
+    except LookupError as e:
+        sys.exit(f"mote: {e.args[0]}")
     home.sweep_spill()
     if created:
         print(f"Created {home.HOME}. Edit SOUL.md and config.json there.", file=sys.stderr)

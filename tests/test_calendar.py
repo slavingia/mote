@@ -91,9 +91,10 @@ class Events(unittest.TestCase):
         self.assertEqual(len(self.run_due("2026-11-24 18:00")[1]), 1)
 
     def test_the_prompt_gets_the_output_and_the_answer_is_sent(self):
-        self.event("sales", "when: 0 9 * * *\nrun: echo 12 sales\nmodel: small-model", "Say if this is unusual.")
+        self.event("sales", "when: 0 9 * * *\nrun: echo 12 sales\nmodel: small", "Say if this is unusual.")
         cfg = json.loads((home.HOME / "config.json").read_text())
-        (home.HOME / "config.json").write_text(json.dumps({**cfg, "to": "http://default/v1/chat/completions"}))
+        (home.HOME / "config.json").write_text(json.dumps({**cfg, "to": "http://default/v1/chat/completions",
+                                                           "models": {"small": {"model": "small-model"}}}))
         try:
             code, _ = self.run_due("2026-11-25 09:00", [reply(text("Normal for a Wednesday."))])
         finally:
@@ -162,11 +163,11 @@ class Serve(unittest.TestCase):
 
     def test_openai_and_claude_requests_get_their_own_reply(self):
         self.fake.script = [reply(text("four"), usage=(10, 2, 0, 0)), reply(text("five"), usage=(10, 2, 0, 0))]
-        status, body = self.post("/chat/completions", {"model": "x", "messages": [
+        status, body = self.post("/chat/completions", {"model": "auto", "messages": [
             {"role": "system", "content": "ignored"}, {"role": "user", "content": "2+2?"}]})
         self.assertEqual((status, body["choices"][0]["message"]), (200, {"role": "assistant", "content": "four"}))
         self.assertEqual(body["usage"], {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12})
-        status, body = self.post("/messages", {"model": "x", "max_tokens": 9, "messages": [
+        status, body = self.post("/messages", {"max_tokens": 9, "messages": [
             {"role": "user", "content": [{"type": "text", "text": "2+3?"}]}]}, {"x-api-key": KEY})
         self.assertEqual((status, body["content"], body["stop_reason"]), (200, [{"type": "text", "text": "five"}], "end_turn"))
         self.assertEqual([r["messages"][-1]["content"] for r in self.fake.requests], ["2+2?", "2+3?"])
@@ -395,9 +396,11 @@ class Models(unittest.TestCase):
         self.assertEqual((picked["provider"], picked["base_url"], picked["model"]),
                          ("openai", "https://fire.example/v1", "accounts/deepseek-v4"))
         self.assertEqual(home.choose(cfg, "gpt")["model"], "gpt")  # an entry with no `model` is its own name
-        plain = home.choose(cfg, "claude-sonnet-5-5")
-        self.assertEqual((plain["provider"], plain["model"]), (cfg["provider"], "claude-sonnet-5-5"))
-        self.assertIs(home.choose(cfg, None), cfg)
+        for main in (None, "auto", cfg["model"]):
+            self.assertIs(home.choose(cfg, main), cfg)
+        with self.assertRaises(LookupError) as wrong:  # never a silent run on another model
+            home.choose(cfg, "claude-sonnet-5-5")
+        self.assertIn("auto, " + cfg["model"] + ", deepseek, gpt", str(wrong.exception))
 
     def test_the_request_goes_to_that_server_with_that_key(self):
         from unittest import mock
@@ -417,10 +420,40 @@ class Models(unittest.TestCase):
             self.assertNotIn("FIREWORKS_API_KEY", c.vault.env("true"))
             self.assertEqual(c.vault.scrub("x fw-secret-1234"), "x $FIREWORKS_API_KEY")
 
-    def test_serve_takes_the_name_from_the_request(self):
-        fake, seen = FakeProvider([reply(text("a")), reply(text("b"))]), []
-        for model in ("deepseek", "not-in-the-list"):
-            ok, _, agent = serve.answer("hi", [], None, fake, model=model)
-            seen.append((ok, agent.cfg["model"], agent.cfg["base_url"]))
-        self.assertEqual(seen, [(True, "accounts/deepseek-v4", "https://fire.example/v1"),
-                                (True, home.config()["model"], home.config()["base_url"])])
+    def test_serve_takes_the_name_from_the_request_and_refuses_one_it_does_not_know(self):
+        fake = FakeProvider([reply(text("a")), reply(text("b")), reply(text("c"))])
+        server = HTTPServer(("127.0.0.1", 0), serve.handler(KEY, fake))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        seen = []
+        for model in ("deepseek", "auto", None, "not-in-the-list"):
+            body = {"messages": [{"role": "user", "content": "hi"}], "stream": model == "not-in-the-list",
+                    **({"model": model} if model else {})}
+            request = urllib.request.Request(f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions",
+                                             json.dumps(body).encode(), {"x-api-key": KEY})
+            try:
+                with urllib.request.urlopen(request, timeout=30) as r:
+                    seen.append((r.status, json.loads(r.read())["model"]))
+            except urllib.error.HTTPError as e:
+                seen.append((e.code, json.loads(e.read())["error"]["message"][:28]))
+        main = home.config()["model"]
+        self.assertEqual(seen, [(200, "accounts/deepseek-v4"), (200, main), (200, main), (404, "no model 'not-in-the-list'. ")])
+        self.assertEqual(len(fake.requests), 3)
+
+    def test_the_command_line_refuses_a_name_it_does_not_know(self):
+        run = subprocess.run([sys.executable, "-m", "mote.cli", "-m", "deepsek", "hi"], capture_output=True, text=True,
+                             env={**os.environ, "MOTE_HOME": str(home.HOME)})
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("mote: no model 'deepsek'. The names are: auto, ", run.stderr)
+
+    def test_a_calendar_event_with_a_name_nobody_knows_fails_and_calls_no_model(self):
+        (calendar.DIR).mkdir(exist_ok=True)
+        event = calendar.DIR / "typo.md"
+        event.write_text("---\nwhen: every 1m\nmodel: deepsek\n---\nhello\n")
+        os.utime(event, (at("2026-11-24 10:00").timestamp(),) * 2)
+        self.addCleanup(event.unlink)
+        lines = []
+        code = calendar.run_due(at("2026-11-24 10:01"), FakeProvider([]), lambda *a: None, lines.append)
+        self.assertEqual(code, 1)
+        self.assertIn("typo  failed  LookupError: no model 'deepsek'", lines[-1])

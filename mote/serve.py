@@ -37,13 +37,12 @@ def prompt(body):
     return "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip(), images
 
 
-def answer(text, images, user, provider=None, on_text=None, model=None):
+def answer(text, images, user, provider=None, on_text=None, cfg=None):
     """One turn. Returns (ok, the answer or the reason it failed, the agent)."""
     from .agent import Agent
     from .cli import run_turn
     path, notes = session(user), []
-    cfg = home.config()
-    agent = Agent(home.choose(cfg, model if model in cfg["models"] else None), resume=path if path.exists() else None, provider=provider)
+    agent = Agent(cfg or home.config(), resume=path if path.exists() else None, provider=provider)
     agent.path = path
     agent.sink = lambda e: notes.append(e["text"]) if e["type"] == "note" else on_text and e["type"] == "text" and on_text(e["text"])
     ok = run_turn(agent, text, images) == 0
@@ -115,9 +114,13 @@ def handler(key, provider=None):
                 return self.fail(400, "invalid_request_error", "the body is not a request with messages")
             if not text and not images:
                 return self.fail(400, "invalid_request_error", "no user message with text or a picture")
+            try:  # before any reply: a wrong name must be an error, not a run on another model
+                cfg = home.choose(home.config(), body.get("model"))
+            except LookupError as e:
+                return self.fail(404, "not_found_error", e.args[0])
             user = body.get("user") or (body.get("metadata") or {}).get("user_id")
             if not body.get("stream"):
-                ok, said, agent = answer(text, images, user, provider, model=body.get("model"))
+                ok, said, agent = answer(text, images, user, provider, cfg=cfg)
                 return self.send(200, reply(claude, agent, said)) if ok else self.fail(502, "api_error", said)
 
             def write(**step):  # a client that went away must not stop the turn
@@ -130,7 +133,7 @@ def handler(key, provider=None):
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
             write()
-            ok, said, agent = answer(text, images, user, provider, lambda piece: write(text=piece), body.get("model"))
+            ok, said, agent = answer(text, images, user, provider, lambda piece: write(text=piece), cfg)
             write(done=reply(claude, agent, said)) if ok else write(error=said)
 
         def log_message(self, *args):  # no line per request on stderr

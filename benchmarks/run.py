@@ -240,7 +240,8 @@ def main():
     setup()
     if os.environ.get("PROVIDER"):  # the same provider and model for both agents: PROVIDER=openai MODEL=...
         path = MOTE_HOME / "config.json"
-        path.write_text(json.dumps({**json.loads(path.read_text()), "provider": os.environ["PROVIDER"]}, indent=2) + "\n")
+        model = {"model": os.environ["MODEL"]} if os.environ.get("MODEL") else {}  # -m takes only a name the config knows
+        path.write_text(json.dumps({**json.loads(path.read_text()), "provider": os.environ["PROVIDER"], **model}, indent=2) + "\n")
     for name in a.tasks or module.TASKS:
         for n in range(1, a.runs + 1):  # the two agents work at the same time; runs and tasks go one after another
             threads = [threading.Thread(target=run, args=(name, module.TASKS[name], agent, n, getattr(module, "FIXTURE", {})))
