@@ -35,6 +35,7 @@ SUMMARISE = ("Do not call any tool now. The conversation above is about to be cu
              "values. Reply with the summary only.")
 UPDATE = (" The summary at the start of the conversation covers what came before it: write one new summary that "
           "covers both. Replace it, do not append to it, and keep what still matters from it.")
+GROWTH = 1.1  # after a compaction attempt, the next one waits until the context is this much larger
 SUMMARY = ("The earlier conversation was compacted. Its full text is in {path}: grep it for a detail the "
            "summary lacks. The summary:\n\n")
 
@@ -82,6 +83,7 @@ class Agent:
         self.start_cwd = self.ctx.cwd
         self.context = 0  # tokens the model read on the latest request
         self.summary = None  # the latest own compaction's summary
+        self.retry_at = 0  # context size below which own compaction is not tried again
         if resume:
             # Reuse the stored prompt byte for byte: history is only ever appended to.
             lines = [json.loads(line) for line in resume.read_text().splitlines()]
@@ -128,7 +130,8 @@ class Agent:
         ask = SUMMARISE.format(update=UPDATE if self.summary else "")
         reply = self._request(self.messages + [{"role": "user", "content": ask}], quiet=True)
         summary = "\n".join(b["text"] for b in reply.content if b["type"] == "text").strip()
-        if not summary or any(b["type"] == "tool_use" for b in reply.content):  # its calls are never run
+        # A cut-off or refused reply is no summary, and the calls of a summary reply are never run.
+        if reply.stop != "end" or not summary or any(b["type"] == "tool_use" for b in reply.content):
             self.note("  compaction skipped: the reply was not a summary")
             return reply.usage
         keep = tail(self.messages, self.cfg["keep_recent"], start=1 if self.summary else 0)
@@ -167,9 +170,12 @@ class Agent:
         self._add({"role": "user", "content": text})
         try:
             while True:
-                if self.cfg["compaction"] == "own" and self.context >= self.cfg["compact_at"]:
+                compact = self.cfg["compaction"] == "own" and self.context >= max(self.cfg["compact_at"], self.retry_at)
+                if compact:
                     spent.update(self._compact())
                 reply = self._request()
+                if compact:  # a skipped summary, or a tail that is still over the threshold, is not paid for on every step
+                    self.retry_at = int(self.context * GROWTH)
                 spent.update(reply.usage)
                 if reply.content:
                     self._add({"role": "assistant", "content": reply.content})

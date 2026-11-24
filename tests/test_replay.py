@@ -356,6 +356,39 @@ class Replay(unittest.TestCase):
         self.assertEqual(self.fake.requests[2]["messages"], history + [{"role": "user", "content": "second"}])
         self.assertNotIn("compacted", a.path.read_text())
 
+    def test_a_cut_off_or_refused_summary_is_not_kept(self):
+        for stop in ("max_tokens", "refusal"):
+            a = self.agent([reply(text("one"), usage=(1000, 5, 0, 0))], cfg=self.OWN)
+            self.turn(a, "first")
+            history = list(a.messages)
+            self.fake.script = [reply(text("## Goal\nhalf a summ"), stop=stop), reply(text("two"))]
+            self.turn(a, "second")
+            self.assertEqual(self.fake.requests[2]["messages"], history + [{"role": "user", "content": "second"}])
+            self.assertNotIn("compacted", a.path.read_text())
+
+    def test_a_skipped_compaction_waits_for_the_context_to_grow(self):
+        a = self.agent([reply(text("one"), usage=(1000, 5, 0, 0))], cfg=self.OWN)
+        self.turn(a, "first")
+        # Unfixed, the second and third step each ask for a summary again, and the script runs out.
+        self.fake.script = [reply(text("cut"), stop="max_tokens"),
+                            reply(call("bash", {"cmd": "true"}), usage=(1000, 5, 0, 0)),  # same size: no new attempt
+                            reply(call("bash", {"cmd": "true"}), usage=(1099, 5, 0, 0)),  # under a tenth more: none
+                            reply(call("bash", {"cmd": "true"}), usage=(1100, 5, 0, 0)),  # grown: try again
+                            reply(text("SUMMARY")), reply(text("done"))]
+        self.turn(a, "second")
+        self.assertEqual(a.path.read_text().count('"compacted"'), 1)
+        self.assertEqual(self.fake.requests[-1]["messages"][0]["content"], SUMMARY.format(path=a.path) + "SUMMARY")
+
+    def test_a_tail_over_the_threshold_is_not_compacted_on_every_step(self):
+        # keep_recent is larger than compact_at, so the context stays over the threshold after a compaction.
+        a = self.agent([reply(text("one"), usage=(1000, 5, 0, 0))], cfg=self.OWN)
+        self.turn(a, "first")
+        self.fake.script = [reply(text("SUMMARY")), reply(call("bash", {"cmd": "true"}), usage=(1000, 5, 0, 0)),
+                            reply(call("bash", {"cmd": "true"}), usage=(1000, 5, 0, 0)), reply(text("done"))]
+        self.turn(a, "second")
+        asked = [r for r in self.fake.requests if str(r["messages"][-1]["content"]).startswith("Do not call any tool now")]
+        self.assertEqual(len(asked), 1)
+
     def test_resume_of_a_compacted_session_gives_the_same_view(self):
         a = self.three_turns()
         lines = [json.loads(line) for line in a.path.read_text().splitlines()]
