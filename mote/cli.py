@@ -220,7 +220,6 @@ def main():
     p.add_argument("-c", "--continue", dest="cont", action="store_true", help="continue the last session")
     p.add_argument("-m", "--model")
     p.add_argument("-e", "--effort")
-    p.add_argument("--yolo", action="store_true", help=argparse.SUPPRESS)  # every run is this now; old callers still pass it
     p.add_argument("--json", action="store_true", help="talk to a client: JSON lines in on stdin, events out on stdout")
     p.add_argument("--session", help="with --json: continue the session with this id")
     a = p.parse_args(argv)
