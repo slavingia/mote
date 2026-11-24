@@ -3,7 +3,7 @@
 A small single agent that is careful with tokens. One model, one loop, four tools,
 and a home directory under git that holds everything it knows about itself.
 
-About 1,900 lines of Python. No dependencies: only the standard library.
+About 2,600 lines of Python in 13 files. No dependencies: only the standard library.
 
 ## How it differs from Hermes
 
@@ -12,18 +12,20 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 
 | | Hermes | mote |
 |---|---|---|
-| Size | Hundreds of files; the CLI alone is 16,000 lines | About 1,400 lines in 9 files |
+| Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,600 lines in 13 files |
 | Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
-| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 1.7K tokens; about 8K with 103 skills listed |
+| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 2.1K tokens; about 8K with 103 skills listed |
 | Agents | Subagents and delegation | One agent, one conversation |
 | MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
 | Skills | Loaded whole on every use, however large they have grown | Any length, read in pieces: at most 8,000 chars per read, with `mote recall` to find the section |
 | Self-improvement | Skill and memory updates | The same, plus every change is a git commit you can read and undo |
 | State | SQLite database, config and backups spread over the home | Plain files in one git repo; transcripts as JSONL |
-| Approvals | Dangerous-command prompts | Per-role rule files: allow, ask, deny; once, always, never |
+| Approvals | Dangerous-command prompts | Per-role rule files: allow, ask, deny; once, always, never. With nobody there, nothing waits: the action is refused and written down as a problem |
 | Secrets | `.env` and external vaults | A `.env` beside the skill that uses it; the folder you may read is the secret you hold; values never shown to the model |
-| Context growth | Its own compressor with a helper model | The API's built-in compaction, or its own summary on the cached conversation |
-| Models | Many providers | Claude, through the Anthropic API or Vertex |
+| Context growth | Its own compressor with a helper model | Its own summary, asked for on the cached conversation (the default), or the API's built-in compaction |
+| Models | Many providers | Claude through the Anthropic API or Vertex, or any server with the OpenAI chat completions API |
+| Unfinished work | Kanban and scheduled jobs | A `problems/` folder: one file for each thing it could not finish |
+| Clients | A gateway for many platforms | `mote --json`: prompts in and events out, as JSON lines |
 
 What mote does not have: a messaging gateway (Telegram, Slack and so on), scheduled jobs,
 subagents, a browser tool, voice or image generation.
@@ -33,6 +35,11 @@ The token figures are measurements from one real Hermes install running Claude O
 not general claims.
 
 ## Benchmark against Hermes
+
+These numbers are from the mote of 2026-11-23 (commit `e891be5`) and have not been run again.
+Since then the fixed prefix grew from 1.7K to about 2.1K tokens (problems, `mote fetch`, parallel
+calls), and own compaction became the default. To run it yourself, on real Gumroad tasks that
+anyone can clone, see [benchmarks/](benchmarks/README.md).
 
 Six real requests taken from one team's Hermes history, each run once on Hermes and once
 on mote (2026-11-23).
@@ -71,7 +78,7 @@ Read these with care:
 - **The benchmark found a mote bug.** mote first refused to run tests because it read
   `2>&1` as writing a file. That was fixed and mote's four code requests were rerun; the
   "share" answer was not, and the grader faulted it for a search that the bug had blocked.
-- **Where mote's tokens go now.** Listing 103 skills takes the fixed cost from 1.7K to
+- **Where mote's tokens went.** Listing 103 skills took the fixed cost from 1.7K to
   8.2K tokens per request, and after that it is accumulated shell output.
 - Cost is at list prices: $4 in, $20 out, $0.20 cache read, $5 cache write per million.
 
@@ -266,7 +273,8 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 
 ## Where the tokens go
 
-- Fixed prefix (prompt plus tools) is about 1.5k tokens.
+- Fixed prefix (prompt plus tools) is about 2.1K tokens with an empty home. Each listed skill adds its
+  name and up to 140 chars of its description, about 55 tokens at most.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
 - Long tool output is cut in the middle; the full text goes to a file the agent can grep.
@@ -300,11 +308,12 @@ uv venv && uv pip install -e .                  # installs mote and nothing else
 MOTE_HOME=/tmp/scratch mote "hello"             # a throwaway home
 ```
 
-The loop speaks plain messages; `mote/providers/anthropic.py` is the only file that talks to the model API,
-over HTTPS with `urllib`. It reads the key from `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) and honours `ANTHROPIC_BASE_URL`.
+The loop speaks plain messages. Two files talk to a model API, over HTTPS with `urllib`:
+`mote/providers/anthropic.py` and `mote/providers/openai.py`. The first reads the key from `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) and honours `ANTHROPIC_BASE_URL`.
 Vertex signs in with Google's application default credentials and runs no other program: the file named by
 `GOOGLE_APPLICATION_CREDENTIALS`, else the one `gcloud auth application-default login` writes, else the
 metadata server of a Google Cloud machine. A user login works; other credential types are refused.
 `tests/test_replay.py` runs the whole loop against `tests/fake.py`, a provider that plays back scripted replies.
 `tests/test_anthropic.py` checks that provider's request, stream reading, retries and fallback against recorded
-event streams in `tests/streams/`.
+event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
+written by hand. 166 tests, about 18 seconds.
