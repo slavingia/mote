@@ -56,7 +56,13 @@ class Provider:
             raise StatusError(e.status_code, e.message) from e
         except anthropic.APIConnectionError as e:
             raise Unreachable(e.message) from e
-        u = msg.usage
+        final = plain(msg.usage)  # the top-level fields count the final pass only
+        # Server-side compaction is a pass of its own: it is billed, but only listed in iterations.
+        passes = [plain(i) for i in msg.usage.iterations or []] or [final]
         return Reply([b.to_dict(mode="json", exclude_none=True) for b in msg.content], STOP.get(msg.stop_reason, "end"),
-                     {"in": u.input_tokens, "out": u.output_tokens,
-                      "read": u.cache_read_input_tokens or 0, "write": u.cache_creation_input_tokens or 0})
+                     {k: sum(p[k] for p in passes) for k in final}, final["in"] + final["read"] + final["write"])
+
+
+def plain(u):
+    return {"in": u.input_tokens or 0, "out": u.output_tokens or 0,
+            "read": u.cache_read_input_tokens or 0, "write": u.cache_creation_input_tokens or 0}

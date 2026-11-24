@@ -16,11 +16,11 @@ def call(name, args, id=None):
     return {"type": "tool_use", "id": id or f"toolu_fake{next(_ids)}", "name": name, "input": args}
 
 
-def reply(*blocks, stop=None, usage=(10, 5, 0, 0)):
+def reply(*blocks, stop=None, usage=(10, 5, 0, 0), context=None):
     """One model reply. usage is (input, output, cache read, cache write)."""
     stop = stop or ("tool_use" if any(b["type"] == "tool_use" for b in blocks) else "end")
     i, o, r, w = usage
-    return Reply(list(blocks), stop, {"in": i, "out": o, "read": r, "write": w})
+    return Reply(list(blocks), stop, {"in": i, "out": o, "read": r, "write": w}, context)
 
 
 class FakeProvider:
