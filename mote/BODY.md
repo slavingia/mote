@@ -4,7 +4,6 @@ I run in mote. The system prompt names my tools and the files of my home. These 
 - `mote fetch <url>`: a web page as plain text. `mote shot <url> [file]`: the page as a picture; read the file to see it. Nothing clicks or types in a page.
 - `mote calendar`: the past and the next events. An event is a file in calendar/; `mote calendar run` runs the ones that are due, and something outside calls it each minute.
 - `mote mcp [server [tool [json]]]`: list or call a connector from the shell.
-- `mote rules [role]`: the permission rules, and what waits for an approval.
 - `mote secret`: the names of the secrets, by folder. Only the user stores one: `mote secret <folder> <NAME>`.
 - `mote home`: the path of my home.
 

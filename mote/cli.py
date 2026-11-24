@@ -4,15 +4,14 @@ mote -c         continue the last session
 mote --json     for a client: prompts in and events out, as JSON lines (see README)
 
 mote calendar        past and next events of the calendar (files in calendar/)
-mote calendar run [role]     run the events that are due, then exit; cron or a client calls this each minute
-mote serve [[host:]port [role]]   answer Claude and OpenAI API requests with the agent (needs MOTE_KEY)
+mote calendar run     run the events that are due, then exit; cron or a client calls this each minute
+mote serve [[host:]port]   answer Claude and OpenAI API requests with the agent (needs MOTE_KEY)
 
 mote git        put the home under git: from then on every turn is one commit
 mote log [n]    what the agent changed about itself (needs `mote git`)
 mote diff [rev] show one of those changes (default: the latest)
 mote undo [n]   revert the last n changes
 mote mcp [server [tool [json-args]]]   list or call connectors without spending tokens
-mote rules [role]   show a role's permission rules and anything waiting for approval
 mote recall <words>          the sections of memory, skills and problems that best match
 mote fetch <url>             a web page as plain text
 mote shot <url> [file.png]   a web page as a picture, made by the Chrome on this machine
@@ -30,9 +29,8 @@ import signal
 import sys
 import threading
 
-from . import home, mcp, perms, providers, secrets
+from . import home, mcp, providers, secrets
 from .recall import recall
-from .perms import Perms
 
 LEARN = ("Before moving on, look back over the work above. If you worked out a procedure you would want next "
          "time, hit a dead end worth avoiding, or were corrected, create or fix the skill that covers it, and "
@@ -50,10 +48,10 @@ def undo_report(n):
 def is_command(argv):
     """`mote undo` is a command; `mote undo the last change` is a prompt."""
     n, number = len(argv) - 1, len(argv) == 2 and argv[1].isdigit()
-    return {"home": n == 0, "log": n == 0 or number, "undo": n == 0 or number, "diff": n <= 1, "rules": n <= 1,
+    return {"home": n == 0, "log": n == 0 or number, "undo": n == 0 or number, "diff": n <= 1,
             "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1, "shot": n in (1, 2), "git": n == 0,
-            "calendar": n == 0 or argv[1] == "run" and n <= 2,
-            "serve": n == 0 or n <= 2 and argv[1].rpartition(":")[2].isdigit()}.get(argv[0], False)
+            "calendar": n == 0 or argv[1:] == ["run"],
+            "serve": n == 0 or n == 1 and argv[1].rpartition(":")[2].isdigit()}.get(argv[0], False)
 
 
 def manage(cmd, rest):
@@ -81,7 +79,7 @@ def manage(cmd, rest):
             print(calendar.listing())
             return 0
         try:
-            return calendar.run_due(rest[1] if len(rest) > 1 else "owner")
+            return calendar.run_due()
         finally:
             mcp.close_all()
     elif cmd == "serve":
@@ -102,13 +100,6 @@ def manage(cmd, rest):
         else:
             for f in sorted(secrets.files()):
                 print(f"{f.relative_to(home.HOME)}: {', '.join(secrets.parse(f)) or '(empty)'}")
-    elif cmd == "rules":
-        p = Perms(rest[0] if rest else "owner")
-        print(f"# {p.file}\n{p.file.read_text() if p.file.exists() else '(no file: this role can do nothing)'}")
-        waiting = [line.strip() for path in sorted((home.HOME / "problems").glob("approve-*.md"))
-                   for line in path.read_text().splitlines() if line.startswith("    allow ")]
-        if waiting:
-            print("# waiting for approval (problems/approve-*.md); add a line to a rules file to grant it\n" + "\n".join(waiting))
     elif cmd == "log":
         print(home.git("log", f"-{rest[0] if rest else 15}", "--format=%h %ad %s", "--date=short", "--stat").stdout, end="")
     elif cmd == "diff":
@@ -151,8 +142,7 @@ def run_turn(agent, text, images=()):
 
 def stream(agent, lines=None, out=None):
     """--json: one chat for a client. Each line on stdin is {"type": "prompt", "text": ...} or {"type": "stop"};
-    each line on stdout is one event. Nothing ever waits for an answer: an action that needs approval is
-    refused and becomes a problem, and the end of each turn names the open problems."""
+    each line on stdout is one event. Nothing ever waits for an answer, and the end of each turn names the open problems."""
     out = out or (lambda event: print(json.dumps(event), flush=True))
     prompts, busy = queue.Queue(), threading.Event()
 
@@ -207,7 +197,7 @@ def repl(agent):
         if text in ("/exit", "/quit"):
             break
         if text == "/new":
-            agent = type(agent)(agent.cfg, yolo=agent.ctx.perms.yolo, role=agent.ctx.perms.role)
+            agent = type(agent)(agent.cfg)
         elif text == "/undo":
             agent.note("  " + undo_report(1))
         elif text == "/cost":
@@ -221,7 +211,6 @@ def repl(agent):
 def main():
     argv = sys.argv[1:]
     created = home.init()
-    perms.init()
     home.ignore_secrets()
     if argv and is_command(argv):
         sys.exit(manage(argv[0], argv[1:]))
@@ -231,8 +220,7 @@ def main():
     p.add_argument("-c", "--continue", dest="cont", action="store_true", help="continue the last session")
     p.add_argument("-m", "--model")
     p.add_argument("-e", "--effort")
-    p.add_argument("--role", default="owner", help="permission role: uses permissions/<role>.rules")
-    p.add_argument("--yolo", action="store_true", help="treat `ask` as `allow` (deny rules still hold)")
+    p.add_argument("--yolo", action="store_true", help=argparse.SUPPRESS)  # every run is this now; old callers still pass it
     p.add_argument("--json", action="store_true", help="talk to a client: JSON lines in on stdin, events out on stdout")
     p.add_argument("--session", help="with --json: continue the session with this id")
     a = p.parse_args(argv)
@@ -247,7 +235,7 @@ def main():
         resume = home.HOME / "sessions" / f"{a.session}.jsonl" if a.session else None
         if resume and not resume.exists():
             sys.exit(f"no session {a.session}")
-        agent = Agent(cfg, resume=resume, interactive=False, yolo=a.yolo, role=a.role)
+        agent = Agent(cfg, resume=resume)
         try:
             stream(agent)
         finally:
@@ -260,8 +248,7 @@ def main():
     if not sys.stdin.isatty() and (not prompt or select.select([sys.stdin], [], [], 0.3)[0]):
         prompt = (prompt + "\n\n" + sys.stdin.read()).strip()
     interactive = sys.stdin.isatty() and not prompt
-    agent = Agent(cfg, resume=home.last_session() if a.cont else None,
-                  interactive=sys.stdin.isatty(), yolo=a.yolo, role=a.role)
+    agent = Agent(cfg, resume=home.last_session() if a.cont else None)
     try:
         if interactive:
             repl(agent)

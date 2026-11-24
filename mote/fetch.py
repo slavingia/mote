@@ -1,6 +1,5 @@
 """mote fetch <url>: a web page as plain text. Standard library only: no browser, no JavaScript,
-no search. It is a command for the shell and not a tool, so it costs no tokens until it is used,
-and the bash rules decide whether it may run.
+no search. It is a command for the shell and not a tool, so it costs no tokens until it is used.
 
 mote shot <url>: the page as a picture, for what the text does not show. It runs the Chrome that
 is on the machine, once, with no window; the read tool shows the picture to the model."""

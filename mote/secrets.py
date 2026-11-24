@@ -1,14 +1,11 @@
-"""Secrets live beside the knowledge that uses them. The folder is the vault.
+"""Secrets live beside the knowledge that uses them.
 
-    ~/.mote/.env                      held by any role that may read BODY.md
-    ~/.mote/skills/github/.env        held by any role that may read skills/github/
-    ~/.mote/skills/github/admin/.env  a higher tier, for roles that may read admin/ too
+    ~/.mote/.env                      for every task
+    ~/.mote/skills/github/.env        beside the skill that uses them; a deeper folder wins over one above it
     ~/.mote/connectors/github.env     given to the server `github` when it starts, and to nothing else
 
-Being allowed to read a folder is what grants its secrets, so the permission rules
-that already cover files cover credentials too. Held secrets become environment
-variables for shell commands. The model works with names ($GITHUB_TOKEN); values are
-masked in everything it reads and never reach the transcript.
+Each `.env` in the home becomes environment variables for shell commands. The model works with names
+($GITHUB_TOKEN); values are masked in everything it reads and never reach the transcript.
 
 A value may point elsewhere instead of holding the secret: a line like
     TOKEN=$(security find-generic-password -s github -w)
@@ -87,19 +84,15 @@ def store(folder, name, value):
 
 
 class Secrets:
-    def __init__(self, perms):
-        self.perms = perms
+    def __init__(self):
         self.resolved = {}
 
     def held(self):
-        """Every secret in a folder this role may read. Deeper folders override shallower ones.
+        """Every secret in a `.env` of the home. Deeper folders override shallower ones.
         Re-scanned each time, so a secret stored mid-session is there for the next command."""
         found = {}
         for f in sorted(files(), key=lambda p: len(p.parts)):
-            if f.name != ".env":
-                continue  # connectors/<name>.env belongs to that server, not to the shell
-            probe = f.parent / ("BODY.md" if f.parent == HOME else "SKILL.md")
-            if self.perms.decide("read", str(probe)) == "allow":
+            if f.name == ".env":  # connectors/<name>.env belongs to that server, not to the shell
                 found.update(parse(f))
         return found
 
