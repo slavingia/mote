@@ -362,7 +362,8 @@ Both can send events, and an event is one of two things, as in a chat:
   A page asks for one with `parent.postMessage({"type": "prompt", "text": "..."}, "*")`. A tap on a
   picture is the prompt `tap 120,80`, in the coordinates of `width` and `height`.
 - **No turn.** The client writes `client`. A page asks for that with
-  `parent.postMessage({"type": "client", "patch": {...}}, "*")`. Use it for what the agent should know
+  `parent.postMessage({"type": "client", "patch": {...}}, "*")`, where `patch` is a merge patch of
+  `client` itself: the client sends it on as `{"client": <patch>}`. Use it for what the agent should know
   but need not answer: the place of the player, the score, `"user_state": "away"` (the three values
   of LiveKit are `speaking`, `listening` and `away`).
 
