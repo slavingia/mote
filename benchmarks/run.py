@@ -237,6 +237,13 @@ def main():
     p.add_argument("--runs", type=int, default=1)
     a = p.parse_args()
     module = load_tasks()
+    missing = [n for n in a.tasks if n not in module.TASKS]
+    if missing:  # a task lives in one file, and the file is chosen by TASKS; say which file has it, not a KeyError
+        where = os.environ.get("TASKS", "benchmarks/tasks.py")
+        print(f"no task named {', '.join(missing)} in {where}\nthere, the tasks are: {', '.join(sorted(module.TASKS))}\n"
+              f"a task from another file needs TASKS: TASKS=benchmarks/gumroad.py python3 benchmarks/run.py "
+              f"{' '.join(missing)}", file=sys.stderr)
+        raise SystemExit(2)
     setup()
     if os.environ.get("PROVIDER"):  # the same provider and model for both agents: PROVIDER=openai MODEL=...
         path = MOTE_HOME / "config.json"
