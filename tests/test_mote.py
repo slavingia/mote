@@ -406,6 +406,24 @@ run()
 
 
 class Mcp(unittest.TestCase):
+    def test_the_mcp_tool_is_sent_only_when_a_server_is_named(self):
+        from fake import FakeProvider, reply, text
+        from mote.agent import Agent
+        config = home.HOME / "mcp.json"
+        kept = config.read_text()
+        self.addCleanup(config.write_text, kept)
+        config.write_text('{"mcpServers": {}}')
+        fake = FakeProvider([reply(text("one")), reply(text("two")), reply(text("three"))])
+        agent = Agent(home.config(), provider=fake)
+        agent.turn("hi")
+        self.assertEqual([t["name"] for t in fake.requests[0]["tools"]], ["bash", "read", "edit"])
+        config.write_text(json.dumps({"mcpServers": {"calc": {"command": "true"}}}))
+        agent.turn("now there is one")  # in the middle of the session: the next request has the tool
+        self.assertEqual([t["name"] for t in fake.requests[1]["tools"]], ["bash", "read", "edit", "mcp"])
+        config.write_text(json.dumps({"mcpServers": {"calc": {"command": "true", "enabled": False}}}))
+        agent.turn("and it is switched off")
+        self.assertEqual(len(fake.requests[2]["tools"]), 3)
+
     def test_connector_roundtrip_over_stdio(self):
         server("calc", CONNECTOR)
         self.assertIn("calc", mcp.use()[0])

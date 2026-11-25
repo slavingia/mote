@@ -519,7 +519,8 @@ A home made before this has a `permissions/` folder. Nothing reads it now; delet
 
 ## Connectors
 
-mote speaks MCP (stdio and plain HTTP, tools only). No tool schema is put in the prompt:
+mote speaks MCP (stdio and plain HTTP, tools only). The `mcp` tool itself is sent to the model only
+when `mcp.json` names a server, so a home with none pays for three tools, not four. No tool schema of a server is put in the prompt:
 the model sees server names, asks for a server's one-line tool list when it needs one,
 and gets a full schema only if it calls a tool without its required arguments.
 
