@@ -19,12 +19,21 @@ from .home import HOME
 PROTOCOL = "2025-06-18"
 
 
+def _own_environment():
+    """The environment a connector starts in: everything but credentials, which it declares in its own file.
+
+    A connector is someone else's program. The agent's tokens are not its to read, so a name that looks like a
+    credential — the provider keys, GH_TOKEN, anything with KEY, TOKEN or SECRET in it — stays with the agent.
+    """
+    return {k: v for k, v in os.environ.items() if k not in secrets.PROVIDER and not secrets.SENSITIVE.search(k)}
+
+
 class Stdio:
     def __init__(self, spec):
         self.proc = subprocess.Popen(
             [spec["command"], *spec.get("args", [])],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, env={**{k: v for k, v in os.environ.items() if k not in secrets.PROVIDER}, **spec.get("env", {})},
+            text=True, env={**_own_environment(), **spec.get("env", {})},
         )
         self.inbox = queue.Queue()
         threading.Thread(target=self._pump, daemon=True).start()
