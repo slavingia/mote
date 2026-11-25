@@ -183,7 +183,8 @@ def run_turn(agent, text, images=()):
 def stream(agent, lines=None, out=None):
     """--json: one chat for a client. Each line on stdin is {"type": "prompt", "text": ...}, {"type": "stop"} or
     {"type": "state", "patch": {"client": ...}} (what the client sets in the state);
-    each line on stdout is one event. Nothing ever waits for an answer, and the end of each turn names the open problems."""
+    each line on stdout is one event: a piece of text, a note, or a patch of the state. Nothing ever waits for an answer,
+    and a turn is over when the state is "idle": its patch has why it stopped, the usage and the open problems."""
     out = out or (lambda event: print(json.dumps(event), flush=True))
     prompts, busy = queue.Queue(), threading.Event()
 
@@ -215,13 +216,11 @@ def stream(agent, lines=None, out=None):
             if prompt is None:
                 break
             busy.set()
-            ok = run_turn(agent, *prompt) == 0
+            run_turn(agent, *prompt)
         except KeyboardInterrupt:  # a stop that came just as the turn ended
-            ok = False
+            pass
         finally:
             busy.clear()
-        out({"type": "turn_end", "ok": ok, "usage": dict(agent.total), "context": agent.context,
-             "problems": sorted(p.name for p in (home.HOME / "problems").glob("*.md"))})
 
 
 def repl(agent):
@@ -264,7 +263,7 @@ def main():
     p.add_argument("-m", "--model")
     p.add_argument("-e", "--effort")
     p.add_argument("--json", action="store_true", help="talk to a client: JSON lines in on stdin, events out on stdout")
-    p.add_argument("--session", help="with --json: continue the session with this id")
+    p.add_argument("--session", help="continue the session with this id")
     p.add_argument("--from", dest="seed", metavar="SESSION", help="start a new session from the plan of this one")
     a = p.parse_args(argv)
 
@@ -280,10 +279,10 @@ def main():
     if created:
         print(f"Created {home.HOME}. Edit SOUL.md and config.json there.", file=sys.stderr)
 
+    resume = home.HOME / "sessions" / f"{a.session}.jsonl" if a.session else home.last_session() if a.cont else None
+    if a.session and not resume.exists():
+        sys.exit(f"no session {a.session}")
     if a.json:
-        resume = home.HOME / "sessions" / f"{a.session}.jsonl" if a.session else None
-        if resume and not resume.exists():
-            sys.exit(f"no session {a.session}")
         agent = Agent(cfg, resume=resume, seed=seed)
         try:
             stream(agent)
@@ -297,7 +296,7 @@ def main():
     if not sys.stdin.isatty() and (not prompt or select.select([sys.stdin], [], [], 0.3)[0]):
         prompt = (prompt + "\n\n" + sys.stdin.read()).strip()
     interactive = sys.stdin.isatty() and not prompt
-    agent = Agent(cfg, resume=home.last_session() if a.cont else None, seed=seed)
+    agent = Agent(cfg, resume=resume, seed=seed)
     try:
         if interactive:
             repl(agent)

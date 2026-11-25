@@ -35,7 +35,6 @@ SUMMARISE = ("Do not call any tool now. The conversation above is about to be cu
              "values. Reply with the summary only.")
 UPDATE = (" The summary at the start of the conversation covers what came before it: write one new summary that "
           "covers both. Replace it, do not append to it, and keep what still matters from it.")
-SHOWN = 2000  # chars of a tool result that a --json client is sent
 GROWTH = 1.1  # after a compaction attempt, the next one waits until the context is this much larger
 SUMMARY = ("The earlier conversation was compacted. Its full text is in {path}: grep it for a detail the "
            "summary lacks. The summary:\n\n")
@@ -128,9 +127,7 @@ class Agent:
         title = tools.summary(name, args).split(" ", 1)[-1]
         self._state(tool_calls={next(self.ids, f"call-{self.calls}"): {
             "kind": state.kind(name, args), "title": title, "status": "in_progress", "at": round(time.time(), 2)}})
-        if self.sink:
-            self.sink({"type": "tool", "name": name, "summary": tools.summary(name, args)})
-        else:
+        if not self.sink:  # a client has it in the state
             self.note(f"  {tools.summary(name, args)}")
 
     def _add(self, message):
@@ -252,8 +249,6 @@ class Agent:
                     else:
                         outs = tools.batch([(c["name"], c["input"]) for c in calls], self.ctx, self._started)
                     for call, (out, err) in zip(calls, outs):
-                        if self.sink:
-                            self.sink({"type": "tool_result", "name": call["name"], "error": err, "output": str(out)[:SHOWN]})
                         results.append({"type": "tool_result", "tool_use_id": call["id"],
                                         "content": out, "is_error": err})
                         self._state(tool_calls={call["id"]: {"status": "failed" if err else "completed",

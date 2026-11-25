@@ -235,14 +235,14 @@ in   {"type": "state", "patch": {"client": {...}}}   what the client sets in the
 
 out  {"type": "session", "id": "20261124-101500-a1b2", "model": "claude-opus-5-5"}
 out  {"type": "text", "text": "..."}       the reply, as it streams
-out  {"type": "tool", "name": "bash", "summary": "bash  npm test"}
-out  {"type": "tool_result", "name": "bash", "error": false, "output": "first 2,000 chars"}
 out  {"type": "note", "text": "..."}       what the terminal shows in grey
 out  {"type": "state", "patch": {...}}     what changed in the state of the session (see "State")
-out  {"type": "turn_end", "ok": true, "usage": {...}, "context": 18250, "problems": ["deploy-key-missing.md"]}
 ```
 
-Nothing waits for an answer. Each `turn_end` names the open problems, so the client can show them.
+Nothing waits for an answer. Each thing is sent once: what the agent does is in the state and has no
+event of its own. A turn is over when a `state` patch says `"state": "idle"`. That patch has `stop`
+(why it stopped), `usage`, `context` and `problems`, so the client can show the open problems. The
+output of a tool is not sent: it is in the transcript, `sessions/<id>.jsonl`.
 
 `mote serve [[host:]port]` puts the agent behind the API that it uses itself. It answers
 `POST /v1/messages` as Claude does and `POST /v1/chat/completions` as OpenAI does, so a client of

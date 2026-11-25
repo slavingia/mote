@@ -569,8 +569,8 @@ class State(unittest.TestCase):
         setter = f"{sys.executable} -m mote.cli state plan '{plan}' && {sys.executable} -m mote.cli state display '{{\"image\": \"a.png\"}}'"
         agent, events = self.run_json([reply(call("bash", {"cmd": setter}, id="t1")), reply(text("one")), reply(text("two"))],
                                       [{"type": "prompt", "text": "first"}, {"type": "prompt", "text": "second"}])
-        result = next(e for e in events if e["type"] == "tool_result")
-        self.assertEqual((result["error"], result["output"]), (False, "plan set\ndisplay set"))
+        result = self.fake.requests[1]["messages"][-1]["content"][0]  # what the model got back from its command
+        self.assertEqual((result["is_error"], result["content"]), (False, "plan set\ndisplay set"))
         patches = [e["patch"] for e in events if e["type"] == "state"]
         self.assertTrue(any(p.get("plan") == plan and p.get("display") == {"image": "a.png"} for p in patches))  # the client hears of it
         final = state.read(agent.path)
@@ -610,6 +610,16 @@ class State(unittest.TestCase):
         self.assertNotIn("thought", [e["type"] for e in events])  # a thought is state, not an event of its own
         agent.turn("and hello")
         self.assertNotIn("thought", state.read(agent.path))
+
+    def test_continue_and_session_each_work_with_and_without_json(self):
+        env = {**os.environ, "MOTE_HOME": str(home.HOME)}
+        run = lambda *args, **more: subprocess.run([sys.executable, "-m", "mote.cli", *args], capture_output=True, text=True, env=env, **more)
+        self.assertIn("no session nope", run("--session", "nope", "hi").stderr)  # was ignored without --json
+        self.assertIn("no session nope", run("--json", "--session", "nope", input="").stderr)
+        (home.HOME / "sessions" / "calendar.jsonl").write_text('{"event": "x"}\n')  # the log of the calendar is no session
+        newest = home.last_session().stem
+        first = json.loads(run("--json", "-c", input="").stdout.splitlines()[0])  # was ignored with --json
+        self.assertEqual((first["type"], first["id"]), ("session", newest))
 
     def test_a_new_session_goes_on_from_a_plan_and_a_cut_keeps_it(self):
         from mote import state
@@ -692,7 +702,7 @@ class State(unittest.TestCase):
                          '(The client app, not the user, set `client` in the state: {"tapped": "yes"})\n\ngo')
         self.assertEqual([e["message"] for e in events if e["type"] == "error"],
                          ["expected a JSON line with type prompt, stop or state"] * 2)
-        printed = json.loads(next(e for e in events if e["type"] == "tool_result")["output"])
+        printed = json.loads(self.fake.requests[1]["messages"][-1]["content"][0]["content"])
         self.assertEqual((printed["client"], printed["session"]), ({"tapped": "yes"}, agent.path.stem))  # its own, not the newest
         self.assertNotIn("display", state.read(agent.path))
 

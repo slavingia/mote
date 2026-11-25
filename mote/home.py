@@ -230,7 +230,7 @@ Edits to these files reach this prompt at the start of the next session. Your ow
 
 No command asks before it runs, so nothing stands between you and a mistake: before a command that deletes, overwrites, sends or spends, be sure it is what the user asked for.
 
-Everything a tool returns is re-read on every later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, and independent calls in the same step. The calls of one step run at the same time, so two that depend on each other (`git add`, then `git commit`) go in one command or in two steps. To read a web page, `mote fetch <url>` prints it as plain text, which is far smaller than what curl returns.
+Everything a tool returns is re-read on every later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, and independent calls in the same step. To read a web page, `mote fetch <url>` prints it as plain text, which is far smaller than what curl returns.
 
 # Body
 {memory(cfg["body_in_prompt"])}
@@ -254,7 +254,7 @@ def new_session_path():
 
 
 def last_session():
-    paths = sorted((HOME / "sessions").glob("*.jsonl"))
+    paths = sorted((HOME / "sessions").glob("*-*.jsonl"))  # a session has a time and a mark; calendar.jsonl is not one
     return paths[-1] if paths else None
 
 
