@@ -14,8 +14,8 @@ mote state plan <text>       (for the agent) keep a plan for this session; `disp
 mote usage [days]            what was used, counted from the sessions: turns, model calls, tokens, and how often
                              each tool, each mote command and each MCP server (all time, or the last days)
 
-mote chats                   the chats with people: who, how long each has been quiet, who spoke last
-mote chats say <who> <text>  write to a chat without being asked: an old one, or a new one by a new name
+mote sessions                the sessions with people: who, how long each has been quiet, who spoke last
+mote sessions say <who> <text>  write to a session without being asked: an old one, or a new one by a new name
 
 mote profile [n]             where the tokens went, by part of the request, from n sessions picked at random (20)
 
@@ -55,7 +55,7 @@ def is_command(argv):
     return {"home": n == 0,
             "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1, "see": n in (1, 2), "git": n == 0, "state": n == 0 or argv[1] in (*state.OWN, "diff"),
             "listen": n == 1 and is_media(argv[1]), "watch": n in (1, 2) and is_media(argv[1]) and (n == 1 or argv[2].isdigit()),
-            "calendar": n == 0 or argv[1:] == ["run"], "usage": n == 0 or n == 1 and argv[1].isdigit(), "profile": n == 0 or n == 1 and argv[1].isdigit(), "chats": n == 0 or n >= 3 and argv[1] == "say",
+            "calendar": n == 0 or argv[1:] == ["run"], "usage": n == 0 or n == 1 and argv[1].isdigit(), "profile": n == 0 or n == 1 and argv[1].isdigit(), "sessions": n == 0 or n >= 3 and argv[1] == "say",
             "serve": n == 0 or n == 1 and argv[1].rpartition(":")[2].isdigit()}.get(argv[0], False)
 
 
@@ -107,9 +107,9 @@ def manage(cmd, rest):
             return 0
         state.change(session, {rest[0]: value or None}, replace=rest[:1])  # a new display has no key of the old one
         print(f"{rest[0]} {'set' if value else 'cleared'}")
-    elif cmd == "chats":
+    elif cmd == "sessions":
         from . import serve
-        print(serve.say(rest[1], " ".join(rest[2:])) if rest else serve.chats())
+        print(serve.say(rest[1], " ".join(rest[2:])) if rest else serve.sessions())
     elif cmd == "profile":
         from .usage import profile
         print(profile(int(rest[0]) if rest else 20))

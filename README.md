@@ -134,7 +134,7 @@ mote calendar             past and next events; `mote calendar run` runs the one
 mote serve [port]         the agent behind the OpenAI chat completions API
 mote state                what the agent does now, and its plan, as one JSON object
 mote usage [days]         what was used: turns, model calls, tokens, and each tool, command and server
-mote chats                the chats with people, and `mote chats say <who> <text>` to write to one unasked
+mote sessions             the sessions with people, and `mote sessions say <who> <text>` to write to one unasked
 mote profile [n]          where the tokens went, by part of the request, from n sessions picked at random
 mote git                  put the home under git: from then on every turn is one commit
 mote fetch <url>          a web page as plain text (standard library only)
@@ -329,22 +329,22 @@ curl localhost:8642/v1/chat/completions -H "Authorization: Bearer $MOTE_KEY" \
 
 ### The agent writes first
 
-Each `user` of `mote serve` is one chat, and the agent knows its chats. People drop the ball; the agent can pick it up.
+Each `user` of `mote serve` is one session, and the agent knows its sessions. This is no new thing: it is the session there always was, with the name of who it is with. People drop the ball; the agent can pick it up.
 
 ```
-mote chats                      who, how long each chat has been quiet, who spoke last, and what was said
-mote chats say <who> <text>     write to a chat without being asked: an old one, or a new one by a new name
+mote sessions                   who, how long each session has been quiet, who spoke last, and what was said
+mote sessions say <who> <text>  write to a session without being asked: an old one, or a new one by a new name
 ```
 
 - The agent runs these in its shell, in a turn or from a calendar event. A calendar file with `when: every 1d` and a
-  prompt to look at its chats is how it comes back by itself: to a question nobody answered, a thing it said it would
+  prompt to look at its sessions is how it comes back by itself: to a question nobody answered, a thing it said it would
   do, a date that came.
-- A client gets what the agent wrote the same way it gets everything: the state of that chat changes, with a new
+- A client gets what the agent wrote the same way it gets everything: the state of that session changes, with a new
   entry in `messages`, `state` is `"idle"` and `stop` is `"said"`. A client that waits on `GET /v1/state?user=` shows it
-  as a message from the agent. No turn runs and no model is called for the chat that gets it.
-- The chat has what was written in its history, as a note, so the agent knows it when the person answers.
-- Nothing is sent to a chat that is in a turn.
-- `user` in the state is who the chat is with, and `asked` is when they last wrote.
+  as a message from the agent. No turn runs and no model is called for the session that gets it.
+- The session has what was written in its history, as a note, so the agent knows it when the person answers.
+- Nothing is sent to a session that is in a turn.
+- `user` in the state is who the session is with, and `asked` is when they last wrote.
 
 ## Senses
 
