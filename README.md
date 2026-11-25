@@ -249,7 +249,7 @@ An event can run any command, so whoever may write a file in `calendar/` can do 
 
 ## Self-improvement
 
-Skills are the mechanism. The harness names the skills that may cover a message; the agent reads the part it needs
+Skills are the mechanism. The agent searches them with `grep` and `mote recall`, reads the part it needs
 before the task and fixes it when it turns out wrong.
 
 After a turn with `learn_after` tool calls or more (8; 0 is never), the harness asks for one more turn, the
@@ -273,10 +273,13 @@ own. A few hundred skills on a few hundred subjects are what an
 agent knows; thousands of thin notes mostly say what the model knew already. So the harness file tells the
 agent to add what it learns to the skill of its subject, and to start a new one only for a new subject.
 
-The prompt lists no skill, and offers no way to list or search for one: a list of 734 names is 9,243 tokens, and a
-`grep` over the folder is the same index by another road. The harness names the skills
-that may cover each message, from the words of the ask scored against every skill's name and description:
-`(skills that may cover this: rails-migrations, deploy)`. About 40ms and about 20 tokens, nothing at all when none fit.
+Nothing lists the skills and nothing finds one for the agent: a list of 734 names is 9,243 tokens in every request.
+The agent searches: `grep -ril <word> skills` names the skills that hold a word, `mote recall <words>` gives the lines
+around the best hits, and it chains searches as it learns what to look for.
+
+A search or a procedure that it does the same way twice becomes a script, a file that runs, in the folder of the skill
+it belongs to. A script gives the same answer every time and costs no thought. Scripts are not a folder of their own:
+a script sits beside the text that says when to run it.
 
 ## For a client
 
@@ -557,8 +560,7 @@ A session starts with almost nothing and reads more only when its task needs mor
 An ask that the model can answer from what it knows stops at the first row.
 
 - Fixed prefix (prompt plus tools) is about 1,100 characters with a new home, and it does not grow with the number of skills
-  or the size of the memory: the harness names the ones that may cover a message, about 20 tokens when some do and
-  nothing when none do. With the list, a home with 734 skills paid 24,910 tokens in every request.
+  or the size of the memory: nothing lists them, and the agent searches. With the list, a home with 734 skills paid 24,910 tokens in every request.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
 - Long tool output is cut in the middle; the full text goes to a file the agent can grep.

@@ -4,9 +4,7 @@ import os
 import re
 import subprocess
 import time
-from collections import Counter
 from datetime import date
-from math import log
 from pathlib import Path
 
 HOME = Path(os.environ.get("MOTE_HOME", "~/.mote")).expanduser().resolve()
@@ -111,59 +109,6 @@ def choose(cfg, model):
         raise LookupError(f"no model {model!r}. The names are: {', '.join(['auto', cfg['model'], *cfg['models']])}. "
                           "Add it to `models` in config.json")
     return {**cfg, "model": model, **cfg["models"][model]}
-
-
-
-
-
-
-STOP = {"the", "and", "for", "with", "that", "this", "from", "into", "not", "are", "was", "you", "but", "all", "can",
-        "how", "what", "when", "why", "who", "its", "our", "your", "them", "then", "than", "has", "have", "does", "did"}
-
-
-def words(text):
-    return {w for w in re.findall(r"\w+", text.lower()) if len(w) > 2 and w not in STOP}
-
-
-def named():
-    """[(folder name, the one-line description)] for every skill in skills/, from its frontmatter."""
-    out = []
-    for path in sorted((HOME / "skills").glob("*/SKILL.md")):
-        try:
-            head = path.read_text(errors="replace")[:2000]
-        except OSError:
-            continue
-        found = re.search(r"^description:\s*(.+)$", head, re.M)
-        out.append((path.parent.name, (found.group(1).strip().strip("\"'") if found else "")[:140]))
-    return out
-
-
-def match(text, k=3):
-    """The skills whose name, or failing that description, shares a telling word with this text: the harness names them
-    under the message, so no session lists the tree or greps it for names. A word most skills have is not telling, so
-    "github" on its own names nothing while "puma" names the puma skill. Nothing when nothing fits, as with most asks."""
-    asked, skills = words(text), named()
-    if not asked or not skills:
-        return []
-    in_name = Counter(w for name, _ in skills for w in asked & words(name))
-    in_description = Counter(w for _, description in skills for w in asked & words(description))
-    rare = len(skills) // 20 + 1  # a word in a twentieth of the skills, or fewer, is worth naming one for
-    telling = {w for w in asked if in_name[w] <= rare or in_description[w] <= rare * 3}
-    weight = {w: log(1 + len(skills) / (1 + in_name[w] + in_description[w] / 3)) for w in telling}
-    scored = []
-    for name, description in skills:
-        hit = 3 * sum(weight[w] for w in telling & words(name)) + sum(weight[w] for w in telling & words(description))
-        if hit:
-            scored.append((hit, name))
-    scored.sort(key=lambda s: (-s[0], s[1]))
-    return [name for _, name in scored[:k]]
-
-
-def with_skills(text):
-    """The message as the model sees it, plus the skills that may cover it. Named by the harness because a session that
-    had to find them would list the skills or grep them, which is the index this prompt stopped carrying by another road."""
-    names = match(text) if text else []
-    return f"{text}\n\n(skills that may cover this: {', '.join(names)})" if names else text
 
 
 def read(name, cap=None):

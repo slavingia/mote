@@ -211,7 +211,7 @@ class Recall(unittest.TestCase):
         self.addCleanup(lambda: [(home.HOME / "skills" / n / "SKILL.md").unlink() for n in ("bree", "moria")])
         prompt, harness = home.system_prompt("/tmp"), (Path(home.__file__).parent / "HARNESS.md").read_text()
         self.assertNotIn("bree", prompt)  # no name and no description of a skill is in the prompt
-        self.assertIn("never grep it for names", harness)
+        self.assertIn("I never list the folder", harness)
         self.assertIn("all I know of one subject", harness)
         self.assertIn("I start a new skill only for a subject that has none", harness)
         self.assertNotIn("skill_index", home.DEFAULTS)
@@ -223,10 +223,16 @@ class Recall(unittest.TestCase):
         self.assertIn("over the 500,000 of one file: move a part into a file of its own", over[0])
         self.assertFalse(over[1])  # the edit is done; the note is advice
         self.assertEqual(tools.run("edit", {"path": "/tmp/big-not-in-the-home.md", "new": "x" * 600000}, c), ("ok", False))
-        self.assertEqual(home.match("moria gates"), ["moria"])
-        self.assertEqual(home.match("what colour is the sky"), [])
-        self.assertEqual(home.with_skills("open the moria gates"), "open the moria gates\n\n(skills that may cover this: moria)")
-        self.assertEqual(home.with_skills("hello"), "hello")  # nothing fits, so nothing is added
+        self.assertFalse(hasattr(home, "match") or hasattr(home, "with_skills"))  # nothing finds a skill for the agent
+        from fake import FakeProvider, reply, text
+        from mote.agent import Agent
+        agent = Agent(home.config(), provider=FakeProvider([reply(text("ok"))]))
+        agent.turn("open the moria gates")
+        self.assertEqual(agent.messages[0]["content"], "open the moria gates")  # the message goes as it was written
+        self.assertIn("`grep -ril <word> skills`", harness)
+        self.assertIn("## Scripts", harness)
+        (home.HOME / "skills/moria/SKILL.md").write_text("---\nname: moria\n---\n\n# Gates\nSpeak friend and enter.\n")
+        self.assertEqual(tools.run("bash", {"cmd": "grep -ril 'speak friend' skills | sort"}, c)[0], "skills/bree/SKILL.md\nskills/moria/SKILL.md")
 
 
 class AuditRegressions(unittest.TestCase):
