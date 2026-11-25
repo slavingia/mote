@@ -107,7 +107,8 @@ def setup():
 
 
 def prepare(name, task, agent, n, files):
-    work = B / "work" / f"{name}-{agent}-{n}"
+    label = os.environ.get("LABEL") or agent  # arms run at the same time, so the folder says which one this is
+    work = B / "work" / f"{name}-{label}-{n}"
     shutil.rmtree(work, ignore_errors=True)
     if not task["repo"]:
         work.mkdir(parents=True)
