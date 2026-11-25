@@ -44,13 +44,9 @@ class OpenAIProvider(unittest.TestCase):
             "tools": [{"type": "function", "function": {"name": "read", "description": "Read a file.",
                                                         "parameters": {"type": "object", "properties": {}}}}]})
 
-    def test_request_fields_from_config_are_sent_and_prices_give_a_cost(self):
-        from mote.agent import cost
+    def test_request_fields_from_config_are_sent(self):
         self.request(stream({"content": "ok"}), cfg={**CFG, "request": {"reasoning_effort": "low"}})
         self.assertEqual(self.opener.requests[0]["body"]["reasoning_effort"], "low")
-        usage = {"in": 1_000_000, "out": 100_000, "read": 2_000_000, "write": 0}
-        self.assertIsNone(cost("gpt-test", usage))
-        self.assertAlmostEqual(cost("gpt-test", usage, [2, 10, 0.2]), 2 + 1 + 0.4)
 
     def test_text_streams_and_usage_splits_cached_from_new_input(self):
         r, streamed = self.request(stream({"content": "Hel"}, {"content": "lo"}))
@@ -120,10 +116,8 @@ class OpenAIProvider(unittest.TestCase):
         with self.assertRaises(providers.StatusError):
             self.request('data: {"error": {"message": "boom", "code": "server_error"}}\n\n')
 
-    def test_get_picks_the_provider_and_refuses_api_compaction(self):
+    def test_get_picks_the_provider(self):
         self.assertEqual(providers.get(CFG).name, "openai")
-        with self.assertRaises(SystemExit):
-            providers.get({**CFG, "compaction": "api"})
 
 
 if __name__ == "__main__":

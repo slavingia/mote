@@ -162,16 +162,13 @@ class Serve(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
 
-    def test_openai_and_claude_requests_get_their_own_reply(self):
+    def test_a_request_gets_a_reply_in_the_shape_of_the_api(self):
         self.fake.script = [reply(text("four"), usage=(10, 2, 0, 0)), reply(text("five"), usage=(10, 2, 0, 0))]
         status, body = self.post("/chat/completions", {"model": "auto", "messages": [
             {"role": "system", "content": "ignored"}, {"role": "user", "content": "2+2?"}]})
         self.assertEqual((status, body["choices"][0]["message"]), (200, {"role": "assistant", "content": "four"}))
         self.assertEqual(body["usage"], {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12})
-        status, body = self.post("/messages", {"max_tokens": 9, "messages": [
-            {"role": "user", "content": [{"type": "text", "text": "2+3?"}]}]}, {"x-api-key": KEY})
-        self.assertEqual((status, body["content"], body["stop_reason"]), (200, [{"type": "text", "text": "five"}], "end_turn"))
-        self.assertEqual([r["messages"][-1]["content"] for r in self.fake.requests], ["2+2?", "2+3?"])
+        self.assertEqual([r["messages"][-1]["content"] for r in self.fake.requests], ["2+2?"])
 
     def test_the_same_user_is_one_session(self):
         self.fake.script = [reply(text("Hello Ada.")), reply(text("Ada.")), reply(text("Who?"))]
@@ -181,37 +178,35 @@ class Serve(unittest.TestCase):
 
     def test_refusals(self):
         ask = {"messages": [{"role": "user", "content": "hi"}]}
-        self.assertEqual(self.post("/messages", ask, {})[0], 401)
-        self.assertEqual(self.post("/messages", ask, {"x-api-key": "wrong"})[0], 401)
+        self.assertEqual(self.post("/chat/completions", ask, {})[0], 401)
+        self.assertEqual(self.post("/chat/completions", ask, {"Authorization": "Bearer wrong"})[0], 401)
         self.assertEqual(self.post("/models", ask)[0], 404)
-        self.assertEqual(self.post("/messages", {"messages": [{"role": "user", "content": [{"type": "image_url"}]}]})[0], 400)
-        self.assertEqual(self.post("/messages", {"messages": []})[0], 400)
+        self.assertEqual(self.post("/messages", ask)[0], 404)  # one shape: the chat completions of OpenAI
+        self.assertEqual(self.post("/chat/completions", {"messages": [{"role": "user", "content": [{"type": "image_url"}]}]})[0], 400)
+        self.assertEqual(self.post("/chat/completions", {"messages": []})[0], 400)
         self.assertEqual(self.fake.requests, [])
         with self.assertRaises(SystemExit):  # no key, no server
             os.environ.pop("MOTE_KEY", None)
             serve.serve()
 
-    def test_pictures_reach_the_model_from_both_shapes(self):
+    def test_pictures_reach_the_model(self):
         png = "iVBORw0KGgo="
         source = {"type": "base64", "media_type": "image/png", "data": png}
-        self.fake.script = [reply(text("a cat")), reply(text("a dog")), reply(text("a bird"))]
-        self.post("/messages", {"messages": [{"role": "user", "content": [
-            {"type": "image", "source": source}, {"type": "text", "text": "What is this?"}]}]})
+        self.fake.script = [reply(text("a dog")), reply(text("a bird"))]
         self.post("/chat/completions", {"messages": [{"role": "user", "content": [
             {"type": "text", "text": "And this?"}, {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{png}"}}]}]})
         status, _ = self.post("/chat/completions", {"messages": [{"role": "user", "content": [
             {"type": "image_url", "image_url": {"url": "https://example.com/bird.png"}}]}]})  # a picture and no text
         sent = [r["messages"][-1]["content"] for r in self.fake.requests]
-        self.assertEqual(sent[0], [{"type": "image", "source": source}, {"type": "text", "text": "What is this?"}])
-        self.assertEqual(sent[1], [{"type": "image", "source": source}, {"type": "text", "text": "And this?"}])
-        self.assertEqual((status, sent[2]), (200, [{"type": "image", "source": {"type": "url", "url": "https://example.com/bird.png"}}]))
+        self.assertEqual(sent[0], [{"type": "image", "source": source}, {"type": "text", "text": "And this?"}])
+        self.assertEqual((status, sent[1]), (200, [{"type": "image", "source": {"type": "url", "url": "https://example.com/bird.png"}}]))
         from mote.providers.openai import chat  # and the other provider gets them as it wants them
-        self.assertEqual(chat("s", [{"role": "user", "content": sent[2]}])[1]["content"][0],
+        self.assertEqual(chat("s", [{"role": "user", "content": sent[1]}])[1]["content"][0],
                          {"type": "image_url", "image_url": {"url": "https://example.com/bird.png"}})
 
     def stream(self, path, user):
-        body = {"stream": True, "user": user, "metadata": {"user_id": user}, "messages": [{"role": "user", "content": "hi"}]}
-        request = urllib.request.Request(self.url + path, json.dumps(body).encode(), {"x-api-key": KEY})
+        body = {"stream": True, "user": user, "messages": [{"role": "user", "content": "hi"}]}
+        request = urllib.request.Request(self.url + path, json.dumps(body).encode(), {"Authorization": f"Bearer {KEY}"})
         with urllib.request.urlopen(request, timeout=30) as r:
             self.assertEqual(r.headers["Content-Type"], "text/event-stream")
             return r.read().decode()
@@ -225,17 +220,6 @@ class Serve(unittest.TestCase):
         self.assertEqual([c["choices"][0]["finish_reason"] for c in chunks], [None, None, None, "stop"])
         self.assertEqual(chunks[-1]["usage"]["completion_tokens"], 2)
 
-    def test_a_stream_in_the_claude_shape(self):
-        self.fake.script = [reply(text("Hel"), text("lo"), usage=(10, 2, 0, 0))]
-        raw = self.stream("/messages", "s2")
-        names = [line[7:] for line in raw.splitlines() if line.startswith("event: ")]
-        self.assertEqual(names, ["message_start", "content_block_start", "content_block_delta", "content_block_delta",
-                                 "content_block_stop", "message_delta", "message_stop"])
-        data = [json.loads(line[6:]) for line in raw.splitlines() if line.startswith("data: ")]
-        self.assertEqual([d["type"] for d in data], names)
-        self.assertEqual("".join(d["delta"]["text"] for d in data if d["type"] == "content_block_delta"), "Hello")
-        self.assertEqual(data[-2]["usage"], {"input_tokens": 10, "output_tokens": 2})
-
     def test_a_stream_that_fails_says_so(self):
         from mote import providers
 
@@ -246,18 +230,17 @@ class Serve(unittest.TestCase):
                 raise providers.Unreachable("no route")
 
         self.server.RequestHandlerClass = serve.handler(KEY, Down())
-        self.assertIn("event: error", self.stream("/messages", "s3"))
         raw = self.stream("/chat/completions", "s4")
         self.assertIn("no route", raw)
         self.assertTrue(raw.endswith("data: [DONE]\n\n"))
 
     def test_a_calendar_event_can_tell_another_mote(self):
-        """The meta case: what an event said arrives at `mote serve` as a prompt, in both body shapes."""
+        """The meta case: what an event said arrives at `mote serve` as a prompt."""
         self.fake.script = [reply(text("noted")), reply(text("noted again"))]
         (calendar.DIR).mkdir(exist_ok=True)
         (calendar.DIR / ".env").write_text(f"KEY={KEY}\n")
         try:
-            calendar.post(self.url + "/messages", "disk", "91% full")
+            calendar.post(self.url + "/chat/completions", "disk", "91% full")
             calendar.post(self.url + "/chat/completions", "disk", "92% full")
         finally:
             (calendar.DIR / ".env").unlink()
@@ -275,16 +258,9 @@ class NoGit(unittest.TestCase):
         self.assertEqual(self.mote("home").stdout.strip(), os.path.realpath(self.home))
         self.assertFalse(os.path.exists(os.path.join(self.home, ".git")))
         self.assertTrue(os.path.isdir(os.path.join(self.home, "calendar")))
-        for command in ("log", "diff", "undo"):
-            result = self.mote(command)
-            self.assertEqual((result.returncode, result.stdout), (1, ""))
-            self.assertIn("mote git", result.stderr)
+        Path(self.home, "skills/.env").write_text("TOKEN=supersecret\n")
         self.assertIn("now under git", self.mote("git").stdout)
         self.assertIn("already", self.mote("git").stdout)
-        self.assertIn("BODY.md", self.mote("log").stdout)
-        Path(self.home, "skills/.env").write_text("TOKEN=supersecret\n")
-        Path(self.home, "BODY.md").write_text("a fact\n")
-        self.assertIn("undid: changes made outside a session", self.mote("undo").stdout)
         tracked = subprocess.run(["git", "-C", self.home, "ls-files"], capture_output=True, text=True).stdout
         self.assertNotIn(".env", tracked.replace(".gitignore", ""))
 
@@ -293,7 +269,8 @@ class NoGit(unittest.TestCase):
         subprocess.run(["git", "init", "-q", above], check=True)
         self.home = os.path.join(above, "home")
         self.mote("home")
-        self.mote("undo")
+        Path(self.home, "BODY.md").write_text("a fact\n")
+        subprocess.run([sys.executable, "-c", "from mote import home; home.commit('a turn')"], env={**os.environ, "MOTE_HOME": self.home})
         self.assertEqual(subprocess.run(["git", "-C", above, "log", "--oneline"], capture_output=True, text=True).stdout, "")
         self.assertEqual(subprocess.run(["git", "-C", above, "diff", "--cached", "--name-only"],
                                         capture_output=True, text=True).stdout, "")
@@ -330,30 +307,6 @@ class Shot(unittest.TestCase):
         from mote.fetch import address
         self.assertEqual(address("file:///etc/passwd"), "https://file:///etc/passwd")
         self.assertEqual(address("example.com"), "https://example.com")
-
-
-class OldHome(unittest.TestCase):
-    def test_memory_md_becomes_body_md(self):
-        old = tempfile.mkdtemp()
-        Path(old, "MEMORY.md").write_text("User prefers tabs.\n")
-        Path(old, "config.json").write_text('{"memory_in_prompt": 9}')
-        env = {**os.environ, "MOTE_HOME": old}
-        code = ("from mote import home; home.init(); c = home.config(); "
-                "print(c['body_in_prompt'], 'memory_in_prompt' in c, home.memory(99))")
-        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env).stdout
-        self.assertEqual(out.strip(), "9 False User prefers tabs.")
-        self.assertEqual(sorted(p.name for p in Path(old).glob("*.md")), ["BODY.md"])
-
-    def test_undo_steps_over_the_rename(self):
-        """The rename comes back at each start, so an undo of it would never get past it."""
-        old = tempfile.mkdtemp()
-        env = {**os.environ, "MOTE_HOME": old}
-        code = ("from mote import home; home.HOME.joinpath('MEMORY.md').write_text('one\\n'); "
-                "home.HOME.joinpath('config.json').write_text('{}'); home.track(); "
-                "home.HOME.joinpath('MEMORY.md').write_text('two\\n'); home.commit('learned two'); "
-                "home.init(); print(home.undo(), home.HOME.joinpath('BODY.md').read_text())")
-        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
-        self.assertEqual(out.stdout.strip(), "(['learned two'], '') one", out.stderr)
 
 
 class StartingBody(unittest.TestCase):
@@ -432,7 +385,7 @@ class Models(unittest.TestCase):
             body = {"messages": [{"role": "user", "content": "hi"}], "stream": model == "not-in-the-list",
                     **({"model": model} if model else {})}
             request = urllib.request.Request(f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions",
-                                             json.dumps(body).encode(), {"x-api-key": KEY})
+                                             json.dumps(body).encode(), {"Authorization": f"Bearer {KEY}"})
             try:
                 with urllib.request.urlopen(request, timeout=30) as r:
                     seen.append((r.status, json.loads(r.read())["model"]))
@@ -621,22 +574,18 @@ class State(unittest.TestCase):
         first = json.loads(run("--json", "-c", input="").stdout.splitlines()[0])  # was ignored with --json
         self.assertEqual((first["type"], first["id"]), ("session", newest))
 
-    def test_a_new_session_goes_on_from_a_plan_and_a_cut_keeps_it(self):
+    def test_a_cut_of_the_conversation_keeps_the_plan(self):
         from mote import state
         from mote.agent import Agent
         fake = FakeProvider([reply(text("on it"))])
-        agent = Agent(home.config(), provider=fake, seed="1. ship it")
+        agent = Agent(home.config(), provider=fake)
+        state.change(agent.path, {"plan": "1. ship it"})
         agent.turn("go")
-        self.assertEqual(fake.requests[0]["messages"][0]["content"],
-                         "(This session goes on from another one. Its plan:\n1. ship it)\n\ngo")
         self.assertEqual(state.read(agent.path)["plan"], "1. ship it")
         fake.script = [reply(text("## Goal\nship")), reply(text("still on it"))]
         agent.cfg, agent.context = {**agent.cfg, "compact_at": 1, "keep_recent": 0}, 5
         agent.turn("and now?")
         self.assertIn("## Plan (`mote state plan` changes it)\n1. ship it", fake.requests[-1]["messages"][0]["content"])
-        missing = subprocess.run([sys.executable, "-m", "mote.cli", "--from", "nope", "hi"], capture_output=True, text=True,
-                                 env={**os.environ, "MOTE_HOME": str(home.HOME)})
-        self.assertIn("has no plan to start from", missing.stderr)
 
     def test_a_client_writes_its_part_of_the_state_and_the_model_is_told_once(self):
         fake = FakeProvider([reply(text("one")), reply(text("two")), reply(text("three")), reply(text("four")), reply(text("five"))])
@@ -649,7 +598,7 @@ class State(unittest.TestCase):
         def ask(method, path, body=None, key=KEY, raw=None):
             data = raw if raw is not None else json.dumps(body).encode() if body is not None else None
             try:
-                with urllib.request.urlopen(urllib.request.Request(url + path, data, {"x-api-key": key}, method=method), timeout=30) as r:
+                with urllib.request.urlopen(urllib.request.Request(url + path, data, {"Authorization": f"Bearer {key}"}, method=method), timeout=30) as r:
                     return r.status, json.loads(r.read())
             except urllib.error.HTTPError as e:
                 return e.code, json.loads(e.read())
@@ -717,7 +666,7 @@ class State(unittest.TestCase):
 
         def get(query, key=KEY):
             try:
-                with urllib.request.urlopen(urllib.request.Request(f"{url}/state?{query}", headers={"x-api-key": key}), timeout=30) as r:
+                with urllib.request.urlopen(urllib.request.Request(f"{url}/state?{query}", headers={"Authorization": f"Bearer {key}"}), timeout=30) as r:
                     return r.status, json.loads(r.read())
             except urllib.error.HTTPError as e:
                 return e.code, json.loads(e.read())
@@ -726,7 +675,7 @@ class State(unittest.TestCase):
         self.assertEqual(get("user=zoe", "wrong")[0], 401)
         body = json.dumps({"user": "zoe", "messages": [{"role": "user", "content": "wait a bit"}]}).encode()
         post = threading.Thread(target=lambda: urllib.request.urlopen(
-            urllib.request.Request(url + "/chat/completions", body, {"x-api-key": KEY}), timeout=30).read())
+            urllib.request.Request(url + "/chat/completions", body, {"Authorization": f"Bearer {KEY}"}), timeout=30).read())
         post.start()
         deadline, now = time.time() + 5, {}
         while time.time() < deadline and now.get("tool_calls", {}).get("slow", {}).get("status") != "in_progress":

@@ -79,7 +79,7 @@ def _path(p, ctx):
     return (Path(ctx.cwd) / os.path.expanduser(p)).resolve()
 
 
-def bash(ctx, cmd, timeout=120, env=None):
+def bash(ctx, cmd, timeout=120):
     moved = ""
     while not os.path.isdir(ctx.cwd):  # the folder we were in was deleted
         ctx.cwd, moved = os.path.dirname(ctx.cwd), "\n[the working directory no longer exists; now in its parent]"
@@ -88,7 +88,7 @@ def bash(ctx, cmd, timeout=120, env=None):
     # The command travels in a variable and is eval'd, so nothing in it (an unclosed heredoc, say)
     # can swallow the lines that record where the shell ended up.
     runner = f'__c=$MOTE_CMD; unset MOTE_CMD; eval "$__c"\n__s=$?; pwd -P > {shlex.quote(str(marker))} 2>/dev/null; exit $__s'
-    env = ctx.vault.env(cmd) if env is None else env
+    env = ctx.vault.env(cmd)
     with _starting:
         if _interrupted.is_set():
             return "Interrupted by the user.", True
@@ -160,9 +160,9 @@ def edit(ctx, path, new, old=None):
     return "ok", False
 
 
-def run(name, args, ctx, env=None):
+def run(name, args, ctx):
     """Execute one tool call. Returns (content, is_error); never raises on bad input."""
-    out, err = _run(name, args, ctx, env)
+    out, err = _run(name, args, ctx)
     return ctx.vault.scrub(out), err
 
 
@@ -179,7 +179,7 @@ def batch(calls, ctx, before):
         before(n, a)
     views = [replace(ctx) for _ in calls]  # every call starts in the batch's folder
     pool = ThreadPoolExecutor(min(8, len(calls)))
-    futures = [pool.submit(run, n, a, v, _env(n, a, ctx)) for (n, a), v in zip(calls, views)]
+    futures = [pool.submit(run, n, a, v) for (n, a), v in zip(calls, views)]
     try:
         wait(futures)
     except KeyboardInterrupt:
@@ -196,19 +196,12 @@ def batch(calls, ctx, before):
                 for f in futures)
 
 
-def _env(name, args, ctx):
-    try:
-        return ctx.vault.env(str(args["cmd"])) if name == "bash" else None
-    except Exception:
-        return None  # the call fails the same way when it runs
-
-
-def _run(name, args, ctx, env=None):
+def _run(name, args, ctx):
     try:
         if name not in ("bash", "read", "edit", "mcp") or not isinstance(args, dict):
             return f"Unknown tool or malformed call: {name}.", True
         if name == "bash":
-            return bash(ctx, str(args["cmd"]), int(args.get("timeout") or 120), env)
+            return bash(ctx, str(args["cmd"]), int(args.get("timeout") or 120))
         if name == "read":
             return read(ctx, str(args["path"]), int(args.get("offset") or 1), int(args.get("limit") or 300))
         if name == "edit":

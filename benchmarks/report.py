@@ -10,15 +10,20 @@ from collections import defaultdict
 from pathlib import Path
 
 B = Path(__file__).resolve().parent
-sys.path.insert(0, str(B.parent))
-from mote.agent import cost  # noqa: E402
+# $ per million tokens: input, output, cache read. Cache writes cost 1.25x input. mote itself counts tokens only.
+PRICES = {"claude-opus-5-5": (4, 20, 0.2), "claude-sonnet-5-5": (2, 10, 0.1), "claude-fable-5-2": (8, 40, 0.2)}
 
 CFG = json.loads((B / "mote-home" / "config.json").read_text()) if (B / "mote-home").exists() else {}
 MODEL = CFG.get("model", "")
 
 
-def cost(model, u, prices=None, priced=cost):
-    return priced(model, u, prices or CFG.get("prices"))
+def cost(model, u, prices=None):
+    """Dollars for a usage, or None for a model with no price here and none in `prices` of the benchmark home."""
+    prices = prices or CFG.get("prices") or PRICES.get(model)
+    if not prices:
+        return None
+    i, o, r = prices
+    return (u["in"] * i + u["write"] * i * 1.25 + u["read"] * r + u["out"] * o) / 1e6
 
 
 def spread(values, fmt):

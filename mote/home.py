@@ -17,20 +17,16 @@ DEFAULTS = {
     "key": "",  # "openai" only: the name of the environment variable that holds the API key. Empty means OPENAI_API_KEY
     "models": {},  # other models by a name of your choice: {"deepseek": {"provider": ..., "base_url": ..., "model": ..., "key": ...}}
     "request": {},  # "openai" only: more fields for each request, such as {"reasoning_effort": "medium"}
-    "prices": [],  # $ per million tokens as [input, output, cached input], for a model mote has no prices for
     "vertex_project": "",
     "vertex_region": "global",
     "model": "claude-opus-5-5",
     "effort": "medium",  # low | medium | high | xhigh | max
-    "fallback_model": "",  # model to retry on if the main one declines a request
     "max_tokens": 32000,
-    "compact_at": 100000,  # input tokens at which older context is summarised
-    "compaction": "own",  # "own": mote asks the model for a summary itself; "api": the API's compaction beta
-    "keep_recent": 20000,  # "own": tokens of recent conversation kept word for word (estimated as chars/4)
+    "compact_at": 100000,  # input tokens at which mote asks the model for a summary of the older context
+    "keep_recent": 20000,  # tokens of recent conversation kept word for word (estimated as chars/4)
     "body_in_prompt": 4000,  # chars of BODY.md carried in every request; the rest is recalled by search
     "output_cap": 8000,  # max chars of one tool result
     "parallel": True,  # run the tool calls of one reply at the same time; false runs them in the order written
-    "learn_after": 8,  # reflect and update skills after a turn with this many tool calls (0 = never)
     "whisper": "",  # the command of whisper.cpp with its model, for `mote listen`: "whisper-cli -m ~/models/ggml-base.en.bin"
     "to": "",  # the URL that gets what a calendar event said; an event's own `to:` wins
 }
@@ -52,9 +48,6 @@ def git(*args, check=False):
 
 def init():
     """Create the home if missing. Safe to call every start."""
-    if (HOME / "MEMORY.md").exists() and not (HOME / "BODY.md").exists():  # a home made before the file's new name
-        (HOME / "MEMORY.md").rename(HOME / "BODY.md")
-        commit("MEMORY.md is now BODY.md")
     if (HOME / "config.json").exists() or tracked():
         return False
     for d in ("skills", "problems", "calendar", "connectors", "sessions", "spill"):
@@ -72,11 +65,8 @@ def init():
 
 
 def tracked():
-    """Whether the home is under git. Only then is a turn a commit, and only then do log, diff and undo work."""
+    """Whether the home is under git. Only then is a turn a commit."""
     return (HOME / ".git").exists()
-
-
-OFF = "the home is not under git, so no change is recorded; `mote git` starts that"
 
 
 def track():
@@ -84,20 +74,10 @@ def track():
     if tracked():
         return False
     if not (HOME / ".gitignore").exists():
-        (HOME / ".gitignore").write_text("sessions/\nspill/\n__pycache__/\npermissions/pending.txt\n.env\n*.env\n")
+        (HOME / ".gitignore").write_text("sessions/\nspill/\n__pycache__/\n.env\n*.env\n")
     git("init", "-q", check=True)
-    ignore_secrets()
     commit("init")
     return True
-
-
-def ignore_secrets():
-    """Homes made before secrets existed: make sure they can never be committed."""
-    path = HOME / ".gitignore"
-    text = path.read_text() if path.exists() else ""
-    if tracked() and "*.env" not in text:
-        path.write_text(text.rstrip("\n") + "\n.env\n*.env\n")
-        commit("never commit secrets")
 
 
 def config():
@@ -105,8 +85,6 @@ def config():
         stored = json.loads((HOME / "config.json").read_text())
     except FileNotFoundError:
         return dict(DEFAULTS)
-    if "memory_in_prompt" in stored:  # the old name of body_in_prompt
-        stored.setdefault("body_in_prompt", stored.pop("memory_in_prompt"))
     return {**DEFAULTS, **stored}
 
 
@@ -132,32 +110,6 @@ def choose(cfg, model):
         raise LookupError(f"no model {model!r}. The names are: {', '.join(['auto', cfg['model'], *cfg['models']])}. "
                           "Add it to `models` in config.json")
     return {**cfg, "model": model, **cfg["models"][model]}
-
-
-KEEP = {"init", "default permission rules", "never commit secrets", "MEMORY.md is now BODY.md"}  # setup commits that undo skips
-
-
-def undo(n=1):
-    """Take back the agent's last n changes, newest first, each with a new commit so nothing
-    is lost. Asking again steps further back. Returns (subjects undone, problem or "")."""
-    if not tracked():
-        return [], OFF
-    commit("changes made outside a session")
-    undone = []
-    for _ in range(n):
-        log = git("log", "--format=%H%x00%s%x00%b%x01").stdout
-        entries = [e.strip("\n").split("\x00") for e in log.split("\x01") if e.strip()]
-        reverted = {h for e in entries for h in re.findall(r"This reverts commit ([0-9a-f]{40})", e[2])}
-        target = next((e for e in entries if e[0] not in reverted and e[1] not in KEEP
-                       and not e[1].startswith("Revert ")), None)
-        if not target:
-            return undone, "nothing left to undo"
-        result = git("revert", "--no-edit", target[0])
-        if result.returncode:
-            git("revert", "--abort")
-            return undone, f"could not undo \"{target[1]}\": later changes touch the same lines"
-        undone.append(target[1])
-    return undone, ""
 
 
 LINE = 140  # chars of a skill's description or a problem's first line that the prompt shows
@@ -221,8 +173,7 @@ You run in mote, a small single-agent harness with four tools: bash, read, edit,
 - skills/<name>/: what you know about one subject, as long as it needs to be, a book if the subject deserves one. SKILL.md starts with frontmatter lines `name:` and a one-line `description:`, (the list below shows its first 140 chars), then a short contents list pointing at sections or sibling files. Before a task a listed skill covers, read its opening, then pull the part you need with `mote recall <words>` (best-matching sections across memory, skills and problems) or grep; never read a long skill end to end. Give sections headings, since recall cuts at them. `listed: false` keeps a rarely needed skill out of this list. When something in it turns out wrong, correct it where it stands in the same session, so it stays true and does not just get longer.
 - problems/<name>.md: work that is not finished, one file each. When a turn ends with part of the ask not done, after a real attempt, write one: the problem in its first line, then what was asked, what you tried and what blocks it. Name the file in your answer. A problem is not a goal: leave the open ones alone unless the user asks or the task at hand solves one. When one is solved, put what is worth remembering in the skill that covers it and delete the file.
 - calendar/<name>.md: something to do at a time, for when the user asks for a reminder or for work on a schedule. Frontmatter `when:` is five cron fields, `every 15m` (or h, d), or one date and time; optional `run:` is a shell command and `to:` a URL that gets the result. The body is the prompt you get at that time, with the command's output; with a command and no body, no model runs. Answer `[SILENT]` there when nothing is worth sending. `mote calendar` shows past and next events.
-- For work of several steps, keep your plan with `mote state plan "<the steps, and which are done>"` and write it again as steps end. It is not a file: it is in the state that the user sees while you work, and it is what stays of your intent when the conversation is cut down or a new session goes on from this one.
-- connectors/<name>.py: a new MCP server, written like {SRC}/examples/connector.py. Once the file is there, it is callable through the mcp tool. Its credentials go in connectors/<name>.env.
+- For work of several steps, keep your plan with `mote state plan "<the steps, and which are done>"` and write it again as steps end. It is not a file: it is in the state that the user sees while you work, and it is what stays of your intent when the conversation is cut down.
 - Secrets sit beside what uses them, in a `.env` file inside a skill's folder. They are already in the environment of your shell commands; use them as $NAME. You never see the values and they are masked in output. If a credential is missing, ask the user to run `mote secret <folder> <NAME>`; never ask them to paste one into the chat.
 - SOUL.md: your identity and voice, which the user writes. Change it only when the user asks.
 - sessions/*.jsonl: past transcripts. Grep them when the user refers to earlier work.

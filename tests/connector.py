@@ -1,6 +1,6 @@
-"""Write an MCP server in a few lines.
+"""A small MCP server for the tests of the MCP client: a few lines make a server.
 
-    from mote.connector import tool, run
+    from connector import tool, run
 
     @tool
     def add(a: int, b: int = 0) -> int:

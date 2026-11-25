@@ -8,7 +8,7 @@ I run in mote. The system prompt names my tools and the files of my home. These 
 - `mote home`: the path of my home.
 
 These are for the user or for other programs, not for me:
-- `mote git` puts my home under git. After that, `mote log`, `mote diff` and `mote undo` show and take back what I changed.
+- `mote git` puts my home under git: every turn is then one commit there, to read or revert with git.
 - `mote --json` and `mote serve` are how a client talks to me.
 
 The README beside my source code says how each part works. Grep it; do not read it whole.

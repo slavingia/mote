@@ -10,11 +10,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import AuthError, ProviderError, RateLimited, Reply, StatusError, Unreachable
+from . import AuthError, RateLimited, Reply, StatusError, Unreachable
 
 VERSION = "2026-10-21"  # the anthropic-version the SDK sent
-COMPACT = "compact-2026-01-12"
-FALLBACK = "fallback-credit-2026-07-01"  # a refusal then carries a credit token for the retry on the fallback model
 RETRIES, TIMEOUT = 2, 600  # the SDK's defaults: two retries, ten minutes
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 METADATA = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
@@ -39,69 +37,28 @@ class Provider:
         self.open = opener or urllib.request.build_opener(
             urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect).open
         self.sleep = sleep
-        self.pinned = False  # the fallback model took over once; later requests start there
         self.vertex = cfg["provider"] == "vertex" and (cfg["vertex_project"], cfg["vertex_region"])
         self.token, self.token_until = None, 0.0
 
     def request(self, system, messages, tools, cfg, on_text):
         body = {
-            "model": cfg["fallback_model"] if self.pinned else cfg["model"],
+            "model": cfg["model"],
             "max_tokens": cfg["max_tokens"],
             "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
             "tools": tools,
-            "messages": unseam(messages),
+            "messages": messages,
             "cache_control": {"type": "ephemeral"},  # moves the cache point to the end of the conversation
             "thinking": {"type": "adaptive", "display": "summarized"},  # a summary, for the state; without it the text is empty
             "output_config": {"effort": cfg["effort"]},
             "stream": True,
         }
-        betas = []
-        if cfg["compaction"] != "own":  # "own": the loop compacts, the API must not
-            betas.append(COMPACT)
-            body["context_management"] = {"edits": [{
-                "type": "compact_20260112",
-                "trigger": {"type": "input_tokens", "value": cfg["compact_at"]},
-            }]}
-        if cfg["fallback_model"]:
-            betas.append(FALLBACK)
-        first = self.stream(body, betas, on_text)
-        hops = [first] + self.fall_back(body, betas, first, cfg["fallback_model"], on_text)
-        final = plain(hops[-1]["usage"])  # the top-level fields count the final pass only
-        # Server-side compaction is a pass of its own: it is billed, but only listed in iterations.
-        passes = [plain(p) for h in hops for p in h["usage"].get("iterations") or [h["usage"]]]
-        return Reply(hops[-1]["content"], STOP.get(hops[-1]["stop_reason"], "end"),
-                     {k: sum(p[k] for p in passes) for k in final}, final["in"] + final["read"] + final["write"])
+        msg = self.stream(body, on_text)
+        return Reply(msg["content"], STOP.get(msg["stop_reason"], "end"), plain(msg["usage"]))
 
-    def fall_back(self, body, betas, refused, model, on_text):
-        """The SDK's refusal fallback with one model: after a refusal that minted a credit token or came before any
-        output, ask that model with the token, after the refused output if allowed. Returns [] or [its message]."""
-        details = refused.get("stop_details") or {}
-        token = details.get("fallback_credit_token")
-        if not model or self.pinned or refused["stop_reason"] != "refusal" or not (token or not refused["content"]):
-            return []
-        self.pinned = True  # before the request, as the SDK did; it did not retry this one either
-        hop = {**body, "model": model, **({"fallback_credit_token": {"token": token, "mode": "best_effort"}}
-                                          if token else {})}
-        prefill = list(refused["content"]) if details.get("fallback_has_prefill_claim") else []
-        while prefill and prefill[-1].get("type") in ("thinking", "redacted_thinking"):  # a turn can't end on one
-            prefill.pop()
-        for extra in ([{"role": "assistant", "content": prefill}], []) if prefill else ([],):
-            try:
-                served = self.stream({**hop, "messages": hop["messages"] + extra}, betas, on_text, retries=0)
-            except ProviderError as e:
-                if extra and getattr(e, "status", 0) == 400:  # the prefill was refused: try once without it
-                    continue
-                return []
-            seam = {"type": "fallback", "from": {"model": body["model"]}, "to": {"model": model}, "trigger": {
-                "type": "refusal", **({"category": details["category"]} if details.get("category") else {})}}
-            return [{**served, "content": refused["content"] + [seam] + served["content"]}]
-        return []
-
-    def post(self, body, betas):
+    def post(self, body):
         """The URL, headers and bytes of one request."""
-        headers = {"content-type": "application/json", "user-agent": "mote",
-                   **({"anthropic-beta": ",".join(betas)} if betas else {})}
-        if self.vertex:  # the model moves into the URL and the version into the body; betas stay a header
+        headers = {"content-type": "application/json", "user-agent": "mote"}
+        if self.vertex:  # the model moves into the URL and the version into the body
             project, region = self.vertex
             host = HOSTS.get(region, f"{region}-aiplatform.googleapis.com")
             base = os.environ.get("ANTHROPIC_VERTEX_BASE_URL") or f"https://{host}/v1"
@@ -159,15 +116,15 @@ class Provider:
         except (OSError, ValueError, KeyError) as e:  # the error names the status or the field, never a secret
             raise AuthError(f"{fix} ({e})") from e
 
-    def stream(self, body, betas, on_text, retries=RETRIES):
+    def stream(self, body, on_text, retries=RETRIES):
         """One streamed request, joined into the final message (a plain dict)."""
         try:
-            resp = self.send(*self.post(body, betas), retries)
+            resp = self.send(*self.post(body), retries)
         except AuthError:
             if not (self.vertex and self.token):
                 raise
             self.token = None  # revoked or expired early: one more try with a new token
-            resp = self.send(*self.post(body, betas), retries)
+            resp = self.send(*self.post(body), retries)
         with resp:
             try:
                 return accumulate(resp, on_text)
@@ -271,8 +228,6 @@ def accumulate(lines, on_text):
                 tool_json[i] = tool_json.get(i, "") + d["partial_json"]
             elif pair == ("citations_delta", "text"):
                 b["citations"] = (b.get("citations") or []) + [d["citation"]]
-            elif pair == ("compaction_delta", "compaction"):
-                b.update(content=d.get("content"), encrypted_content=d.get("encrypted_content"))
         elif kind == "message_delta":
             msg.update({k: e["delta"].get(k) for k in ("stop_reason", "stop_sequence", "stop_details")})
             msg["usage"].update({k: v for k, v in (e.get("usage") or {}).items() if v is not None})
@@ -285,13 +240,6 @@ def accumulate(lines, on_text):
             pass  # cut off mid-call; the loop never runs it
     msg["content"] = [{k: v for k, v in b.items() if v is not None} for b in msg["content"]]
     return msg
-
-
-def unseam(messages):
-    """The history without `fallback` marker blocks, which the API rejects; a turn left empty goes."""
-    out = [{**m, "content": [b for b in m["content"] if b.get("type") != "fallback"]}
-           if isinstance(m["content"], list) else m for m in messages]
-    return [m for m in out if m["content"] or m["role"] != "assistant"]
 
 
 def plain(u):

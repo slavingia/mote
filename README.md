@@ -18,15 +18,15 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 | Agents | Subagents and delegation | One agent, one conversation |
 | MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
 | Skills | Loaded whole on every use, however large they have grown | Any length, read in pieces: at most 8,000 chars per read, with `mote recall` to find the section |
-| Self-improvement | Skill and memory updates | The same. With `mote git`, every change is also a git commit you can read and undo |
+| Self-improvement | Skill and memory updates | The same. With `mote git`, every change is also a git commit you can read and revert |
 | State | SQLite database, config and backups spread over the home | Plain files in one folder; transcripts as JSONL. Git if you ask for it |
 | Approvals | Dangerous-command prompts | None. Every command runs. What may reach the agent, and what the machine lets it do, is set outside mote |
 | Secrets | `.env` and external vaults | A `.env` beside the skill that uses it; values never shown to the model |
-| Context growth | Its own compressor with a helper model | Its own summary, asked for on the cached conversation (the default), or the API's built-in compaction |
+| Context growth | Its own compressor with a helper model | Its own summary, asked for on the cached conversation |
 | Models | Many providers | Claude through the Anthropic API or Vertex, or any server with the OpenAI chat completions API |
 | Unfinished work | Kanban | A `problems/` folder: one file for each thing it could not finish |
 | Work at a time | A cron tool, with a scheduler that is always up | A calendar: one file for each event. `mote calendar run` runs what is due and exits |
-| Clients | A gateway for many platforms | `mote --json`: prompts in and events out, as JSON lines. `mote serve`: the Claude and OpenAI APIs, with the agent behind them |
+| Clients | A gateway for many platforms | `mote --json`: prompts in and events out, as JSON lines. `mote serve`: the OpenAI APIs, with the agent behind them |
 
 What mote does not have: a messaging gateway (Telegram, Slack and so on), a scheduler that is
 always up, subagents, a browser that clicks, a voice of its own or image generation.
@@ -88,9 +88,9 @@ mote                      chat
 mote "do this"            one prompt, then exit (piped stdin is appended)
 mote -c                   continue the last session
 mote calendar             past and next events; `mote calendar run` runs the ones that are due
-mote serve [port]         the agent behind the Claude and OpenAI APIs
+mote serve [port]         the agent behind the OpenAI chat completions API
 mote state                what the agent does now, and its plan, as one JSON object
-mote git                  put the home under git; then log | diff | undo show and revert its changes
+mote git                  put the home under git: from then on every turn is one commit
 mote fetch <url>          a web page as plain text (standard library only)
 mote see <url> [file]     a web page as a picture, made by the Chrome on the machine
 mote listen <file|url>    the words in a sound or a video, by the whisper.cpp on the machine
@@ -100,7 +100,7 @@ mote secret [folder NAME] list secrets by folder, or store one without the model
 mote mcp [server [tool [json]]]   list or call connectors without the model
 ```
 
-Flags: `-m model`, `-e effort`. In chat: `/new /undo /cost /exit`.
+Flags: `-m model`, `-e effort`, `--session <id>`. In chat: `/new /cost /exit`.
 
 ## The home: `~/.mote`
 
@@ -111,8 +111,8 @@ skills/<name>/          what it knows about one subject, any length; SKILL.md is
 skills/<name>/.env      the secrets for that subject (never in git, never shown to the model)
 problems/<name>.md      work it could not finish, one file each
 calendar/<name>.md      what it does at a time, one file each
-connectors/<name>.py    MCP servers it can call
-mcp.json                other MCP servers (same shape as Claude Desktop's file)
+mcp.json                the MCP servers it can call (same shape as Claude Desktop's file)
+connectors/<name>.env   the secrets of one of those servers
 config.json
 sessions/               transcripts, one JSONL per session, and the state of each (never in git)
 ```
@@ -142,19 +142,17 @@ copy in the home belongs to the agent.
 
 A rule of thumb: if you would be surprised that the agent changed it by itself, it belongs in
 `SOUL.md`. This is an instruction to the agent and not a lock: nothing stops an edit.
-`BODY.md` was `MEMORY.md` before; mote renames the file of an older home at the next
-start, and still reads `memory_in_prompt` from an older `config.json`.
 
 A new home is plain files, with no git. `mote git` puts it under git. From then on the harness
-commits whatever changed after every turn, with your prompt as the commit message. `mote log` is
-the history of the agent changing itself; `mote undo` takes back the last change with a new
-commit, so nothing is lost; run it again to step further back. To stop, delete the home's `.git`.
-A home that was under git before this default stays under git.
+commits whatever changed after every turn, with your prompt as the commit message. The history of
+the agent changing itself is then plain git: `git -C ~/.mote log --stat` shows it, `git show` one
+change, and `git revert <commit>` takes one back with a new commit, so nothing is lost. mote has no
+commands of its own for these. To stop, delete the home's `.git`.
 
 A commit costs about 30 ms per turn (measured on a home with 735 skills and 1,470 scripts).
 The cost that matters is another one: a commit takes every change in the home. When runs
-overlap, one run's commit holds the files of the others, so `mote log` names the wrong run and
-`mote undo` takes back the work of several. Use git for a home with one run at a time.
+overlap, one run's commit holds the files of the others, so the log names the wrong run and
+a revert takes back the work of several. Use git for a home with one run at a time.
 
 ## Calendar
 
@@ -197,9 +195,8 @@ An event counts from its last start, or from the last change of its file if that
 `mote calendar` shows the past (the last events that ran, with what they said) and the next
 time of each event. The past is in `sessions/calendar.jsonl`, one line for each run.
 
-The result goes out as one user message, in the body of an OpenAI chat completions request, or
-of a Claude request if the URL ends in `/messages`. So the receiver can be anything that reads
-one of those, and `mote serve` is one. If `calendar/.env` holds `KEY`
+The result goes out as one user message, in the body of an OpenAI chat completions request. So
+the receiver can be anything that reads one, and `mote serve` is one. If `calendar/.env` holds `KEY`
 (`mote secret calendar KEY`), it is sent as the API key. A redirect is never followed.
 
 An event can run any command, so whoever may write a file in `calendar/` can do what the agent can.
@@ -207,9 +204,8 @@ An event can run any command, so whoever may write a file in `calendar/` can do 
 ## Self-improvement
 
 Skills are the mechanism. The prompt lists each skill as one line; the agent reads the
-file before a matching task and fixes it when it turns out wrong. After any turn that
-took `learn_after` or more tool calls (default 8), the harness asks once, on the
-already-cached conversation, whether anything is worth keeping.
+file before a matching task and fixes it when it turns out wrong. Nothing asks the agent to
+look back after a turn: the prompt tells it to write down what it learns while it works.
 
 Knowledge has no size limit. A skill can be a book. What is limited is how much is
 recalled at once: any single read returns at most 8,000 chars and says how much more
@@ -244,9 +240,9 @@ event of its own. A turn is over when a `state` patch says `"state": "idle"`. Th
 (why it stopped), `usage`, `context` and `problems`, so the client can show the open problems. The
 output of a tool is not sent: it is in the transcript, `sessions/<id>.jsonl`.
 
-`mote serve [[host:]port]` puts the agent behind the API that it uses itself. It answers
-`POST /v1/messages` as Claude does and `POST /v1/chat/completions` as OpenAI does, so a client of
-either API can talk to the agent with a changed base URL.
+`mote serve [[host:]port]` puts the agent behind an API that it uses itself. It answers
+`POST /v1/chat/completions` as OpenAI does, so a client of that API can talk to the agent with a
+changed base URL.
 
 ```
 MOTE_KEY=<16 characters or more> mote serve          # http://127.0.0.1:8642/v1
@@ -261,10 +257,9 @@ curl localhost:8642/v1/chat/completions -H "Authorization: Bearer $MOTE_KEY" \
 - With `"stream": true` the text arrives while the model writes it, as the server-sent events of
   the API asked for. A stream carries text only: what the agent does between the pieces of text
   (its tool calls) is in `mote --json`, not here.
-- The agent keeps its own history. Requests with the same `user` (OpenAI) or `metadata.user_id`
-  (Claude) are one session. A request with neither is a new session. Earlier messages, the system
+- The agent keeps its own history. Requests with the same `user` are one session. A request with neither is a new session. Earlier messages, the system
   prompt and the tools of a request are not read. The `model` is: see "Several providers".
-- Every request needs the key, as `Authorization: Bearer` or `x-api-key`. With no `MOTE_KEY` the
+- Every request needs the key, as `Authorization: Bearer`. With no `MOTE_KEY` the
   server does not start. The key is never given to shell commands.
 - One turn runs at a time. A second one waits. `GET` and `PATCH /v1/state` do not wait: see "State".
 
@@ -389,11 +384,9 @@ How a client writes its part:
   all away. The answer is the new state. A client may write before the first prompt of a user.
 - **`mote --json`:** the same patch as a line on stdin: `{"type": "state", "patch": {"client": {...}}}`.
 
-A plan is not in the conversation, so it costs no tokens there, and two things use it:
-
-- When the conversation is cut down to a summary, the plan is added to the summary as it is.
-- `mote --from <session> "..."` starts a new session from the plan of another one. The new session
-  gets the plan and nothing else of the old conversation: a fork for a few hundred tokens.
+A plan is not in the conversation, so it costs no tokens there. When the conversation is cut down
+to a summary, the plan is added to the summary as it is. To go on from a plan in a new session,
+a client reads `plan` from the state and puts it in its first prompt: a fork for a few hundred tokens.
 
 The names are those of the Agent Client Protocol (version 2, in preview) where it has them, so a
 bridge to it is a translation. What differs: ACP sends events that the client must put together,
@@ -407,7 +400,7 @@ the ask not done (a missing credential, a dead end),
 the agent writes one file there and names it in its answer, so the work is not forgotten.
 The prompt lists the open problems, one line each, and `mote recall` searches them. A problem
 is not a goal: the agent leaves it alone until you ask, or until a task solves it. Then it
-moves what it learned into a skill and deletes the file. `mote log` shows both steps.
+moves what it learned into a skill and deletes the file. With `mote git`, the log shows both steps.
 
 ## Secrets
 
@@ -424,9 +417,6 @@ A secret lives in the folder of the knowledge that uses it. There is no separate
 - Every secret in a `.env` of the home is an environment variable in the agent's shell commands. The model
   writes `$GH_TOKEN`; it never sees the value. Values are masked in every tool result
   before the model or the transcript gets it, and `.env` files are ignored by git.
-- A value can point somewhere else: `GH_TOKEN=$(security find-generic-password -s gh -w)`
-  runs once, the first time a command uses `$GH_TOKEN`, so the secret itself can stay in
-  Keychain or 1Password.
 - For a server in `mcp.json`, put the credential in `connectors/<name>.env` and write
   `$NAME` in the server's `env`, `args` or `headers`. `mcp.json` is committed; the
   `.env` is not, whatever `.gitignore` says.
@@ -470,23 +460,10 @@ mote speaks MCP (stdio and plain HTTP, tools only). No tool schema is put in the
 the model sees server names, asks for a server's one-line tool list when it needs one,
 and gets a full schema only if it calls a tool without its required arguments.
 
-A connector is a Python file:
-
-```python
-# ~/.mote/connectors/calc.py
-from mote.connector import tool, run
-
-@tool
-def add(a: int, b: int = 0) -> int:
-    "Add two numbers."
-    return a + b
-
-run()
-```
-
-Type hints become the schema and the docstring the description. It is live as server
-`calc` the moment the file exists, and `mote mcp calc add '{"a": 2}'` tests it for free.
-It is an ordinary MCP server, so other clients can run it too. See `examples/connector.py`.
+Servers are named in `~/.mote/mcp.json`, in the shape of Claude Desktop's file, and
+`mote mcp <server> <tool> '<json>'` tries one with no model. mote has no helper for writing a
+server: when the agent needs a tool of its own, a script in a skill's folder does the job with
+no protocol.
 
 ## Where the tokens go
 
@@ -495,18 +472,15 @@ It is an ordinary MCP server, so other clients can run it too. See `examples/con
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
 - Long tool output is cut in the middle; the full text goes to a file the agent can grep.
-- At `compact_at` input tokens (default 100k) older context is summarised. With `compaction: "own"` (the default)
-  mote asks the model for a structured summary as one more request on the cached conversation, then keeps that summary and the last `keep_recent` tokens word for word, cut only before a
+- At `compact_at` input tokens (default 100k) older context is summarised. mote asks the model for a structured summary as one more request on the cached conversation, then keeps that summary and the last `keep_recent` tokens word for word, cut only before a
   user message, so no tool call loses its result. The session file gets a marker line and stays append-only.
-  With `"api"` the API does it (Claude only). A home made before this default has `"api"` in its `config.json`.
-- Every turn prints what it cost: `in · cached · out · $ · context`.
+- Every turn prints what it used, in tokens: `in · cached · out · context`.
 
 ## Config
 
-`~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `key`, `models`, `request`, `prices`, `vertex_project`,
-`vertex_region`, `model`, `effort`, `fallback_model` (retry there if the main model
-declines a request), `max_tokens`, `compact_at`, `compaction` (`own` or `api`), `keep_recent`, `body_in_prompt`, `output_cap`,
-`parallel` (`false` runs the tool calls of one reply in the order written, not at the same time), `learn_after`,
+`~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `key`, `models`, `request`, `vertex_project`,
+`vertex_region`, `model`, `effort`, `max_tokens`, `compact_at`, `keep_recent`, `body_in_prompt`, `output_cap`,
+`parallel` (`false` runs the tool calls of one reply in the order written, not at the same time),
 `whisper` (the command of whisper.cpp, for `mote listen`),
 `to` (the URL that gets what a calendar event said).
 
@@ -514,10 +488,8 @@ declines a request), `max_tokens`, `compact_at`, `compaction` (`own` or `api`), 
 
 `"provider": "openai"` talks to any server with the OpenAI chat completions API: OpenAI itself
 (`OPENAI_API_KEY`), or a local or hosted server named in `base_url`, such as
-`http://localhost:11434/v1`. Set `model` to a name that server knows. Compaction must be
-`own`, which is the default. mote sends no `max_tokens` and no effort to these servers by
+`http://localhost:11434/v1`. Set `model` to a name that server knows. mote sends no `max_tokens` and no effort to these servers by
 default; `request` adds fields to each request, such as `{"reasoning_effort": "medium"}`.
-For the cost line, give `prices` as `[input, output, cached input]` in $ per million tokens.
 
 ### Several providers
 
@@ -547,7 +519,7 @@ the main ones. A name can be on another provider, at another address, with anoth
   `"sonnet": {"model": "claude-sonnet-5-5"}`.
 - `key` is the name of the environment variable that holds the API key of that server. Without
   it, the key is `OPENAI_API_KEY`. No shell command of the agent gets these variables.
-- An entry can hold any setting: `prices`, `request`, `effort`.
+- An entry can hold any setting: `request`, `effort`.
 
 ## Development
 
@@ -563,7 +535,7 @@ Vertex signs in with Google's application default credentials and runs no other 
 `GOOGLE_APPLICATION_CREDENTIALS`, else the one `gcloud auth application-default login` writes, else the
 metadata server of a Google Cloud machine. A user login works; other credential types are refused.
 `tests/test_replay.py` runs the whole loop against `tests/fake.py`, a provider that plays back scripted replies.
-`tests/test_anthropic.py` checks that provider's request, stream reading, retries and fallback against recorded
+`tests/test_anthropic.py` checks that provider's request, stream reading and retries against recorded
 event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
 written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, the senses and a home with no git.
 156 tests, about 22 seconds. One of them fails when mote grows past 2,700 lines.

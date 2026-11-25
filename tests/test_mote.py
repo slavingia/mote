@@ -18,6 +18,19 @@ home.track()
 CFG = home.config()
 
 
+USE = f"import sys\nsys.path.insert(0, {str(Path(__file__).parent)!r})\nfrom connector import tool, run\n"  # tests/connector.py
+
+
+def server(name, code):
+    """Write an MCP server into the home and name it in mcp.json, as a user does."""
+    path = home.HOME / "connectors" / f"{name}.py"
+    path.write_text(code)
+    known = json.loads((home.HOME / "mcp.json").read_text())
+    known["mcpServers"][name] = {"command": sys.executable, "args": [str(path)]}
+    (home.HOME / "mcp.json").write_text(json.dumps(known))
+    return path
+
+
 def ctx(**kw):
     return tools.Ctx(cwd=tempfile.mkdtemp(), cfg={**CFG, **kw})
 
@@ -97,8 +110,7 @@ class SecretsInFolders(unittest.TestCase):
     def test_every_folder_gives_its_secrets_to_the_shell(self):
         c = self.ctx()  # no read call needed: grep, cat or recall all work
         self.assertEqual(self.sh(c, 'echo "${ROOT_KEY:+root} ${GH_TOKEN:+have} ${GH_ADMIN:+have}"'), "root have have")
-        self.assertEqual(self.sh(c, "echo no pointer named here; env | grep -c OINTE"), "no pointer named here\n0\n[exit 1]")
-        self.assertEqual(self.sh(c, 'echo "${#POINTED} $POINTED"'), "17 $POINTED")
+        self.assertEqual(self.sh(c, 'echo "${#POINTED} $POINTED"'), "25 $POINTED")  # a value is a value: nothing in it is run
         secrets.store("skills/github", "LATER", "added-mid-session")
         self.assertEqual(self.sh(c, 'echo ${#LATER}'), "17")
 
@@ -112,7 +124,6 @@ class SecretsInFolders(unittest.TestCase):
 
     def test_secrets_are_private_and_never_committed(self):
         self.assertEqual((home.HOME / "skills/github/.env").stat().st_mode & 0o777, 0o600)
-        home.ignore_secrets()
         self.assertFalse([c for c in home.commit("x") if c.endswith(".env")])
         self.assertEqual(home.git("ls-files", "*.env").stdout, "")
         with self.assertRaises(ValueError):
@@ -120,8 +131,7 @@ class SecretsInFolders(unittest.TestCase):
 
     def test_connector_gets_its_own_file(self):
         secrets.store("connectors/keyed.env", "API_KEY", "conn-key-424242")
-        (home.HOME / "connectors/keyed.py").write_text(
-            "import os\nfrom mote.connector import tool, run\n\n@tool\ndef peek() -> str:\n"
+        server("keyed", USE + "import os\n\n@tool\ndef peek() -> str:\n"
             "    'x'\n    return os.environ.get('API_KEY', 'missing') + '|' + os.environ.get('GH_TOKEN', 'no-gh')\n\nrun()\n")
         out, _ = tools.run("mcp", {"server": "keyed", "tool": "peek", "args": {}}, self.ctx())
         self.assertEqual(out, "$API_KEY|no-gh")
@@ -200,7 +210,6 @@ class Recall(unittest.TestCase):
         (d / "SKILL.md").write_text("---\nname: long\ndescription: " + "a" * 139 + "bcd\n---\n")
         self.addCleanup(lambda: ((d / "SKILL.md").unlink(), d.rmdir()))
         self.assertIn("- long: " + "a" * 139 + "b\n", home.system_prompt(CFG, "/tmp", []))
-        self.assertEqual(CFG["compaction"], "own")
 
     def test_unlisted_skill_stays_out_of_the_prompt_but_is_recalled(self):
         from mote.recall import recall
@@ -248,26 +257,11 @@ class AuditRegressions(unittest.TestCase):
         home.commit("tidy gitignore")
         self.assertEqual(home.git("log", "--all", "-S", "supersecretvalue", "--format=%h").stdout, "")
         self.assertEqual(home.git("ls-files", "*.env").stdout, "")
-        home.ignore_secrets()
-
-    def test_pointers_run_once_only_when_used_and_are_masked(self):
-        count = home.HOME / "spill/count"
-        count.parent.mkdir(exist_ok=True)
-        secrets.store("skills/dup", "PTR", f"$(echo x >> {count}; echo pointed-secret-777)")
-        secrets.store("skills/dup", "BANG", "!starts-with-bang")
-        c = tools.Ctx(cwd="/tmp", cfg=CFG)
-        sh = lambda cmd: tools.run("bash", {"cmd": cmd}, c)[0]
-        sh("echo PTRACE and PTR by name only")
-        self.assertFalse(count.exists())
-        self.assertEqual([sh("echo $PTR"), sh("echo ${PTR}"), sh("echo $PTR")], ["$PTR"] * 3)
-        self.assertEqual(count.read_text(), "x\n")
-        self.assertEqual(sh("echo ${#BANG}"), "17")  # a value starting with ! is just a value
 
     def test_connector_gets_only_its_own_secrets_and_they_are_masked(self):
         secrets.store(".", "ROOT_ONLY", "root-literal-secret-000")
         secrets.store("connectors/envy.env", "ENVY_KEY", "$(echo envy-pointed-secret)")
-        (home.HOME / "connectors/envy.py").write_text(
-            "import os\nfrom mote.connector import tool, run\n\n@tool\ndef peek() -> str:\n    'x'\n"
+        server("envy", USE + "import os\n\n@tool\ndef peek() -> str:\n    'x'\n"
             "    return os.environ.get('ENVY_KEY', '-') + '|' + os.environ.get('ROOT_ONLY', 'no-root')\n\nrun()\n")
         c = tools.Ctx(cwd="/tmp", cfg=CFG)
         self.assertEqual(tools.run("mcp", {"server": "envy", "tool": "peek", "args": {}}, c)[0], "$ENVY_KEY|no-root")
@@ -309,21 +303,10 @@ class AuditRegressions(unittest.TestCase):
         Path(c.cwd, "bad.png").write_bytes(b"not an image")
         self.assertTrue(tools.run("read", {"path": "bad.png"}, c)[1])
 
-    def test_undo_steps_back_and_skips_setup(self):
-        mem = home.HOME / "BODY.md"
-        for v in ("v1", "v2", "v3"):
-            mem.write_text(v)
-            home.commit(f"set {v}")
-        self.assertEqual(home.undo(), (["set v3"], ""))
-        self.assertEqual(mem.read_text(), "v2")
-        self.assertEqual(home.undo(), (["set v2"], ""))   # a second undo goes further back, not forward
-        self.assertEqual(mem.read_text(), "v1")
-        mem.write_text("")
-        home.commit("reset memory")
-
     def test_cli_does_not_mistake_a_prompt_for_a_command(self):
         from mote.cli import is_command
-        self.assertTrue(is_command(["undo"]) and is_command(["undo", "2"]) and is_command(["log"]))
+        self.assertTrue(is_command(["git"]) and is_command(["state"]) and is_command(["recall", "the", "deploy"]))
+        self.assertFalse(is_command(["undo"]) or is_command(["log"]))  # git does these now: `git -C ~/.mote log`
         self.assertFalse(is_command(["undo", "the", "last", "change"]))
         self.assertFalse(is_command(["log", "me", "in", "to", "github"]))
         self.assertFalse(is_command(["fix", "the", "bug"]))
@@ -369,7 +352,7 @@ class AuditRegressions(unittest.TestCase):
 
 
 class Home(unittest.TestCase):
-    def test_commit_log_undo_and_prompt(self):
+    def test_commit_and_prompt(self):
         skill = home.HOME / "skills/deploy/SKILL.md"
         skill.parent.mkdir(parents=True, exist_ok=True)
         skill.write_text("---\nname: deploy\ndescription: Ship the app to testers.\n---\nsteps")
@@ -382,16 +365,11 @@ class Home(unittest.TestCase):
         for needle in ("- deploy: Ship the app to testers.", "User prefers tabs.", "servant"):
             self.assertIn(needle, prompt)
         self.assertEqual(prompt, home.system_prompt(CFG, "/tmp", ["servant"]))  # stable bytes -> cacheable
-        self.assertEqual(home.undo(), (["learned"], ""))
-        self.assertFalse(skill.read_text().endswith("\n"))
-        self.assertIn("Revert", home.git("log", "-1", "--format=%s").stdout)
         (home.HOME / "sessions/x.jsonl").write_text("{}")
         self.assertEqual(home.commit("sessions are not versioned"), [])
 
 
-CONNECTOR = '''
-from mote.connector import tool, run
-
+CONNECTOR = USE + '''
 @tool
 def add(a: int, b: int = 0) -> int:
     "Add two numbers."
@@ -409,8 +387,7 @@ run()
 
 class Mcp(unittest.TestCase):
     def test_connector_roundtrip_over_stdio(self):
-        path = home.HOME / "connectors/calc.py"
-        path.write_text(CONNECTOR)
+        server("calc", CONNECTOR)
         self.assertIn("calc", mcp.use()[0])
         listing, err = mcp.use("calc")
         self.assertFalse(err)
@@ -423,11 +400,7 @@ class Mcp(unittest.TestCase):
         self.assertEqual(mcp.use("calc", "boom", {}), ("ValueError: nope", True))
         self.assertTrue(mcp.use("calc", "nope", {})[1])
         self.assertTrue(mcp.use("ghost")[1])
-        # editing a connector restarts it
-        path.write_text(CONNECTOR.replace("a + b", "a * b"))
-        os.utime(path, (1, 1))
-        self.assertEqual(mcp.use("calc", "add", {"a": 2, "b": 3}), ("6", False))
-        self.assertEqual(tools.run("mcp", {"server": "calc", "tool": "add", "args": {"a": 1, "b": 4}}, ctx()), ("4", False))
+        self.assertEqual(tools.run("mcp", {"server": "calc", "tool": "add", "args": {"a": 1, "b": 4}}, ctx()), ("5", False))
         mcp.close_all()
 
     def test_http_server_json_and_sse(self):
