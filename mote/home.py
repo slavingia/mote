@@ -120,10 +120,10 @@ def read(name, cap=None):
 
 def system_prompt(cwd):
     """The soul, and where the agent is. Built once per session and then frozen, so the prompt cache holds. Nothing
-    else is here, and nothing tells the agent to read more: it knows what it is in a line, as a person does, and
-    HARNESS.md is its anatomy, to read when a task turns on it. The last line is a rule that every step may
-    pay for when it is missing: on twelve real tasks the prompt without the harness text cost twice the tokens (#104),
-    and this is the first thing put back. Whether it was the cause is for the next benchmark to say."""
+    else is here: an ask that needs no tool costs these lines, and one that does reads the first part of HARNESS.md,
+    which names the next thing to read. Then two rules, each for a cost measured on twelve real tasks: read the
+    harness before the first tool call, because a line that only names it is not read and the searching costs more
+    than the reading, and ask for little, because every tool result is sent again with each later step."""
     first = (SRC / "mote" / "HARNESS.md").read_text().split("\n## ")[0].count("\n")
     return f"""{read("SOUL.md")}
 
