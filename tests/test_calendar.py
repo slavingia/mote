@@ -324,9 +324,10 @@ class StartingBody(unittest.TestCase):
         self.assertIn("`mote --json`", harness)
         first = harness.split("\n## ")[0]
         prompt = home.system_prompt("/tmp")
-        self.assertIn(f"read the first {first.count(chr(10))} lines of {home.SRC}/mote/HARNESS.md", prompt)
+        self.assertIn(f"{home.SRC}/mote/HARNESS.md says how you work, if you need to know.", prompt)
+        self.assertNotIn("read the first", prompt)  # nothing makes the agent read the file: it is there when a task turns on it
         self.assertEqual(prompt, home.read("SOUL.md") + "\n\n" + "\n".join(prompt.splitlines()[-2:]) + "\n")  # the soul and two lines
-        for subject in ("BODY.md", "skills/", "problems/", "calendar/", "mote recall", "- bash `{cmd, timeout}`", "- read `{path, offset, limit}`",
+        for subject in ("calendar/", "mote recall", "- bash `{cmd, timeout}`", "- read `{path, offset, limit}`",
                         "- edit `{path, old, new}`", "- mcp `{server, tool, args}`", "deletes, overwrites, sends or spends"):
             self.assertIn(subject, first)  # the first part says what there is and how the tools are used
             self.assertNotIn(subject, prompt)

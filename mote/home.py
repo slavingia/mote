@@ -119,14 +119,13 @@ def read(name, cap=None):
 
 
 def system_prompt(cwd):
-    """The soul, and where to read more. Built once per session and then frozen, so the prompt cache holds. Nothing
-    else is here: an ask that needs no tool costs these lines, and one that does reads the first part of HARNESS.md,
-    which names the next thing to read. A session grows from almost nothing to what its task needs."""
-    first = (SRC / "mote" / "HARNESS.md").read_text().split("\n## ")[0].count("\n")
+    """The soul, and where the agent is. Built once per session and then frozen, so the prompt cache holds. Nothing
+    else is here, and nothing tells the agent to read more: it knows what it is in a line, as a person does, and
+    HARNESS.md is its anatomy, to read when a task turns on it. A session grows from this to what its task needs."""
     return f"""{read("SOUL.md")}
 
-You run in mote. Home {HOME} · cwd {cwd} · {date.today().isoformat()}.
-Answer from what you know when that is enough. Before the first tool call of any other task, read the first {first} lines of {SRC}/mote/HARNESS.md: they say how your tools, memory and skills work and what to read next.
+You are a mote. Home {HOME}: BODY.md is your memory, skills/ what you know, problems/ what is not finished. cwd {cwd} · {date.today().isoformat()}.
+{SRC}/mote/HARNESS.md says how you work, if you need to know.
 """
 
 

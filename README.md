@@ -11,7 +11,7 @@ About 2,400 lines of Python in 17 files. No dependencies: only the standard libr
 | Tools the model sees | 4: `bash`, `read`, `edit`, `mcp` |
 | Commands | 13 |
 | Settings in `config.json` | 17 |
-| Fixed part of every request | About 1,100 characters in a new home: the system prompt (500: the soul and two lines) and three tool schemas (600). The `mcp` tool adds 200 when a server is named. That is about 275 tokens at 4 characters each; a real tokenizer counts more, and a provider adds its own text when tools are sent |
+| Fixed part of every request | About 1,000 characters in a new home: the system prompt (430: the soul and two lines) and three tool schemas (600). The `mcp` tool adds 200 when a server is named. That is about 260 tokens at 4 characters each; a real tokenizer counts more, and a provider adds its own text when tools are sent |
 | Tests | 146, with no model call |
 
 Counted on 2026-11-25.
@@ -46,7 +46,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 |---|---|---|
 | Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,400 lines in 17 files |
 | Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
-| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 1,100 characters in a new home, 275 tokens at 4 characters each, and the same with 700 skills and any memory: none of it is sent unasked. Not measured with a real tokenizer since the prompt became two lines; it was 2.6K real tokens on 2026-11-23, when the prompt was ten times as long, and 8.2K with 103 skills listed |
+| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 1,000 characters in a new home, 260 tokens at 4 characters each, and the same with 700 skills and any memory: none of it is sent unasked. Not measured with a real tokenizer since the prompt became two lines; it was 2.6K real tokens on 2026-11-23, when the prompt was ten times as long, and 8.2K with 103 skills listed |
 | Agents | Subagents and delegation | One agent, one conversation |
 | MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
 | Skills | Loaded whole on every use, however large they have grown | One on each subject, as thick as it needs. Never listed in the prompt and never read whole: found with `grep`, read in pieces of at most 8,000 chars |
@@ -183,7 +183,7 @@ agent edits all the time is not the file that says who it is.
 
 A new home starts with an empty body. What every mote knows about itself, such as its own
 commands and how its files work, is not memory: it is in [`mote/HARNESS.md`](mote/HARNESS.md), beside
-the code. The prompt names that file and nothing else. The agent reads its first part before the first tool call, and then the
+the code. The prompt names that file, and nothing makes the agent read it: it knows what it is in a line, as a person does, and reads the
 part a task touches. So this text costs tokens when it is used, not in
 every request. The file changes with the code, and a test fails when a command is missing from it.
 
@@ -606,14 +606,14 @@ A session starts with almost nothing and reads more only when its task needs mor
 
 | Step | What is read | About |
 |---|---|---|
-| Every request | The soul, two lines that name the harness file, and the names of the tools | 1,100 characters |
-| Before the first tool call | The first part of `HARNESS.md`: how the tools, the memory and the skills work | 2,100 characters |
-| When the task touches it | One part of `HARNESS.md`, the top of `BODY.md`, the open problems | Hundreds to thousands |
+| Every request | The soul, two lines that say what it is and name the harness file, and the names of the tools | 1,000 characters |
+| When a task turns on how it works | The first part of `HARNESS.md`, about 2,400 characters, or one part of it | Hundreds |
+| When the task touches it | The top of `BODY.md`, the open problems | Hundreds to thousands |
 | When the task needs depth | The lines around the hits of `mote recall`, or one part of a skill | Thousands |
 
 An ask that the model can answer from what it knows stops at the first row.
 
-- Fixed prefix (prompt plus tools) is about 1,100 characters with a new home, and it does not grow with the number of skills
+- Fixed prefix (prompt plus tools) is about 1,000 characters with a new home, and it does not grow with the number of skills
   or the size of the memory: nothing lists them, and the agent searches. With the list, a home with 734 skills paid 24,910 tokens in every request.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
