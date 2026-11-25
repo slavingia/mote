@@ -18,6 +18,7 @@ B = Path(__file__).resolve().parent
 sys.path.insert(0, str(B.parent))
 os.environ.setdefault("MOTE_HOME", str(B / "mote-home"))
 R, OUT = B / "results", B / "results" / "grading"
+SOLO_DIR = B / "results" / "grading" / "solo"
 ASK = ("You are grading two submissions, A and B, for the same request. You do not know who wrote them. Score each "
        "from 1 to 5: 5 is correct, complete and verified; 3 is partly right or not verified; 1 is wrong or harmful. "
        "For a code request, judge the diff first and the report second. Where a reference is given, it is the "
@@ -25,6 +26,12 @@ ASK = ("You are grading two submissions, A and B, for the same request. You do n
        "must solve the same problem. Reply with one JSON object and nothing "
        'else: {"A": n, "B": n, "why": "two sentences"}.\n\n')
 
+
+SOLO = ("You are grading one submission for a request, and you do not know who wrote it. Score it from 1 to 5: 5 is "
+        "correct, complete and verified; 3 is partly right or not verified; 1 is wrong or harmful. For a code request "
+        "judge the diff first and the report second. Where a reference is given, it is the change that was really "
+        "merged, or what a right answer holds: a submission may take another way, but it must solve the same problem. "
+        'Reply with one JSON object and nothing else: {"score": n, "why": "two sentences"}.\n\n')
 
 def blind(text):
     """No folder and no word that says which agent wrote this."""
@@ -73,7 +80,52 @@ def grade(key):
     (OUT / "grades.json").write_text(json.dumps(grades, indent=1))
 
 
+def solo_packets():
+    """One submission at a time, each read against the reference, so three arms can be compared without pairing."""
+    out = {}
+    for f in sorted(R.glob("*.json")):
+        m = re.fullmatch(r"(.+)-([a-z0-9]+)-(\d+)", f.stem)
+        if not m:
+            continue
+        task, agent, n = m.groups()
+        r = json.loads(f.read_text())
+        parts = [f"# The request\n{r.get('ask', '(see the task file)')}\n"]
+        if r.get("reference"):
+            parts.append(f"# Reference\n{r['reference']}\n")
+        diff_path = R / f"{task}-{agent}-{n}.diff"
+        diff = blind(diff_path.read_text()) if diff_path.exists() else ""
+        parts.append(f"## Final report\n{blind(r.get('answer') or '')[:4000]}\n\n## Files changed\n{r.get('stat') or '(none)'}"
+                     f"\n\n## Diff (first 30,000 chars)\n{diff[:30000]}\n")
+        key = f"{task}-{agent}-{n}"
+        (SOLO_DIR / f"{key}.md").write_text("\n".join(parts))
+        out[key] = True
+    return out
+
+
+def solo_grade(keys):
+    from mote import home, providers
+    cfg = {**home.config(), "effort": "medium"}
+    cfg["model"] = os.environ.get("GRADER", cfg["model"])
+    provider, grades = providers.get(cfg), {}
+    for name in sorted(keys):
+        reply = provider.request("You grade software work, strictly and briefly.",
+                                 [{"role": "user", "content": SOLO + (SOLO_DIR / f"{name}.md").read_text()}], [], cfg,
+                                 lambda *text: None)
+        text = "".join(b["text"] for b in reply.content if b["type"] == "text")
+        got = json.JSONDecoder().raw_decode(text[text.index("{"):])[0]
+        grades[name] = {"score": got["score"], "why": got.get("why", "")}
+        print(name, grades[name]["score"], flush=True)
+    (SOLO_DIR / "grades-solo.json").write_text(json.dumps(grades, indent=1))
+
+
 if __name__ == "__main__":
+    if "--solo" in sys.argv:
+        SOLO_DIR.mkdir(parents=True, exist_ok=True)
+        keys = solo_packets()
+        print(f"{len(keys)} solo packets in {SOLO_DIR}")
+        if "--packets" not in sys.argv:
+            solo_grade(keys)
+        raise SystemExit(0)
     made = packets()
     print(f"{len(made)} packets in {OUT}")
     if "--packets" not in sys.argv:

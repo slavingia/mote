@@ -222,12 +222,13 @@ def run(name, task, agent, n, files):
     res = dict(task=name, agent=agent, run=n, ask=task["ask"], effort=effort or "default", model=model or "default",
                reference=reference(task, work, sha), seconds=round(seconds), exit=code,
                usage=usage, answer=answer, base=sha, commits=commits, stat=stat)
-    stem = B / "results" / f"{name}-{agent}-{n}"
+    label = os.environ.get("LABEL") or agent  # the same harness on another model says so in the file name
+    stem = B / "results" / f"{name}-{label}-{n}"
     stem.with_suffix(".json").write_text(json.dumps(res, indent=1))
     stem.with_suffix(".diff").write_text(diff)
     stem.with_suffix(".log").write_text(stdout[-20000:] + "\n=====STDERR=====\n" + stderr[-20000:])
     sent = sum(usage.get(k, 0) for k in ("in", "read", "write"))
-    print(f"{time.strftime('%H:%M:%S')} {name:8} {agent:6} run {n} {seconds:5.0f}s exit={code} "
+    print(f"{time.strftime('%H:%M:%S')} {name:8} {label:8} run {n} {seconds:5.0f}s exit={code} "
           f"requests={usage.get('requests')} sent={sent}", flush=True)
 
 
