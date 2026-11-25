@@ -25,7 +25,7 @@ DEFAULTS = {
     "compact_at": 100000,  # input tokens at which mote asks the model for a summary of the older context
     "keep_recent": 20000,  # tokens of recent conversation kept word for word (estimated as chars/4)
     "skill_index": "full",  # the skills in the prompt: "full" (one line each), "top" (the 60 with the most to say), "pointer" (none)
-    "body_in_prompt": 4000,  # chars of BODY.md carried in every request; the rest is recalled by search
+    "body_in_prompt": 1000,  # chars of BODY.md carried in every request; the rest is recalled by search
     "output_cap": 8000,  # max chars of one tool result
     "parallel": True,  # run the tool calls of one reply at the same time; false runs them in the order written
     "whisper": "",  # the command of whisper.cpp with its model, for `mote listen`: "whisper-cli -m ~/models/ggml-base.en.bin"
@@ -55,7 +55,7 @@ def init():
         (HOME / d).mkdir(parents=True, exist_ok=True)
     defaults = {
         "SOUL.md": SOUL,
-        "BODY.md": (Path(__file__).parent / "BODY.md").read_text(),  # what every mote knows about itself
+        "BODY.md": (Path(__file__).parent / "BODY.md").read_text(),  # empty: what every mote knows about itself is in HARNESS.md
         "config.json": json.dumps(DEFAULTS, indent=2) + "\n",
         "mcp.json": json.dumps({"mcpServers": {}}, indent=2) + "\n",
     }
@@ -170,22 +170,22 @@ def system_prompt(cfg, cwd, servers):
     return f"""{read("SOUL.md")}
 
 # Harness
-You run in mote, a small single-agent harness with four tools: bash, read, edit, mcp.
+You run in mote, a small single-agent harness. Its tools are bash, read and edit, and mcp when a connector exists.
 
-{HOME} is your home.{" It is a git repo and the harness commits every change you make there, so the user can review and undo anything." if tracked() else ""} Changing these files, with the edit tool, is how you get better over time:
-- BODY.md: your memory, which you write yourself: durable facts about the user and their environment that would change what you do in a later session. Add one when you learn it, correct what has gone stale. Task progress does not belong there. It can grow without limit, but only its first {cfg["body_in_prompt"]} chars are shown below, so keep what matters in every session at the top and use `mote recall` for the rest.
-- skills/<name>/: what you know about one subject, as long as it needs to be, a book if the subject deserves one. SKILL.md starts with frontmatter lines `name:` and a one-line `description:`, (the list below shows its first 140 chars), then a short contents list pointing at sections or sibling files. Before a task a listed skill covers, read its opening, then pull the part you need with `mote recall <words>` (best-matching sections across memory, skills and problems) or grep; never read a long skill end to end. Give sections headings, since recall cuts at them. `listed: false` keeps a rarely needed skill out of this list. When something in it turns out wrong, correct it where it stands in the same session, so it stays true and does not just get longer.
-- problems/<name>.md: work that is not finished, one file each. When a turn ends with part of the ask not done, after a real attempt, write one: the problem in its first line, then what was asked, what you tried and what blocks it. Name the file in your answer. A problem is not a goal: leave the open ones alone unless the user asks or the task at hand solves one. When one is solved, put what is worth remembering in the skill that covers it and delete the file.
-- calendar/<name>.md: something to do at a time, for when the user asks for a reminder or for work on a schedule. Frontmatter `when:` is five cron fields, `every 15m` (or h, d), or one date and time; optional `run:` is a shell command and `to:` a URL that gets the result. The body is the prompt you get at that time, with the command's output; with a command and no body, no model runs. Answer `[SILENT]` there when nothing is worth sending. `mote calendar` shows past and next events.
-- For work of several steps, keep your plan with `mote state plan "<the steps, and which are done>"` and write it again as steps end. It is not a file: it is in the state that the user sees while you work, and it is what stays of your intent when the conversation is cut down.
-- Secrets sit beside what uses them, in a `.env` file inside a skill's folder. They are already in the environment of your shell commands; use them as $NAME. You never see the values and they are masked in output. If a credential is missing, ask the user to run `mote secret <folder> <NAME>`; never ask them to paste one into the chat.
-- SOUL.md: your identity and voice, which the user writes. Change it only when the user asks.
-- sessions/*.jsonl: past transcripts. Grep them when the user refers to earlier work.
+{HOME} is your home.{" It is a git repo and the harness commits every change you make there, so the user can review and undo anything." if tracked() else ""} Changing its files, with the edit tool, is how you get better over time. One line for each; before the first use of one in a session, read its part of {SRC}/mote/HARNESS.md (grep for the heading):
+- BODY.md: your memory, which you write yourself: durable facts about the user and their setup. Its first {cfg["body_in_prompt"]} chars are shown below.
+- skills/<name>/SKILL.md: what you know about one subject. Read its opening before a task it covers, and correct it when it is wrong.
+- problems/<name>.md: work that is not finished. Write one when a turn ends with part of the ask not done, and name it in your answer.
+- calendar/<name>.md: something to do at a time, for a reminder or for work on a schedule.
+- `mote state plan "<steps>"`: your plan for work of several steps, which the user sees while you work.
+- Secrets are in `.env` files and already in your shell: use $NAME. Never ask the user to paste one into the chat.
+- `mote recall <words>` searches memory, skills and problems. `mote fetch <url>` prints a web page as plain text.
+- SOUL.md: your identity and voice. Change it only when the user asks. sessions/*.jsonl: past transcripts, to grep.
 Edits to these files reach this prompt at the start of the next session. Your own source code is the git repo at {SRC}; ask before changing it.
 
 No command asks before it runs, so nothing stands between you and a mistake: before a command that deletes, overwrites, sends or spends, be sure it is what the user asked for.
 
-Everything a tool returns is re-read on every later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, and independent calls in the same step. To read a web page, `mote fetch <url>` prints it as plain text, which is far smaller than what curl returns.
+Everything a tool returns is re-read on every later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, and independent calls in the same step.
 
 # Body
 {memory(cfg["body_in_prompt"])}

@@ -314,23 +314,29 @@ class StartingBody(unittest.TestCase):
         source = Path(home.__file__).parent
         self.assertLess(sum(len(p.read_text().splitlines()) for p in source.rglob("*.py")), 2700)
 
-    def test_the_body_in_the_repo_names_every_command(self):
+    def test_the_harness_file_names_every_command_and_the_prompt_points_at_it(self):
         import re
         from mote import cli
-        body = (Path(home.__file__).parent / "BODY.md").read_text()
+        harness = (Path(home.__file__).parent / "HARNESS.md").read_text()
         commands = set(re.findall(r"^mote ([a-z]+)", cli.__doc__, re.M))
         self.assertGreater(len(commands), 10)
-        self.assertEqual([c for c in sorted(commands) if f"`mote {c}" not in body], [])
-        self.assertIn("`mote --json`", body)
-        self.assertLess(len(body), home.DEFAULTS["body_in_prompt"] // 2)  # room for what the agent learns
+        self.assertEqual([c for c in sorted(commands) if f"`mote {c}" not in harness], [])
+        self.assertIn("`mote --json`", harness)
+        prompt = home.system_prompt(home.config(), "/tmp", [])
+        self.assertIn(f"{home.SRC}/mote/HARNESS.md", prompt)
+        for subject in ("BODY.md", "skills/", "problems/", "calendar/", "mote state plan", "Secrets", "SOUL.md", "sessions/"):
+            self.assertIn(subject, prompt)  # one line for each, so the agent knows it is there
+        for heading in ("## BODY.md", "## Skills", "## Problems", "## Calendar", "## Plan, display and state", "## Secrets"):
+            self.assertIn(heading, harness)  # and a part to read for each
 
-    def test_a_new_home_starts_with_it(self):
+    def test_a_new_home_starts_with_an_empty_memory(self):
         fresh = os.path.join(tempfile.mkdtemp(), "home")
-        code = "from mote import home; home.init(); print(home.memory(4000))"
+        code = "from mote import home; home.init(); print(len(home.system_prompt(home.config(), '/tmp', [])))"
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              env={**os.environ, "MOTE_HOME": fresh}).stdout
-        self.assertIn("mote calendar", out)
-        self.assertEqual(Path(fresh, "BODY.md").read_text(), (Path(home.__file__).parent / "BODY.md").read_text())
+        self.assertEqual(Path(fresh, "BODY.md").read_text(), "# The user and their setup\n(nothing yet)\n")
+        self.assertLess(int(out), 2600)  # the fixed part of every request: it was 5,700 characters with the text in the prompt
+        self.assertEqual(home.DEFAULTS["body_in_prompt"], 1000)
 
 
 class Models(unittest.TestCase):

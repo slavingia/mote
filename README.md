@@ -11,7 +11,7 @@ About 2,400 lines of Python in 17 files. No dependencies: only the standard libr
 | Tools the model sees | 4: `bash`, `read`, `edit`, `mcp` |
 | Commands | 13 |
 | Settings in `config.json` | 17 |
-| Fixed part of every request | About 7,100 characters in a new home: the system prompt (5,700) and the four tool schemas (1,400). That is about 1,800 tokens at 4 characters each; a real tokenizer counts about a third more |
+| Fixed part of every request | About 3,600 characters in a new home: the system prompt (2,200) and the four tool schemas (1,400). That is about 900 tokens at 4 characters each; a real tokenizer counts more |
 | Tests | 146, with no model call |
 
 Counted on 2026-11-25.
@@ -46,7 +46,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 |---|---|---|
 | Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,400 lines in 17 files |
 | Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
-| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 2.4K tokens; about 8K with 103 skills listed (measured as 2.6K and 8.2K on 2026-11-23, before the prompt lost 8%) |
+| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 3,600 characters in a new home, 900 tokens at 4 characters each. It was measured as 2.6K real tokens on 2026-11-23, when the prompt was twice as long, and 8.2K with 103 skills listed; `skill_index` takes the list out |
 | Agents | Subagents and delegation | One agent, one conversation |
 | MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
 | Skills | Loaded whole on every use, however large they have grown | Any length, read in pieces: at most 8,000 chars per read, with `mote recall` to find the section |
@@ -79,8 +79,8 @@ Hermes (issue #81), not from a reading of the Hermes code.
 ## Benchmark against Hermes
 
 These numbers are from the mote of 2026-11-23 (commit `e891be5`) and have not been run again.
-Since then mote changed much: the fixed prefix grew from 1.7K to about 2.4K tokens (problems,
-`mote fetch`, parallel calls, the calendar, the starting body, the state), its own summary became the
+Since then mote changed much: most of the text about the harness left the prompt for a file that the
+agent reads when it needs it, its own summary became the
 only compaction, and the turn of reflection after a long turn is gone, which is one model call less
 after most turns. So mote today would not give these numbers. To run it yourself, on real Gumroad tasks that
 anyone can clone, see [benchmarks/](benchmarks/README.md): it has the commands, and a prompt that
@@ -151,7 +151,7 @@ Flags: `-m model`, `-e effort`, `--session <id>`. In chat: `/new /cost /exit`.
 
 ```
 SOUL.md                 who it is and how it talks
-BODY.md                 its memory: durable facts, any length; the top 4,000 chars ride in every request
+BODY.md                 its memory: durable facts, any length; the top 1,000 chars ride in every request
 skills/<name>/          what it knows about one subject, any length; SKILL.md is the way in
 skills/<name>/.env      the secrets for that subject (never in git, never shown to the model)
 problems/<name>.md      work it could not finish, one file each
@@ -173,17 +173,18 @@ They are two files because two different writers own them.
 | What it holds | Who the agent is and how it talks | The agent's memory: what it has learned about you and your setup |
 | Who writes it | You, with the agent. It changes the file only when you ask | The agent, by itself, whenever it learns a fact or finds one that is stale |
 | How often it changes | Almost never | All the time |
-| How much is in the prompt | All of it, so keep it short | The first 4,000 chars (`body_in_prompt`); `mote recall` finds the rest |
+| How much is in the prompt | All of it, so keep it short | The first 1,000 chars (`body_in_prompt`); `mote recall` finds the rest |
 | Example | "Be direct. No emoji. Answer in English." | "The user deploys with `make ship`. Staging is on Fly." |
 
 The reason for the split: after a long turn the agent looks back and rewrites its body. With
 one file, that step could rewrite the agent's voice by accident. With two, the file that the
 agent edits all the time is not the file that says who it is.
 
-A new home does not start with an empty body. It gets a copy of [`mote/BODY.md`](mote/BODY.md)
-from this repo: what every mote knows about itself, such as its own commands. That file changes
-with the code, and a test fails when a command is missing from it. From the first turn on, the
-copy in the home belongs to the agent.
+A new home starts with an empty body. What every mote knows about itself, such as its own
+commands and how its files work, is not memory: it is in [`mote/HARNESS.md`](mote/HARNESS.md), beside
+the code. The prompt has one line for each subject and names that file, and the agent reads the
+part it needs the first time a task touches it. So this text costs tokens when it is used, not in
+every request. The file changes with the code, and a test fails when a command is missing from it.
 
 A rule of thumb: if you would be surprised that the agent changed it by itself, it belongs in
 `SOUL.md`. This is an instruction to the agent and not a lock: nothing stops an edit.
@@ -529,8 +530,8 @@ no protocol.
 
 ## Where the tokens go
 
-- Fixed prefix (prompt plus tools) is about 2.4K tokens with a new home; about 400 of them are the starting `BODY.md`. Each listed skill adds its
-  name and up to 140 chars of its description, about 55 tokens at most.
+- Fixed prefix (prompt plus tools) is about 3,600 characters with a new home. With `skill_index` at `full`, each listed skill adds its
+  name and up to 140 chars of its description, about 55 tokens at most; `pointer` adds one line for all of them.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
 - Long tool output is cut in the middle; the full text goes to a file the agent can grep.
