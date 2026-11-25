@@ -13,7 +13,7 @@ the changes as merge patches (RFC 7396: a value replaces, null removes, a key th
     seen        the `client` that the model was last told of, with a prompt; equal to `client` when it knows all of it
     user        who the session is with, when it came through `mote serve` with a `user`; `asked` is when they last wrote.
                 `users` is who wrote in it and when each last did, when messages come with a `name`: a session of several
-    usage, context, problems, model, session, at (the time of the last change)
+    usage, context, model, session, at (the time of the last change)
 
 Names and values are those of the Agent Client Protocol where it has them: the states, the kinds
 (read, edit, delete, move, search, execute, fetch, other) and the statuses (in_progress, completed, failed)."""

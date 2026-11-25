@@ -21,7 +21,7 @@ mote profile [n]             where the tokens went, by part of the request, from
 
 mote git        put the home under git: from then on every turn is one commit, to read or revert with git
 mote mcp [server [tool [json-args]]]   list or call connectors without spending tokens
-mote recall <words>          the lines of memory, skills and problems that best match
+mote recall <words>          the lines that best match, in the Markdown of the home: memory, skills and what else it keeps
 mote fetch <url>             a web page as plain text
 mote see <url> [file.png]    a web page as a picture, made by the Chrome on this machine
 mote listen <file|url>       the words in a sound or a video, by the whisper.cpp on this machine
@@ -150,20 +150,9 @@ def manage(cmd, rest):
     return 0
 
 
-LEARN = ("Before moving on, look back over the work above. If you worked out a procedure you would want next time, hit "
-         "a dead end worth avoiding, or were corrected, put it in the skill of its subject, and put any durable fact "
-         "about me or my setup in BODY.md. Correct text where it stands instead of adding to the end. The bar is "
-         "high: keep only what would change how you act in a different session, and most turns leave nothing. Reply "
-         "with one line saying what you changed, or `nothing to keep`.")
-
-
 def run_turn(agent, text, images=()):
     try:
         used = agent.turn(text, images=images)
-        after = agent.cfg["learn_after"]
-        if after and agent.calls >= after:  # the agent gets better by this: only after real work, and not shown
-            agent.note("  reflecting")
-            used.update(agent.turn(LEARN, aside=True))
         agent.note(f"  {agent.report(used)} · {agent.timing()}")
         return 0
     except (KeyboardInterrupt, EOFError):
@@ -183,7 +172,7 @@ def stream(agent, lines=None, out=None):
     """--json: one chat for a client. Each line on stdin is {"type": "prompt", "text": ...}, {"type": "stop"} or
     {"type": "state", "patch": {"client": ...}} (what the client sets in the state);
     each line on stdout is one event: a piece of text, a note, or a patch of the state. Nothing ever waits for an answer,
-    and a turn is over when the state is "idle": its patch has why it stopped, the usage and the open problems."""
+    and a turn is over when the state is "idle": its patch has why it stopped and the usage."""
     out = out or (lambda event: print(json.dumps(event), flush=True))
     prompts, busy = queue.Queue(), threading.Event()
 

@@ -115,7 +115,8 @@ class Replay(unittest.TestCase):
         self.assertIn({"type": "text", "text": "on it"}, first)
         steps = [c for e in first if e["type"] == "state" for c in (e["patch"].get("tool_calls") or {}).values()]
         self.assertEqual([(c.get("title"), c["status"]) for c in steps], [("touch never.txt", "in_progress"), (None, "completed")])
-        self.assertEqual((ends[0]["stop"], ends[0]["problems"]), ("end_turn", sorted(p.name for p in (home.HOME / "problems").glob("*.md"))))
+        self.assertEqual(ends[0]["stop"], "end_turn")
+        self.assertNotIn("problems", ends[0])  # what is not finished is the home's own matter, not a key of the state
         self.assertIn({"type": "error", "message": "expected a JSON line with type prompt, stop or state"}, events)
         self.assertEqual(ends[-1]["usage"]["in"], 30)
         self.assertTrue(Path(self.cwd, "never.txt").exists())

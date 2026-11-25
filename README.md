@@ -7,12 +7,12 @@ About 2,400 lines of Python in 17 files. No dependencies: only the standard libr
 
 | | |
 |---|---|
-| Code | 2,557 lines of Python (a test fails past 2,700) |
+| Code | 2,530 lines of Python (a test fails past 2,700) |
 | Tools the model sees | 4: `bash`, `read`, `edit`, `mcp` |
 | Commands | 15 |
 | Settings in `config.json` | 18 |
-| Fixed part of every request | About 3,800 characters in a new home: the system prompt (2,750) and three tool schemas (1,100). The `mcp` tool adds 300 when a server is named. That is about 950 tokens at 4 characters each; a real tokenizer counts more, and a provider adds its own text when tools are sent. On a real home, with 4,000 characters of memory in the prompt, the smallest ask was 3,791 tokens (#104) |
-| Tests | 150, with no model call |
+| Fixed part of every request | About 3,800 characters in a new home: the system prompt (2,700) and three tool schemas (1,100). The `mcp` tool adds 300 when a server is named. That is about 950 tokens at 4 characters each; a real tokenizer counts more, and a provider adds its own text when tools are sent. On a real home, with 4,000 characters of memory in the prompt, the smallest ask was 3,791 tokens (#104) |
+| Tests | 152, with no model call |
 
 Counted on 2026-11-25.
 
@@ -56,7 +56,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 | Secrets | `.env` and external vaults | A `.env` beside the skill that uses it; values never shown to the model |
 | Context growth | Its own compressor with a helper model | Its own summary, asked for on the cached conversation |
 | Models | Many providers | Claude through the Anthropic API or Vertex, or any server with the OpenAI chat completions API |
-| Unfinished work | Kanban | A `problems/` folder: one file for each thing it could not finish |
+| Unfinished work | Kanban | One file for each thing it could not finish, in `problems/`. That is a line of the prompt and not code, so a home can keep it as issues or in another way |
 | Work at a time | A cron tool, with a scheduler that is always up | A calendar: one file for each event. `mote calendar run` runs what is due and exits |
 | Clients | A gateway for many platforms | `mote --json`: prompts in and events out, as JSON lines. `mote serve`: the OpenAI chat completions API, with the agent behind it |
 | What a client sees of the work | One draft of text, edited in place as the answer grows, with lines of tool progress | A state object, read whole at any time: each step with its kind and its times, the newest thought, a plan |
@@ -142,7 +142,7 @@ mote fetch <url>          a web page as plain text (standard library only)
 mote see <url> [file]     a web page as a picture, made by the Chrome on the machine
 mote listen <file|url>    the words in a sound or a video, by the whisper.cpp on the machine
 mote watch <file|url> [n] a video as n pictures and the words of its sound, by ffmpeg
-mote recall <words>       the lines around the best matches in memory, skills and problems
+mote recall <words>       the lines around the best matches in the Markdown of the home: memory, skills, problems
 mote secret [folder NAME] list secrets by folder, or store one without the model seeing it
 mote mcp [server [tool [json]]]   list or call connectors without the model
 ```
@@ -156,7 +156,7 @@ SOUL.md                 who it is and how it talks
 BODY.md                 its memory: durable facts, any length; the top 4,000 chars ride in every request
 skills/<name>/          what it knows about one subject, any length; SKILL.md is the way in
 skills/<name>/.env      the secrets for that subject (never in git, never shown to the model)
-problems/<name>.md      work it could not finish, one file each
+problems/<name>.md      work it could not finish, one file each; the agent makes the folder with the first
 calendar/<name>.md      what it does at a time, one file each
 mcp.json                the MCP servers it can call (same shape as Claude Desktop's file)
 connectors/<name>.env   the secrets of one of those servers
@@ -187,6 +187,12 @@ work, is not memory: it is in [`mote/HARNESS.md`](mote/HARNESS.md), beside the c
 about mote and not about the person. The prompt has one line for each subject and names that file, and the agent reads
 the part it needs the first time a task touches it. So this text costs tokens when it is used, not in every request.
 The file changes with the code, and a test fails when a command is missing from it.
+
+The prompt is a file too: [`mote/PROMPT.md`](mote/PROMPT.md), after `SOUL.md`. The code puts into it what only it
+knows (the paths, the top of the memory, the count of the skills, the connectors, the folder and the day) and has no
+sentence of its own. So the whole system is two texts with pointers, the soul and the harness, and the code is a
+loop that knows no memory, skill or problem by what it is for. A line of the prompt can be read, changed and run on
+whole tasks without a change of code.
 
 A rule of thumb: if you would be surprised that the agent changed it by itself, it belongs in
 `SOUL.md`. This is an instruction to the agent and not a lock: nothing stops an edit.
@@ -254,17 +260,20 @@ An event can run any command, so whoever may write a file in `calendar/` can do 
 Skills are the mechanism. The agent searches them with `grep` and `mote recall`, reads the part it needs
 before the task and fixes it when it turns out wrong.
 
-After a turn with `learn_after` tool calls or more (8; 0 is never), the harness asks for one more turn, the
+After the answer of a turn with `learn_after` tool calls or more (8; 0 is never), the harness asks once more, the
 reflection: the agent looks back over the work and puts what it would want next time in the skill of its subject, and
 durable facts about you in `BODY.md`, or answers `nothing to keep`. It is not shown: your answer is the one from before
-it, and a client sees the state go to `running` once more. It is not free: it is at least one more request with the
-whole conversation in it, and more when it writes. What it costs on real tasks, and whether what it writes is worth
-that, is not measured yet.
+it. It is inside the same turn: the answer is in `messages` of the state before it starts, its steps are in
+`tool_calls` like the others, and the state goes to `idle` once, after it. So a client that closes or kills at `idle`
+ends nothing early, and a stop during the reflection ends the reflection and not the turn. There is none after an
+answer that was cut off or refused. It is not free: it is at least one more request with the whole conversation in
+it, and more when it writes. What it costs on real tasks, and whether what it writes is worth that, is not measured
+yet.
 
 Knowledge has no size limit. A skill can be 500,000 characters. What is limited is how much is
 recalled at once: any single read returns at most 8,000 chars and says how much more
 there is, and the agent fetches the part it needs with `mote recall <words>`. Recall
-greps memory, skills and problems, and returns the few lines around the best matches,
+greps the Markdown of the home (memory, skills, problems, and any folder the home keeps beside them), and returns the few lines around the best matches,
 never a file whole. With a part of a file comes the head of that file, the text before
 its first empty line, so the part says what it is a part of. It is plain word matching:
 no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `BODY.md` is always in mind, the rest
@@ -308,7 +317,7 @@ out  {"type": "state", "patch": {...}}     what changed in the state of the sess
 
 Nothing waits for an answer. Each thing is sent once: what the agent does is in the state and has no
 event of its own. A turn is over when a `state` patch says `"state": "idle"`. That patch has `stop`
-(why it stopped), `usage`, `context` and `problems`, so the client can show the open problems. The
+(why it stopped), `usage` and `context`. The
 output of a tool is not sent: it is in the transcript, `sessions/<id>.jsonl`.
 
 `mote serve [[host:]port]` puts the agent behind an API that it uses itself. It answers
@@ -437,8 +446,8 @@ It reads the object, at any time, and draws it.
 ```
 
 - `state` is `running` or `idle`. A turn is over when it is `idle`: `stop` says why (`end_turn`,
-  `cancelled`, `error`, `refusal`, `max_tokens`), the newest message is the answer, and `usage`,
-  `context` and `problems` are there. There is no other "finished" event.
+  `cancelled`, `error`, `refusal`, `max_tokens`), the newest message is the answer, and `usage`
+  and `context` are there. There is no other "finished" event.
 - `tool_calls` is the body language: for each call of this turn a `kind` (`read`, `edit`, `delete`,
   `move`, `search`, `execute`, `fetch`, `other`), a `title` of one line, a `status` (`in_progress`,
   `completed`, `failed`, `cancelled`) and its times. No output of a tool is in the state.
@@ -538,10 +547,19 @@ Not in mote, and in some of these: a state of the agent as one word beside `runn
 
 Skills hold what was solved. `problems/` holds what was not. When a turn ends with part of
 the ask not done (a missing credential, a dead end),
-the agent writes one file there and names it in its answer, so the work is not forgotten.
-The open problems are not in the prompt: the agent lists them when an ask may be about one, and `mote recall` searches them. A problem
+the agent writes one file there and names it in its answer, so the work is not forgotten. A problem
 is not a goal: the agent leaves it alone until you ask, or until a task solves it. Then it
 moves what it learned into a skill and deletes the file. With `mote git`, the log shows both steps.
+
+This is one line of the prompt and a part of `HARNESS.md`, and nothing in the code:
+
+- The code makes no such folder, lists no problems in the prompt and keeps none in the state. A list in the prompt
+  grows with the home and is paid for in every request; the agent looks (`ls -t problems`, `mote recall`) when an ask
+  may be about one.
+- So the frame is the home's to choose. A line in `SOUL.md` or in the memory that says "work that is not finished is
+  an issue in our tracker" is enough, and `mote recall` searches a folder such as `issues/` like any other.
+- A client that showed `problems` from the state has to stop: the key is gone. What the person should see, the agent
+  puts in `display`.
 
 ## Secrets
 
@@ -631,7 +649,7 @@ each, the tokens sent in all requests, and the answers graded by a model from 1 
 - The grades went the other way, by less than is sure: one point on one task is noise, and the means differ by half a
   point. More steps may also be more checking.
 - mote as it is now has not been run on these tasks. It has the prompt of the first row without the line that named
-  the skills, and it has the reflection.
+  the skills and without the list of open problems that the prompt then had, and it has the reflection.
 
 What else keeps the tokens down:
 
