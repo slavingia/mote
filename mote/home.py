@@ -1,6 +1,7 @@
 """The agent's home: a folder holding its soul, body (its memory), skills, calendar and connectors. `mote git` puts it under git."""
 import json
 import os
+import platform
 import subprocess
 import time
 from datetime import date
@@ -23,6 +24,7 @@ DEFAULTS = {
     "max_tokens": 32000,
     "compact_at": 100000,  # input tokens at which mote asks the model for a summary of the older context
     "keep_recent": 20000,  # tokens of recent conversation kept word for word (estimated as chars/4)
+    "body_in_prompt": 4000,  # chars of BODY.md carried in every request; the rest is recalled by search
     "output_cap": 8000,  # max chars of one tool result
     "parallel": True,  # run the tool calls of one reply at the same time; false runs them in the order written
     "whisper": "",  # the command of whisper.cpp with its model, for `mote listen`: "whisper-cli -m ~/models/ggml-base.en.bin"
@@ -110,6 +112,22 @@ def choose(cfg, model):
     return {**cfg, "model": model, **cfg["models"][model]}
 
 
+LINE = 140  # chars of a problem's first line that the prompt shows
+PROBLEMS = 20  # open problems named in the prompt; recall finds the rest
+
+
+def problems():
+    """One line per open problem: the file and its first line. The newest come first."""
+    paths = sorted((HOME / "problems").glob("*.md"), key=lambda p: (-p.stat().st_mtime, p.name))
+    lines = []
+    for path in paths[:PROBLEMS]:
+        first = next((s for s in path.read_text(errors="replace").splitlines() if s.strip("# \t")), "")
+        lines.append(f"- {path.name}: {first.strip('# \t')[:LINE]}")
+    if len(paths) > PROBLEMS:
+        lines.append(f"({len(paths) - PROBLEMS} older ones not listed; `ls {HOME}/problems`)")
+    return "\n".join(lines) or "(none)"
+
+
 def read(name, cap=None):
     try:
         text = (HOME / name).read_text(errors="replace").strip()
@@ -118,18 +136,56 @@ def read(name, cap=None):
     return text[:cap] if cap else text
 
 
-def system_prompt(cwd):
-    """The soul, and where the agent is. Built once per session and then frozen, so the prompt cache holds. Nothing
-    else is here: an ask that needs no tool costs these lines, and one that does reads the first part of HARNESS.md,
-    which names the next thing to read. Then two rules, each for a cost measured on twelve real tasks: read the
-    harness before the first tool call, because a line that only names it is not read and the searching costs more
-    than the reading, and ask for little, because every tool result is sent again with each later step."""
-    first = (SRC / "mote" / "HARNESS.md").read_text().split("\n## ")[0].count("\n")
+def memory(shown):
+    text = read("BODY.md")
+    if len(text) <= shown:
+        return text or "(empty)"
+    return f"{text[:shown]}\n[{len(text) - shown} more chars in BODY.md; `mote recall <words>` when something might be there]"
+
+
+def system_prompt(cfg, cwd, servers):
+    """Built once per session and then frozen, so the prompt cache holds.
+
+    It is not as short as it can be made, and that was measured (#104). A prompt of the soul and two lines made the
+    smallest ask cost a quarter (989 tokens for 3,791), and twelve real tasks together cost twice (5.88M tokens for
+    2.87M): the steps of the long tasks grew by a half and their results by a third, and a step sends all before it
+    again. So what is here is what keeps the steps few and their results small. A line leaves when a benchmark of
+    whole tasks says that it costs nothing to take it out, and not before."""
+    skills = sum("SKILL.md" in files for _, _, files in os.walk(HOME / "skills"))
     return f"""{read("SOUL.md")}
 
-You are a mote. Home {HOME}: BODY.md is your memory, skills/ what you know, problems/ what is not finished. cwd {cwd} · {date.today().isoformat()}.
-Answer from what you know when that is enough. Before the first tool call of any other task, read the first {first} lines of {SRC}/mote/HARNESS.md: they say how your tools, memory and skills work and what to read next.
-Every result of a tool is sent again with each later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, calls that do not depend on each other in the same step.
+# Harness
+You run in mote, a small single-agent harness. Its tools are bash, read and edit, and mcp when a connector exists.
+
+{HOME} is your home.{" It is a git repo and the harness commits every change you make there, so the user can review and undo anything." if tracked() else ""} Changing its files, with the edit tool, is how you get better over time. One line for each; each has a part in {SRC}/mote/HARNESS.md, to read before its first use in a session:
+- BODY.md: your memory, which you write yourself: durable facts about the user and their setup. Its first {cfg["body_in_prompt"]} chars are shown below.
+- skills/<name>/SKILL.md: all you know of one subject, as thick as the subject is: 100,000 to 500,000 characters (a page is 1,000) is right, and 500,000 is the most. What you learn goes into the skill of its subject, under a heading. Start a new skill only for a new subject, never many thin ones.
+- problems/<name>.md: work that is not finished. Write one when a turn ends with part of the ask not done, and name it in your answer.
+- calendar/<name>.md: something to do at a time, for a reminder or for work on a schedule.
+- `mote state plan "<steps>"`: your plan for work of several steps, which the user sees while you work.
+- Secrets are in `.env` files and already in your shell: use $NAME. Never ask the user to paste one into the chat.
+- `mote recall <words>` searches memory, skills and problems. `mote fetch <url>` prints a web page as plain text.
+- SOUL.md: your identity and voice. Change it only when the user asks. sessions/*.jsonl: past transcripts, to grep.
+Edits to these files reach this prompt at the start of the next session. Your own source code is the git repo at {SRC}; ask before changing it.
+
+No command asks before it runs, so nothing stands between you and a mistake: before a command that deletes, overwrites, sends or spends, be sure it is what the user asked for.
+
+Everything a tool returns is re-read on every later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, and independent calls in the same step.
+
+# Body
+{memory(cfg["body_in_prompt"])}
+
+# Skills
+You have {skills} skills in skills/. They are not listed here and you do not list them: you search. `mote recall <words>` greps memory, skills and problems at once and gives the lines around the best hits, each with its file and line, and `grep -rn <word> skills/<name>` gives more of one skill. Read the part you need with the read tool, never a skill whole. Before a task, search for its subject first.
+
+# Open problems
+{problems()}
+
+# Connectors
+{", ".join(servers) or "(none)"}
+
+# Environment
+cwd {cwd} · {platform.system()} {platform.machine()} · {date.today().isoformat()}
 """
 
 
