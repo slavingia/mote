@@ -14,6 +14,8 @@ mote state plan <text>       (for the agent) keep a plan for this session; `disp
 mote usage [days]            what was used, counted from the sessions: turns, model calls, tokens, and how often
                              each tool, each mote command and each MCP server (all time, or the last days)
 
+mote profile [n]             where the tokens went, by part of the request, from n sessions picked at random (20)
+
 mote git        put the home under git: from then on every turn is one commit, to read or revert with git
 mote mcp [server [tool [json-args]]]   list or call connectors without spending tokens
 mote recall <words>          the lines of memory, skills and problems that best match
@@ -50,7 +52,7 @@ def is_command(argv):
     return {"home": n == 0,
             "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1, "see": n in (1, 2), "git": n == 0, "state": n == 0 or argv[1] in (*state.OWN, "diff"),
             "listen": n == 1 and is_media(argv[1]), "watch": n in (1, 2) and is_media(argv[1]) and (n == 1 or argv[2].isdigit()),
-            "calendar": n == 0 or argv[1:] == ["run"], "usage": n == 0 or n == 1 and argv[1].isdigit(),
+            "calendar": n == 0 or argv[1:] == ["run"], "usage": n == 0 or n == 1 and argv[1].isdigit(), "profile": n == 0 or n == 1 and argv[1].isdigit(),
             "serve": n == 0 or n == 1 and argv[1].rpartition(":")[2].isdigit()}.get(argv[0], False)
 
 
@@ -102,6 +104,9 @@ def manage(cmd, rest):
             return 0
         state.change(session, {rest[0]: value or None}, replace=rest[:1])  # a new display has no key of the old one
         print(f"{rest[0]} {'set' if value else 'cleared'}")
+    elif cmd == "profile":
+        from .usage import profile
+        print(profile(int(rest[0]) if rest else 20))
     elif cmd == "usage":
         from .usage import usage
         print(json.dumps(usage(int(rest[0]) if rest else 0), indent=2))

@@ -613,6 +613,37 @@ class State(unittest.TestCase):
         self.assertEqual((usage()["turns"], usage(30)["turns"]), (now["turns"] + 1, now["turns"]))  # an old session is out of the last days
         self.assertTrue(cli_is_command(["usage"]) and cli_is_command(["usage", "7"]) and not cli_is_command(["usage", "of", "tokens"]))
 
+    def test_profile_says_which_part_of_a_request_the_tokens_went_to(self):
+        from fake import call
+        from mote import tools
+        from mote.agent import Agent
+        from mote.cli import is_command as cli_is_command
+        from mote.usage import profile
+        agent = Agent(home.config(), provider=FakeProvider([reply(call("bash", {"cmd": "mote recall deploy"}), usage=(100, 7, 40, 3)),
+                                                            reply(text("done"), usage=(200, 9, 0, 0))]))
+        agent.turn("look at the page")
+        out = profile(paths=[agent.path])
+        self.assertIn("1 sampled: 2 requests, 343 tokens sent", out)  # 100 + 40 + 3, then 200
+        rows = {line.split("  ")[-1].lstrip("# "): line.split() for line in out.splitlines()[3:]}
+        self.assertEqual(rows["tools"][2], "2.0")  # the tools and the prompt went with both requests
+        self.assertEqual(rows["prompt/Skills"][2], "2.0")
+        self.assertEqual(rows["user/text"][2], "2.0")
+        self.assertEqual(rows["call/bash/mote recall"][2], "1.0")  # the call and its result only with the second
+        self.assertEqual(rows["result/bash/mote recall"][2], "1.0")
+        self.assertNotIn("assistant/text", rows)  # the last answer was never sent back
+        self.assertAlmostEqual(sum(float(r[0].rstrip("%")) for r in rows.values()), 100, delta=1)
+        self.assertEqual(sum(int(r[1].replace(",", "")) for r in rows.values()) // 10, 34)  # the shares are of the real tokens
+        old = home.HOME / "sessions" / "19990101-000001-old2.jsonl"
+        self.addCleanup(old.unlink)
+        old.write_text(json.dumps({"system": "# A\naaaa"}) + "\n" + "\n".join(json.dumps(m) for m in [
+            {"role": "user", "content": "x" * 100}, {"role": "assistant", "content": [{"type": "text", "text": "y"}]},
+            {"compacted": "s" * 50, "keep": 0}, {"role": "user", "content": "again"},
+            {"role": "assistant", "content": [{"type": "text", "text": "z"}]}]) + "\nhalf a li")
+        rows = {line.split("  ")[-1].lstrip("# "): line.split() for line in profile(paths=[old]).splitlines()[3:]}
+        self.assertEqual((rows["user/text"][2], rows["summary"][2], rows["prompt/A"][2]), ("1.0", "1.0", "2.0"))  # what a compaction dropped is not sent again
+        self.assertIn(" sampled: ", profile(3))
+        self.assertTrue(cli_is_command(["profile"]) and cli_is_command(["profile", "50"]) and not cli_is_command(["profile", "of", "a", "user"]))
+
     def test_a_cut_of_the_conversation_keeps_the_plan(self):
         from mote import state
         from mote.agent import Agent

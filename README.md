@@ -135,6 +135,7 @@ mote calendar             past and next events; `mote calendar run` runs the one
 mote serve [port]         the agent behind the OpenAI chat completions API
 mote state                what the agent does now, and its plan, as one JSON object
 mote usage [days]         what was used: turns, model calls, tokens, and each tool, command and server
+mote profile [n]          where the tokens went, by part of the request, from n sessions picked at random
 mote git                  put the home under git: from then on every turn is one commit
 mote fetch <url>          a web page as plain text (standard library only)
 mote see <url> [file]     a web page as a picture, made by the Chrome on the machine
@@ -572,6 +573,30 @@ no protocol.
   are worth their lines: a command that nobody runs can go.
 - `servers` are the MCP servers the agent called. `turns` are prompts, from a person, a client or
   the calendar. A calendar event with no model has no session and is not counted.
+- The numbers in the example are made up.
+
+`mote profile` says where the tokens went. Every request sends the prompt, the tools and all of
+the conversation before it again, so a part costs its size times the requests it was in. `mote
+profile 50` picks 50 sessions at random, replays them, and lists each part with its share:
+
+```
+1840 sessions, 50 sampled: 1,120 requests, 7,310,000 tokens sent, 27,900,000 characters sent (3.8 per token)
+
+ share     tokens  sent x  part
+ 31.0%  2,266,100    14.2  ############ result/bash/cat
+ 12.4%    906,440    22.4  ##### prompt/Memory
+  9.8%    716,380     9.1  #### result/bash/mote recall
+  7.5%    548,250    22.4  ### tools
+  ...
+```
+
+- `sent x` is how many requests a part went with, on average. A large result early in a long
+  turn is sent many times, and that is where to cut.
+- A part is a section of the prompt, the tools, a kind of message, or a call and its result,
+  named after the tool and the command: `result/bash/cat`, `call/mcp`, `user/text`.
+- It is replayed from the transcripts, like `mote usage`: no session is logged for it, so any
+  session can be in the sample and none costs more. Sizes are in characters, and the tokens of a
+  part are its share of the tokens the model counted.
 - The numbers in the example are made up.
 
 ## Config

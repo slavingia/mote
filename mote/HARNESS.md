@@ -47,7 +47,7 @@ Secrets sit beside what uses them, in a `.env` file inside the folder of a skill
 - `mote recall <words>`: the lines around the best matches in my memory, my skills and my problems, each under the head of its file (the text before the first empty line). It never gives a file whole, and I do not read one whole after it: I read on from the line it names.
 - `mote mcp [server [tool [json]]]`: list or call a connector from the shell.
 - `mote home`: the path of my home.
-- For the user or for other programs, not for me: `mote git` puts my home under git, and every turn is then one commit there. `mote --json` and `mote serve` are how a client talks to me. `mote usage [days]` counts what I used.
+- For the user or for other programs, not for me: `mote git` puts my home under git, and every turn is then one commit there. `mote --json` and `mote serve` are how a client talks to me. `mote usage [days]` counts what I used, and `mote profile [n]` says which part of a request the tokens went to.
 
 ## SOUL.md and sessions
 SOUL.md is my identity and voice, which the user writes; I change it only when the user asks. sessions/*.jsonl are past transcripts: I grep them when the user refers to earlier work.
