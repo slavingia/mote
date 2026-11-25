@@ -26,6 +26,13 @@ SUMMARY = ("The earlier conversation was compacted. Its full text is in {path}: 
            "summary lacks. The summary:\n\n")
 
 
+LEARN = ("Before moving on, look back over the work above. If you worked out a procedure you would want next time, hit "
+         "a dead end worth avoiding, or were corrected, put it in the skill of its subject, and put any durable fact "
+         "about me or my setup in BODY.md. Correct text where it stands instead of adding to the end. The bar is "
+         "high: keep only what would change how you act in a different session, and most turns leave nothing. Reply "
+         "with one line saying what you changed, or `nothing to keep`.")
+
+
 def summary_message(text, path):
     return {"role": "user", "content": SUMMARY.format(path=path) + text}
 
@@ -186,19 +193,24 @@ class Agent:
 
     def turn(self, text, images=(), aside=False):
         """Run one user message, with its pictures (image blocks), to completion. Returns the usage of this turn.
-        An aside is a turn the harness asks for, as the reflection is: it is not shown, and the answer before it stays."""
+
+        After a long turn the agent looks back, and that is an aside: a message the harness sends inside the same turn
+        and does not show. The answer before it stays, and the state goes to idle once, after it. So a client that
+        closes or kills at idle ends nothing early, and gets no second turn that it did not ask for."""
         spent, self.calls, self.answer = Counter(), 0, self.answer if aside else ""
         label = " ".join(text.split())[:72] or "session"  # what the commit of this turn is called
-        if (today := date.today().isoformat()) != self.day:  # the prompt is frozen, with the date of the first day
-            self.day, text = today, f"(The date is now {today}.)\n\n{text}"
-        self.ctx.session, stop, was = str(self.path), "error", state.read(self.path)
-        client = was.get("client")
-        if client != was.get("seen"):  # the state is not in the conversation, so what the client set is said once, here
-            said = json.dumps(client)  # never a part of it: half a JSON value is worse than none
-            said = said if len(said) <= 2000 else f"{len(said)} characters of JSON, too long to put here: `mote state` prints it"
-            text = f"(The client app, not the user, set `client` in the state: {said})\n\n{text}"
-        self._state(("seen",), state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, seen=client,
-                    model=self.cfg["model"], **({} if aside else {"asked": round(time.time(), 2)}), tool_calls=None, thought=None, **({} if aside else {"messages": None}))
+        self.ctx.session, stop = str(self.path), "error"
+        if not aside:
+            if (today := date.today().isoformat()) != self.day:  # the prompt is frozen, with the date of the first day
+                self.day, text = today, f"(The date is now {today}.)\n\n{text}"
+            was = state.read(self.path)
+            client = was.get("client")
+            if client != was.get("seen"):  # the state is not in the conversation, so what the client set is said once, here
+                said = json.dumps(client)  # never a part of it: half a JSON value is worse than none
+                said = said if len(said) <= 2000 else f"{len(said)} characters of JSON, too long to put here: `mote state` prints it"
+                text = f"(The client app, not the user, set `client` in the state: {said})\n\n{text}"
+            self._state(("seen",), state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, seen=client,
+                        model=self.cfg["model"], asked=round(time.time(), 2), tool_calls=None, thought=None, messages=None)
         self._add({"role": "user", "content": [*images, *([{"type": "text", "text": text}] if text else [])] if images else text})
         try:
             while True:
@@ -247,15 +259,22 @@ class Agent:
                 if reply.stop == "refusal":
                     stop = "refusal"
                     break
+            if not aside and stop == "end_turn" and 0 < self.cfg["learn_after"] <= self.calls:  # only after real work
+                self.note("  reflecting")
+                try:
+                    spent.update(self.turn(LEARN, aside=True))
+                except KeyboardInterrupt:
+                    pass  # the answer is given: a stop now ends the looking back and not the turn
         except KeyboardInterrupt:
             stop = "cancelled"
             raise
         finally:
-            self._state(state="idle", since=round(time.time(), 2), stop=stop, usage=dict(self.total), context=self.context)
-            changed = home.commit(label)
-            if changed:
-                more = f" and {len(changed) - 5} more" if len(changed) > 5 else ""
-                self.note(f"  committed to {home.HOME}: {', '.join(changed[:5])}{more}")
+            if not aside:
+                self._state(state="idle", since=round(time.time(), 2), stop=stop, usage=dict(self.total), context=self.context)
+                changed = home.commit(label)
+                if changed:
+                    more = f" and {len(changed) - 5} more" if len(changed) > 5 else ""
+                    self.note(f"  committed to {home.HOME}: {', '.join(changed[:5])}{more}")
         return spent
 
     def timing(self):

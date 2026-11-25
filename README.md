@@ -7,12 +7,12 @@ About 2,400 lines of Python in 17 files. No dependencies: only the standard libr
 
 | | |
 |---|---|
-| Code | 2,522 lines of Python (a test fails past 2,700) |
+| Code | 2,530 lines of Python (a test fails past 2,700) |
 | Tools the model sees | 4: `bash`, `read`, `edit`, `mcp` |
 | Commands | 15 |
 | Settings in `config.json` | 18 |
 | Fixed part of every request | About 3,800 characters in a new home: the system prompt (2,700) and three tool schemas (1,100). The `mcp` tool adds 300 when a server is named. That is about 950 tokens at 4 characters each; a real tokenizer counts more, and a provider adds its own text when tools are sent. On a real home, with 4,000 characters of memory in the prompt, the smallest ask was 3,791 tokens (#104) |
-| Tests | 151, with no model call |
+| Tests | 152, with no model call |
 
 Counted on 2026-11-25.
 
@@ -260,12 +260,15 @@ An event can run any command, so whoever may write a file in `calendar/` can do 
 Skills are the mechanism. The agent searches them with `grep` and `mote recall`, reads the part it needs
 before the task and fixes it when it turns out wrong.
 
-After a turn with `learn_after` tool calls or more (8; 0 is never), the harness asks for one more turn, the
+After the answer of a turn with `learn_after` tool calls or more (8; 0 is never), the harness asks once more, the
 reflection: the agent looks back over the work and puts what it would want next time in the skill of its subject, and
 durable facts about you in `BODY.md`, or answers `nothing to keep`. It is not shown: your answer is the one from before
-it, and a client sees the state go to `running` once more. It is not free: it is at least one more request with the
-whole conversation in it, and more when it writes. What it costs on real tasks, and whether what it writes is worth
-that, is not measured yet.
+it. It is inside the same turn: the answer is in `messages` of the state before it starts, its steps are in
+`tool_calls` like the others, and the state goes to `idle` once, after it. So a client that closes or kills at `idle`
+ends nothing early, and a stop during the reflection ends the reflection and not the turn. There is none after an
+answer that was cut off or refused. It is not free: it is at least one more request with the whole conversation in
+it, and more when it writes. What it costs on real tasks, and whether what it writes is worth that, is not measured
+yet.
 
 Knowledge has no size limit. A skill can be 500,000 characters. What is limited is how much is
 recalled at once: any single read returns at most 8,000 chars and says how much more

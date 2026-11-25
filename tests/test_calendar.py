@@ -625,29 +625,59 @@ class State(unittest.TestCase):
         self.assertEqual((usage()["turns"], usage(30)["turns"]), (now["turns"] + 1, now["turns"]))  # an old session is out of the last days
         self.assertTrue(cli_is_command(["usage"]) and cli_is_command(["usage", "7"]) and not cli_is_command(["usage", "of", "tokens"]))
 
-    def test_a_long_turn_is_followed_by_a_reflection_that_is_not_shown(self):
+    def test_a_long_turn_ends_with_a_reflection_that_is_inside_the_turn_and_not_shown(self):
         from fake import call
         from mote import state
-        from mote.agent import Agent
-        from mote.cli import LEARN, run_turn
+        from mote.agent import LEARN, Agent
+        from mote.cli import run_turn
         work = [reply(call("bash", {"cmd": "true"})) for _ in range(3)]
         fake = FakeProvider([*work, reply(text("the answer")), reply(call("edit", {"path": str(home.HOME / "skills/learned/SKILL.md"), "new": "---\nname: learned\n---\n\nkept"})),
                              reply(text("kept one thing")), reply(text("short"))])
-        agent, shown = Agent({**home.config(), "learn_after": 3}, provider=fake), []
-        agent.sink = lambda e: shown.append(e.get("text"))
+        agent, events = Agent({**home.config(), "learn_after": 3}, provider=fake), []
+        agent.sink = events.append
         self.addCleanup(lambda: (home.HOME / "skills/learned/SKILL.md").unlink())
         self.assertEqual(run_turn(agent, "do the work"), 0)
         self.assertEqual(agent.answer, "the answer")  # the reflection does not change what the user is told
         self.assertEqual((home.HOME / "skills/learned/SKILL.md").read_text().split("\n\n")[1], "kept")  # and it can write
         self.assertEqual(agent.messages[-4]["content"], LEARN)
+        shown = [e.get("text") for e in events]
         self.assertIn("reflecting", shown)
         self.assertNotIn("kept one thing", " ".join(map(str, shown)))
         said = [m["text"] for m in state.read(agent.path)["messages"].values()]
         self.assertEqual(said, ["the answer"])  # the state keeps the answer, not the line of the reflection
-        self.assertEqual(state.read(agent.path)["state"], "idle")
+        # A client ends its turn at idle, and may close or kill there: so there is one idle for one prompt, after the
+        # reflection, and no second running that nobody asked for. Its stop is that of the answer.
+        patches = [e["patch"] for e in events if e.get("type") == "state"]
+        self.assertEqual([p["state"] for p in patches if "state" in p], ["running", "idle"])
+        self.assertEqual((patches[-1]["state"], patches[-1]["stop"], patches[-1]["usage"]["in"]), ("idle", "end_turn", 60))  # six requests of 10
+        answered = next(i for i, p in enumerate(patches) if "messages" in p and p["messages"])
+        learned = next(i for i, p in enumerate(patches) if any(c.get("kind") == "edit" for c in (p.get("tool_calls") or {}).values()))
+        self.assertLess(answered, learned)  # the answer is in the state before the looking back starts
         self.assertEqual(run_turn(agent, "hi"), 0)  # a turn with fewer calls has none
-        self.assertEqual((agent.answer, len(fake.requests) if hasattr(fake, "requests") else 7), ("short", 7))
+        self.assertEqual((agent.answer, len(fake.requests)), ("short", 7))
         self.assertEqual(home.DEFAULTS["learn_after"], 8)
+
+    def test_a_stop_during_the_reflection_ends_it_and_not_the_turn(self):
+        from fake import call
+        from mote import state
+        from mote.agent import Agent
+        from mote.cli import run_turn
+
+        class Stopped(FakeProvider):  # the person stops while the model is asked to look back
+            def request(self, system, messages, tools, cfg, on_text):
+                if not self.script:
+                    raise KeyboardInterrupt
+                return super().request(system, messages, tools, cfg, on_text)
+
+        agent = Agent({**home.config(), "learn_after": 2}, provider=Stopped([reply(call("bash", {"cmd": "true"}), call("bash", {"cmd": "true"})), reply(text("done"))]))
+        agent.sink = lambda e: None
+        self.assertEqual(run_turn(agent, "two steps"), 0)
+        now = state.read(agent.path)
+        self.assertEqual((agent.answer, now["state"], now["stop"]), ("done", "idle", "end_turn"))  # the answer was given: the turn ended well
+        short = Agent({**home.config(), "learn_after": 2}, provider=FakeProvider([reply(call("bash", {"cmd": "true"}), call("bash", {"cmd": "true"})), reply(text("cut"), stop="max_tokens")]))
+        short.sink = lambda e: None
+        short.turn("two steps, and an answer that is cut off")
+        self.assertEqual(len(short.provider.requests), 2)  # no looking back after an answer that did not end well
 
     def test_the_agent_knows_its_sessions_and_can_write_to_one_unasked(self):
         from mote import serve, state
