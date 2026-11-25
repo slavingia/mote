@@ -65,7 +65,7 @@ def grade(key):
     for name, labels in key.items():
         reply = provider.request("You grade software work, strictly and briefly.",
                                  [{"role": "user", "content": ASK + (OUT / f"{name}.md").read_text()}], [], cfg,
-                                 lambda text: None)
+                                 lambda *text: None)
         text = "".join(b["text"] for b in reply.content if b["type"] == "text")
         scores = json.JSONDecoder().raw_decode(text[text.index("{"):])[0]  # the model may write more after the object
         grades[name] = {labels["A"]: scores["A"], labels["B"]: scores["B"], "why": scores.get("why", "")}

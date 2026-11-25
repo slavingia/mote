@@ -51,7 +51,7 @@ class Provider:
             "tools": tools,
             "messages": unseam(messages),
             "cache_control": {"type": "ephemeral"},  # moves the cache point to the end of the conversation
-            "thinking": {"type": "adaptive"},
+            "thinking": {"type": "adaptive", "display": "summarized"},  # a summary, for the state; without it the text is empty
             "output_config": {"effort": cfg["effort"]},
             "stream": True,
         }
@@ -264,6 +264,7 @@ def accumulate(lines, on_text):
                 on_text(d["text"])
             elif pair == ("thinking_delta", "thinking"):
                 b["thinking"] += d["thinking"]
+                on_text(d["thinking"], True)
             elif pair == ("signature_delta", "thinking"):
                 b["signature"] = d["signature"]
             elif pair[0] == "input_json_delta":

@@ -38,4 +38,7 @@ class FakeProvider:
         for b in r.content:
             if b["type"] == "text":
                 on_text(b["text"])
+            elif b["type"] == "thinking":
+                for word in b["thinking"].split(" "):  # in pieces, as a server sends it
+                    on_text(word if word == b["thinking"].split(" ")[0] else " " + word, True)
         return r

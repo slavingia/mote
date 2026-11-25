@@ -322,6 +322,10 @@ It reads the object, at any time, and draws it.
   `move`, `search`, `execute`, `fetch`, `other`), a `title` of one line, a `status` (`in_progress`,
   `completed`, `failed`, `cancelled`) and its times. No output of a tool is in the state.
 - `messages` is what the agent wrote in this turn. A new turn starts with no calls and no messages.
+- `thought` is the newest thought of this turn: `{"text": ..., "at": ...}`. It is replaced as the model
+  thinks, and a new turn clears it. With Claude it is a summary, because the API gives no more; with a
+  server that sends `reasoning_content` it is the thinking itself. It costs no tokens: thinking is
+  billed the same whether it is shown or not.
 - `plan` and `display` are the agent's own and last for the session. It sets them from its shell:
   `mote state plan "..."` and `mote state display '<json>'`. A plan is text. A display is any JSON,
   and the client decides what it can show of it. mote gives it no meaning.
@@ -330,6 +334,10 @@ It reads the object, at any time, and draws it.
   `display '{"board": "...", "turn": "white", "last": "e4"}'`, the diff `'{"turn": "black", "last": null}'`
   leaves `{"board": "...", "turn": "black"}`. The agent writes the few tokens that changed and not
   the whole display again. It is the same merge patch that a client gets in a `state` event.
+- A diff replaces a list whole, so a list that grows is an object with a key for each entry, as
+  `tool_calls` and `messages` are. To add an update to a dashboard, the agent sends only the new one:
+  `mote state diff '{"updates": {"2026-11-25": "NYT #11, down from #2"}}'`. The client puts the keys in
+  order. `null` for a key takes an old entry out.
 - Every time is in seconds since 1970, and `at` is the time of the last change.
 
 How a client gets it:
@@ -351,8 +359,7 @@ A plan is not in the conversation, so it costs no tokens there, and two things u
 The names are those of the Agent Client Protocol (version 2, in preview) where it has them, so a
 bridge to it is a translation. What differs: ACP sends events that the client must put together,
 and a client that comes late must ask for the history again; it has no time on a step, no display
-of the agent's own, and no start from a plan. Not in the state yet: the thoughts of the model, and
-a state that the client can write.
+of the agent's own, and no start from a plan. Not in the state yet: a state that the client can write.
 
 ## Problems
 

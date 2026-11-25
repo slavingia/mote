@@ -99,6 +99,8 @@ def accumulate(lines, on_text):
             if delta.get("content"):
                 text += delta["content"]
                 on_text(delta["content"])
+            if isinstance(thought := delta.get("reasoning_content") or delta.get("reasoning"), str):
+                on_text(thought, True)  # shown in the state, and not kept: this file sends no thinking back
             for c in delta.get("tool_calls") or []:
                 call = calls.setdefault(c.get("index", 0), {"id": "", "name": "", "arguments": ""})
                 f = c.get("function") or {}

@@ -28,9 +28,10 @@ def tool_call(index, id=None, name=None, arguments=""):
 @mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test", "OPENAI_BASE_URL": ""})
 class OpenAIProvider(unittest.TestCase):
     def request(self, *answers, messages=None, cfg=CFG):
-        self.opener, self.sleeps, streamed = Opener(*answers), [], []
+        self.opener, self.sleeps, streamed, self.thoughts = Opener(*answers), [], [], []
         p = Provider(cfg, opener=self.opener, sleep=self.sleeps.append)
-        return p.request("the prompt", messages or [{"role": "user", "content": "hi"}], TOOLS, cfg, streamed.append), streamed
+        on_text = lambda piece, thinking=False: (self.thoughts if thinking else streamed).append(piece)
+        return p.request("the prompt", messages or [{"role": "user", "content": "hi"}], TOOLS, cfg, on_text), streamed
 
     def test_request_goes_out_as_chat_messages_with_function_tools(self):
         self.request(stream({"content": "ok"}))
@@ -56,6 +57,13 @@ class OpenAIProvider(unittest.TestCase):
         self.assertEqual(streamed, ["Hel", "lo"])
         self.assertEqual(r, providers.Reply([{"type": "text", "text": "Hello"}], "end",
                                             {"in": 20, "out": 20, "read": 100, "write": 0}))
+
+    def test_reasoning_is_streamed_as_thinking_and_is_not_in_the_reply(self):
+        r, streamed = self.request(stream({"reasoning_content": "The user "}, {"reasoning_content": "greets."}, {"content": "Hello"}))
+        self.assertEqual((self.thoughts, streamed), (["The user ", "greets."], ["Hello"]))
+        self.assertEqual(r.content, [{"type": "text", "text": "Hello"}])
+        self.request(stream({"reasoning": "Hm."}, {"reasoning": {"not": "text"}}, {"content": "Hi"}))  # the other name for it
+        self.assertEqual(self.thoughts, ["Hm."])
 
     def test_tool_calls_are_joined_from_their_pieces(self):
         r, _ = self.request(stream({"content": "Reading."}, tool_call(0, "call_a", "read", '{"pa'),

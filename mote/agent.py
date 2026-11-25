@@ -166,12 +166,20 @@ class Agent:
         return reply.usage
 
     def _request(self, messages=None, quiet=False):
-        wrote = []
+        wrote, thought = [], ["", "", 0]  # the thought so far, what the state has of it, and when it may be written next
 
-        def on_text(text):
+        def think(now=False):  # a server that sends a thought word by word must not write the state for each word
+            if thought[0] != thought[1] and (now or time.monotonic() >= thought[2]):
+                thought[1:] = thought[0], time.monotonic() + 0.25
+                self._state(thought={"text": thought[0], "at": round(time.time(), 2)})
+
+        def on_text(text, thinking=False):
             if quiet:
                 return
-            if self.sink:
+            if thinking:  # the newest thought only, and whole each time: a client shows it and forgets it
+                thought[0] += text
+                think()
+            elif self.sink:
                 self.sink({"type": "text", "text": text})
             else:
                 print(text, end="", flush=True)
@@ -179,6 +187,7 @@ class Agent:
 
         started = time.monotonic()
         reply = self.provider.request(self.system, messages or self.messages, tools.SCHEMAS, self.cfg, on_text)
+        think(now=True)
         took = time.monotonic() - started
         self.secs["model"] += took
         if wrote:
@@ -204,7 +213,7 @@ class Agent:
             text, self.seed = f"(This session goes on from another one. Its plan:\n{self.seed})\n\n{text}", ""
         self.ctx.session, stop = str(self.path), "error"
         self._state(state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, model=self.cfg["model"],
-                    tool_calls=None, **({"messages": None} if mine else {}))
+                    tool_calls=None, thought=None, **({"messages": None} if mine else {}))
         self._add({"role": "user", "content": [*images, *([{"type": "text", "text": text}] if text else [])] if images else text})
         try:
             while True:
