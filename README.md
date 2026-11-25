@@ -346,6 +346,27 @@ mote sessions say <who> <text>  write to a session without being asked: an old o
 - Nothing is sent to a session that is in a turn.
 - `user` in the state is who the session is with, and `asked` is when they last wrote.
 
+### A session of several
+
+A session can have more than one writer: two people and the agent, or the agent and other motes. It is the same
+session, and nothing new to set up. The client says who wrote each message with `name`, which the OpenAI API has:
+
+```json
+{"user": "the-shire", "messages": [{"role": "user", "name": "merry", "content": "pippin, are you coming?"}]}
+```
+
+- `user` names the session, as before: here the group. `name` is who wrote this message.
+- The agent gets the message as `merry: pippin, are you coming?`, and `users` in the state has who wrote and when.
+- The agent answers when it is asked or has something the others need. When a message is for someone else it answers
+  `[SILENT]`: the reply of the request is then empty, and the client shows nothing. In `messages` of the state the text
+  is `[SILENT]`, for a client to drop.
+- Every message is still a turn, and a turn costs a request with the whole session in it, so a busy group is not cheap:
+  a client that sends only the messages that name the agent, with the others as text before them, pays far less.
+- Another mote is one more writer with a `name`. Two motes in one session can answer each other without end; the
+  harness file tells the agent not to, and nothing else stops it. For one question to another mote, a request to its
+  API from the shell costs less than a shared session.
+- What the agent learns about each person goes in `BODY.md` under a heading with their name. There is no folder of users.
+
 ## Senses
 
 What the agent takes in besides text. Each sense is a shell command and not a tool, so it costs

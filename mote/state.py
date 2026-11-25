@@ -11,7 +11,8 @@ the changes as merge patches (RFC 7396: a value replaces, null removes, a key th
                 `mote state diff` sends only what is different, as such a patch
     client      what the client sets: its own part, and the only one it may write (PATCH /v1/state, a `state` line of --json)
     seen        the `client` that the model was last told of, with a prompt; equal to `client` when it knows all of it
-    user        who the session is with, when it came through `mote serve` with a `user`; `asked` is when they last wrote
+    user        who the session is with, when it came through `mote serve` with a `user`; `asked` is when they last wrote.
+                `users` is who wrote in it and when each last did, when messages come with a `name`: a session of several
     usage, context, problems, model, session, at (the time of the last change)
 
 Names and values are those of the Agent Client Protocol where it has them: the states, the kinds

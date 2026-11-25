@@ -67,11 +67,13 @@ def prompt(body):
     content = last.get("content") or ""
     blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else [{"type": "text", "text": str(content)}]
     images = [providers.image(b["image_url"]["url"]) for b in blocks if b.get("type") == "image_url"]
-    return "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip(), images
+    text = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
+    return text, images, str(last.get("name") or "")  # `name` is who wrote it, in a session with more than one person
 
 
-def answer(text, images, user, provider=None, on_text=None, cfg=None):
-    """One turn. Returns (ok, the answer or the reason it failed, the agent)."""
+def answer(text, images, user, provider=None, on_text=None, cfg=None, name=""):
+    """One turn. Returns (ok, the answer or the reason it failed, the agent). With a `name`, the session has several
+    writers: the prompt says who wrote, and an answer of [SILENT] is no answer, as nobody may have asked the agent."""
     from .agent import Agent
     from .cli import run_turn
     notes = []
@@ -80,9 +82,11 @@ def answer(text, images, user, provider=None, on_text=None, cfg=None):
         agent = Agent(cfg or home.config(), resume=path if path.exists() else None, provider=provider)
         agent.path = path
         if user:
-            agent._state(user=str(user))  # who the session is with, so the agent can list its sessions and write to one
+            agent._state(user=str(user), **({"users": {name: round(time.time(), 2)}} if name else {}))  # who the session is with, so the agent can list its sessions and write to one
         agent.sink = lambda e: notes.append(e["text"]) if e["type"] == "note" else on_text and e["type"] == "text" and on_text(e["text"])
-        ok = run_turn(agent, text, images) == 0
+        ok = run_turn(agent, f"{name}: {text}" if name else text, images) == 0
+    if ok and name and "[SILENT]" in agent.answer:
+        agent.answer = ""
     return ok, agent.answer if ok else (notes[-1] if notes else "the turn failed"), agent
 
 
@@ -169,7 +173,7 @@ def handler(key, provider=None):
                 return self.fail(404, "not_found_error", "POST /v1/chat/completions")
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
-                text, images = prompt(body)
+                text, images, name = prompt(body)
             except (ValueError, AttributeError, KeyError, TypeError):
                 return self.fail(400, "invalid_request_error", "the body is not a request with messages")
             if not text and not images:
@@ -180,7 +184,7 @@ def handler(key, provider=None):
                 return self.fail(404, "not_found_error", e.args[0])
             user = body.get("user")
             if not body.get("stream"):
-                ok, said, agent = answer(text, images, user, provider, cfg=cfg)
+                ok, said, agent = answer(text, images, user, provider, cfg=cfg, name=name)
                 return self.send(200, reply(agent, said)) if ok else self.fail(502, "api_error", said)
 
             def write(**step):  # a client that went away must not stop the turn
@@ -193,7 +197,7 @@ def handler(key, provider=None):
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
             write()
-            ok, said, agent = answer(text, images, user, provider, lambda piece: write(text=piece), cfg)
+            ok, said, agent = answer(text, images, user, provider, lambda piece: write(text=piece), cfg, name)
             write(done=reply(agent, said)) if ok else write(error=said)
 
         def log_message(self, *args):  # no line per request on stderr

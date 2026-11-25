@@ -669,6 +669,22 @@ class State(unittest.TestCase):
         self.assertTrue(cli_is_command(["sessions"]) and cli_is_command(["sessions", "say", "sam", "hello", "there"]))
         self.assertFalse(cli_is_command(["sessions", "with", "sam"]) or cli_is_command(["say", "hello", "to", "sam"]))
 
+    def test_a_session_of_several_says_who_wrote_and_the_agent_may_stay_silent(self):
+        from mote import serve, state
+        text_, images, name = serve.prompt({"messages": [{"role": "user", "name": "merry", "content": "pippin, are you coming?"}]})
+        self.assertEqual((text_, images, name), ("pippin, are you coming?", [], "merry"))
+        self.assertEqual(serve.prompt({"messages": [{"role": "user", "content": "hi"}]})[2], "")
+        ok, said, agent = serve.answer(text_, [], "the-shire", provider=FakeProvider([reply(text("[SILENT]"))]), name=name)
+        self.assertEqual((ok, said), (True, ""))  # the message was for someone else: nobody gets an answer
+        self.assertEqual(agent.messages[-2]["content"], "merry: pippin, are you coming?")
+        ok, said, agent = serve.answer("mote, when is supper?", [], "the-shire", provider=FakeProvider([reply(text("At six."))]), name="pippin")
+        self.assertEqual((ok, said, agent.messages[-2]["content"]), (True, "At six.", "pippin: mote, when is supper?"))
+        now = state.read(agent.path)
+        self.assertEqual((now["user"], sorted(now["users"])), ("the-shire", ["merry", "pippin"]))
+        self.assertIn("the-shire · idle", serve.sessions())
+        ok, said, alone = serve.answer("say [SILENT] back to me", [], "bilbo", provider=FakeProvider([reply(text("[SILENT]"))]))
+        self.assertEqual((said, "users" in state.read(alone.path), alone.messages[-2]["content"]), ("[SILENT]", False, "say [SILENT] back to me"))  # one writer: as before
+
     def test_profile_says_which_part_of_a_request_the_tokens_went_to(self):
         from fake import call
         from mote import tools
