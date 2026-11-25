@@ -574,6 +574,18 @@ class State(unittest.TestCase):
         first = json.loads(run("--json", "-c", input="").stdout.splitlines()[0])  # was ignored with --json
         self.assertEqual((first["type"], first["id"]), ("session", newest))
 
+    def test_a_continued_session_over_the_limit_is_cut_down_before_its_first_call(self):
+        from mote.agent import Agent
+        first = Agent(home.config(), provider=FakeProvider([reply(text("one"), usage=(900, 5, 0, 0))]))
+        first.turn("go")
+        fake = FakeProvider([reply(text("## Goal\nship")), reply(text("two"))])
+        again = Agent({**home.config(), "compact_at": 500, "keep_recent": 0}, resume=first.path, provider=fake)
+        self.assertEqual(again.context, 900)  # the size of the last turn, from the state beside the session
+        again.turn("and now?")
+        self.assertIn("cut down to a summary", fake.requests[0]["messages"][-1]["content"])  # the summary is asked for first
+        after = fake.requests[1]["messages"]  # and the turn itself reads the summary, not the history
+        self.assertEqual((len(after), "## Goal\nship" in after[0]["content"]), (1, True))
+
     def test_a_cut_of_the_conversation_keeps_the_plan(self):
         from mote import state
         from mote.agent import Agent
