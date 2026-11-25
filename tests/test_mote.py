@@ -220,7 +220,15 @@ class Recall(unittest.TestCase):
         self.assertIn("a book on one subject", prompt)
         self.assertIn("never many thin ones", prompt)
         self.assertNotIn("skill_index", home.DEFAULTS)
-        c = tools.Ctx(cwd=str(home.HOME), cfg=CFG)  # and the search that the prompt names finds the book
+        self.assertIn("100,000 to 500,000 characters", prompt)
+        c = tools.Ctx(cwd=str(home.HOME), cfg=CFG)
+        thick = tools.run("edit", {"path": "skills/bree/SKILL.md", "new": "---\nname: bree\n---\n# Gates\nSpeak friend and enter.\n" + "a page of lore\n" * 30000}, c)
+        self.assertEqual(thick, ("ok", False))  # 450,000 characters: a thick book is what is wanted
+        over = tools.run("edit", {"path": "skills/bree/SKILL.md", "old": "# Gates", "new": "# Gates\n" + "x" * 60000}, c)
+        self.assertIn("over the 500,000 of one book: move a part into a book of its own", over[0])
+        self.assertFalse(over[1])  # the edit is done; the note is advice
+        self.assertEqual(tools.run("edit", {"path": "/tmp/big-not-in-the-home.md", "new": "x" * 600000}, c), ("ok", False))
+        # and the search that the prompt names finds the book
         self.assertEqual(tools.run("bash", {"cmd": "grep -ril 'speak friend' skills | sort"}, c)[0], "skills/bree/SKILL.md\nskills/moria/SKILL.md")
 
 

@@ -261,7 +261,10 @@ Markdown headings) across memory and skills. It is plain word matching over the 
 no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `BODY.md` is always in mind, the rest
 is searched. Cost follows what is recalled, not what is known.
 
-A skill is a book, and books are thick. A few hundred books on a few hundred subjects are what an
+A skill is a book, and books are thick: 100 to 500 pages, at 1,000 characters a page, so 100,000 to
+500,000 characters in one Markdown file. 500,000 is the most. Nothing stops a larger file, but the
+edit tool tells the agent when a file of its home passes it, and to move a part into a book of its
+own. A few hundred books on a few hundred subjects are what an
 agent knows; thousands of thin notes mostly say what the model knew already. So the prompt tells the
 agent to add what it learns to the book of its subject, and to start a new one only for a new subject.
 
