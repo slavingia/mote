@@ -56,6 +56,15 @@ def diff(old, new):
     return patch
 
 
+def owned(patch):
+    """Whether a client may send this patch: an object with `client` as its only key, in plain JSON (no NaN, no Infinity)."""
+    try:
+        json.dumps(patch, allow_nan=False)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(patch, dict) and set(patch) == {"client"}
+
+
 def file(session):
     return Path(session).with_suffix(".state.json")
 

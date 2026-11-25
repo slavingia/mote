@@ -46,11 +46,12 @@ def answer(text, images, user, provider=None, on_text=None, cfg=None):
     """One turn. Returns (ok, the answer or the reason it failed, the agent)."""
     from .agent import Agent
     from .cli import run_turn
-    path, notes = session(user), []
-    agent = Agent(cfg or home.config(), resume=path if path.exists() else None, provider=provider)
-    agent.path = path
-    agent.sink = lambda e: notes.append(e["text"]) if e["type"] == "note" else on_text and e["type"] == "text" and on_text(e["text"])
-    with TURN:
+    notes = []
+    with TURN:  # the session is looked up here, not before the wait: a write of the client may have made its files meanwhile
+        path = session(user)
+        agent = Agent(cfg or home.config(), resume=path if path.exists() else None, provider=provider)
+        agent.path = path
+        agent.sink = lambda e: notes.append(e["text"]) if e["type"] == "note" else on_text and e["type"] == "text" and on_text(e["text"])
         ok = run_turn(agent, text, images) == 0
     return ok, agent.answer if ok else (notes[-1] if notes else "the turn failed"), agent
 
@@ -118,14 +119,16 @@ def handler(key, provider=None):
             """PATCH /v1/state?user=... or ?session=...: the client changes its own part of the state. The body is a merge
             patch of the state as GET gives it, with `client` as its only key. The answer is the new state. No turn starts:
             the model is told of the change with the next prompt."""
-            path, _ = self.state_of()
+            path, ask = self.state_of()
             if not path:
                 return
+            if ask.get("session") and not state.read(path):  # a user may be new; a session named by its id must be there
+                return self.fail(404, "not_found_error", "no state for this session yet")
             try:
                 patch = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
-            except ValueError:
+            except (ValueError, RecursionError):
                 patch = None
-            if not isinstance(patch, dict) or set(patch) != {"client"}:
+            if not state.owned(patch):
                 return self.fail(400, "invalid_request_error", 'the body is a JSON merge patch with the one key "client"')
             self.send(200, state.change(path, patch))
 
