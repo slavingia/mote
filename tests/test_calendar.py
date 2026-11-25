@@ -628,6 +628,74 @@ class State(unittest.TestCase):
                                  env={**os.environ, "MOTE_HOME": str(home.HOME)})
         self.assertIn("has no plan to start from", missing.stderr)
 
+    def test_a_client_writes_its_part_of_the_state_and_the_model_is_told_once(self):
+        fake = FakeProvider([reply(text("one")), reply(text("two")), reply(text("three")), reply(text("four")), reply(text("five"))])
+        server = ThreadingHTTPServer(("127.0.0.1", 0), serve.handler(KEY, fake))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+
+        def ask(method, path, body=None, key=KEY, raw=None):
+            data = raw if raw is not None else json.dumps(body).encode() if body is not None else None
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url + path, data, {"x-api-key": key}, method=method), timeout=30) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+
+        say = lambda words: ask("POST", "/chat/completions", {"user": "ada", "messages": [{"role": "user", "content": words}]})
+        prompt = lambda: fake.requests[-1]["messages"][-1]["content"]  # what the model got as the newest message
+        # A client may write before the first prompt, and only its own key.
+        status, first = ask("PATCH", "/state?user=ada", {"client": {"user_state": "listening", "shows": ["html", "image"]}})
+        self.assertEqual((status, first["client"]), (200, {"user_state": "listening", "shows": ["html", "image"]}))
+        self.assertEqual(ask("PATCH", "/state?user=ada", {"plan": "mine now"})[0], 400)
+        self.assertEqual(ask("PATCH", "/state?user=ada", {"client": {}, "display": {}})[0], 400)
+        self.assertEqual(ask("PATCH", "/state?user=ada", raw=b"not json")[0], 400)
+        self.assertEqual(ask("PATCH", "/state?user=ada", {"client": {}}, key="wrong")[0], 401)
+        self.assertEqual(ask("PATCH", "/state", {"client": {}})[0], 404)
+        self.assertNotIn("plan", ask("GET", "/state?user=ada")[1])
+        # The first prompt of the same user is the same session, and tells the model what the client set.
+        self.assertEqual(say("hello")[0], 200)
+        self.assertEqual(prompt(), '(The client app, not the user, set `client` in the state: '
+                                   '{"user_state": "listening", "shows": ["html", "image"]})\n\nhello')
+        seen = ask("GET", "/state?user=ada")[1]
+        mine = serve.session("ada").name.split("-")[-1].split(".")[0]  # the mark of this user in the names of its files
+        self.assertEqual((seen["seen"], seen["state"], len(list((home.HOME / "sessions").glob(f"*-{mine}.state.json")))),
+                         (seen["client"], "idle", 1))  # the write before the first prompt and the chat are one session
+        say("again")
+        self.assertEqual(prompt(), "again")  # nothing changed, so nothing is said
+        # A patch changes only what it names; null removes a key. The model gets the new whole, once.
+        status, later = ask("PATCH", f"/state?session={seen['session']}", {"client": {"user_state": "away", "shows": None}})
+        self.assertEqual((status, later["client"], later["seen"]), (200, {"user_state": "away"}, seen["client"]))
+        self.assertGreater(later["at"], seen["at"])  # a client that waits for a change hears of it
+        say("still there?")
+        self.assertEqual(prompt(), '(The client app, not the user, set `client` in the state: {"user_state": "away"})\n\nstill there?')
+        self.assertEqual(ask("GET", "/state?user=ada")[1]["seen"], {"user_state": "away"})  # not merged with the older one
+        self.assertNotIn("client", ask("PATCH", "/state?user=ada", {"client": None})[1])
+        say("and now?")
+        self.assertEqual(prompt(), "(The client app, not the user, set `client` in the state: null)\n\nand now?")
+        say("last")
+        self.assertEqual(prompt(), "last")
+        self.assertNotIn("seen", ask("GET", "/state?user=ada")[1])
+
+    def test_a_state_line_of_json_sets_the_client_part_and_the_agent_reads_its_own_state(self):
+        from fake import call
+        from mote import state
+        other = home.HOME / "sessions" / "99999999-999999-ffff.jsonl"  # a newer session of somebody else
+        state.change(other, {"client": {"secret": "of another chat"}})
+        agent, events = self.run_json(
+            [reply(call("bash", {"cmd": f"{sys.executable} -m mote.cli state"}, id="t1")), reply(text("I see it."))],
+            [{"type": "state", "patch": {"client": {"tapped": "yes"}}}, {"type": "state", "patch": {"display": "not yours"}},
+             {"type": "state", "patch": "nor this"}, {"type": "prompt", "text": "go"}])
+        self.assertEqual(self.fake.requests[0]["messages"][0]["content"],
+                         '(The client app, not the user, set `client` in the state: {"tapped": "yes"})\n\ngo')
+        self.assertEqual([e["message"] for e in events if e["type"] == "error"],
+                         ["expected a JSON line with type prompt, stop or state"] * 2)
+        printed = json.loads(next(e for e in events if e["type"] == "tool_result")["output"])
+        self.assertEqual((printed["client"], printed["session"]), ({"tapped": "yes"}, agent.path.stem))  # its own, not the newest
+        self.assertNotIn("display", state.read(agent.path))
+
     def test_serve_gives_the_state_while_a_turn_runs(self):
         from fake import call
         fake = FakeProvider([reply(call("bash", {"cmd": "sleep 1.5"}, id="slow")), reply(text("done"))])

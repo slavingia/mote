@@ -88,6 +88,9 @@ def manage(cmd, rest):
             print(f"could not {cmd} {rest[0]}: {e}", file=sys.stderr)
             return 1
     elif cmd == "state":
+        if os.environ.get("MOTE_SESSION") and not rest:  # for the agent, in its shell: the state of its own session
+            print(json.dumps(state.read(os.environ["MOTE_SESSION"]), indent=2))
+            return 0
         if not rest:  # for a person: the newest state there is
             newest = max((home.HOME / "sessions").glob("*.state.json"), key=lambda p: p.stat().st_mtime, default=None)
             print(json.dumps(json.loads(newest.read_text()), indent=2) if newest else "{}")
@@ -178,7 +181,8 @@ def run_turn(agent, text, images=()):
 
 
 def stream(agent, lines=None, out=None):
-    """--json: one chat for a client. Each line on stdin is {"type": "prompt", "text": ...} or {"type": "stop"};
+    """--json: one chat for a client. Each line on stdin is {"type": "prompt", "text": ...}, {"type": "stop"} or
+    {"type": "state", "patch": {"client": ...}} (what the client sets in the state);
     each line on stdout is one event. Nothing ever waits for an answer, and the end of each turn names the open problems."""
     out = out or (lambda event: print(json.dumps(event), flush=True))
     prompts, busy = queue.Queue(), threading.Event()
@@ -196,8 +200,10 @@ def stream(agent, lines=None, out=None):
             elif kind == "stop":
                 if busy.is_set():
                     os.kill(os.getpid(), signal.SIGINT)  # a real Ctrl-C: it also wakes a wait on a shell command
+            elif kind == "state" and isinstance(m.get("patch"), dict) and set(m["patch"]) == {"client"}:
+                state.change(agent.path, m["patch"])  # the client's own part; the model is told with the next prompt
             elif line.strip():
-                out({"type": "error", "message": "expected a JSON line with type prompt or stop"})
+                out({"type": "error", "message": "expected a JSON line with type prompt, stop or state"})
         prompts.put(None)
 
     agent.sink = out

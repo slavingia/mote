@@ -116,7 +116,7 @@ class Replay(unittest.TestCase):
         self.assertFalse(result["error"])  # no command asks before it runs
         self.assertEqual(first[-1]["problems"], sorted(p.name for p in (home.HOME / "problems").glob("*.md")))
         self.assertTrue(first[-1]["ok"])
-        self.assertIn({"type": "error", "message": "expected a JSON line with type prompt or stop"}, events)
+        self.assertIn({"type": "error", "message": "expected a JSON line with type prompt, stop or state"}, events)
         self.assertEqual(events[-1]["usage"]["in"], 30)
         self.assertTrue(Path(self.cwd, "never.txt").exists())
 
