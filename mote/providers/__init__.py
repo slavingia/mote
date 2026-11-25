@@ -12,7 +12,7 @@ Every other block (thinking with its signature, compaction, ...) is opaque to th
 provider that made it, which gets it back unchanged on the next request.
 
 A provider has a `name` (stored in the session header) and
-`request(system, messages, tools, cfg, on_text) -> Reply`, and raises the errors below. The usage in a
+`request(system, messages, tools, cfg, on_text) -> Reply` (`on_text(piece)`, or `on_text(piece, True)` for thinking), and raises the errors below. The usage in a
 Reply is what the request is billed for, every sampling pass of it; context is the size of the final pass.
 """
 from typing import NamedTuple

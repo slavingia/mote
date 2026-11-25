@@ -411,7 +411,7 @@ class Models(unittest.TestCase):
         opener = Opener(stream({"content": "ok"}))
         cfg = home.choose(home.config(), "deepseek")
         with mock.patch.dict(os.environ, {"FIREWORKS_API_KEY": "fw-secret-1234", "OPENAI_API_KEY": "sk-other"}):
-            Provider(cfg, opener=opener).request("s", [{"role": "user", "content": "hi"}], [], cfg, lambda t: None)
+            Provider(cfg, opener=opener).request("s", [{"role": "user", "content": "hi"}], [], cfg, lambda *t: None)
             sent = opener.requests[0]
             self.assertEqual(sent["url"], "https://fire.example/v1/chat/completions")
             self.assertEqual(sent["headers"]["authorization"], "Bearer fw-secret-1234")
@@ -593,6 +593,23 @@ class State(unittest.TestCase):
         self.assertEqual(state.kind("bash", {"cmd": "mote fetch example.com"}), "fetch")
         self.assertEqual(state.kind("bash", {"cmd": "npm test"}), "execute")
         self.assertEqual(state.kind("mcp", {"server": "x"}), "other")
+
+    def test_the_newest_thought_is_in_the_state_and_a_new_turn_clears_it(self):
+        from fake import call
+        from mote import state
+        thinking = lambda s: {"type": "thinking", "thinking": s, "signature": "sig"}
+        agent, events = self.run_json(
+            [reply(thinking("The bug is in the total."), call("bash", {"cmd": "true"}, id="t1")),
+             reply(thinking("Now the tests."), text("Fixed.")), reply(text("Hello."))],
+            [{"type": "prompt", "text": "fix it"}])
+        thoughts = [e["patch"]["thought"]["text"] for e in events if e["type"] == "state" and e["patch"].get("thought")]
+        # Each request starts a new thought. It comes in pieces, and the state is not written for each piece.
+        self.assertEqual(thoughts, ["The", "The bug is in the total.", "Now", "Now the tests."])
+        seen = state.read(agent.path)
+        self.assertEqual((seen["state"], seen["thought"]["text"]), ("idle", "Now the tests."))
+        self.assertNotIn("thought", [e["type"] for e in events])  # a thought is state, not an event of its own
+        agent.turn("and hello")
+        self.assertNotIn("thought", state.read(agent.path))
 
     def test_a_new_session_goes_on_from_a_plan_and_a_cut_keeps_it(self):
         from mote import state

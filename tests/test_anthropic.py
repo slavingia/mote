@@ -93,9 +93,10 @@ class AnthropicProvider(unittest.TestCase):
         return Provider(cfg, opener=self.opener, sleep=self.sleeps.append)
 
     def request(self, *answers, cfg=CFG, provider=None):
-        streamed = []
+        streamed, self.thoughts = [], []
         p = provider or self.provider(*answers, cfg=cfg)
-        r = p.request("the prompt", [{"role": "user", "content": "hi"}], [{"name": "read"}], cfg, streamed.append)
+        r = p.request("the prompt", [{"role": "user", "content": "hi"}], [{"name": "read"}], cfg,
+                      lambda piece, thinking=False: (self.thoughts if thinking else streamed).append(piece))
         return r, streamed
 
     def body(self, n=0):
@@ -112,7 +113,7 @@ class AnthropicProvider(unittest.TestCase):
             "tools": [{"name": "read"}],
             "messages": [{"role": "user", "content": "hi"}],
             "cache_control": {"type": "ephemeral"},
-            "thinking": {"type": "adaptive"},
+            "thinking": {"type": "adaptive", "display": "summarized"},
             "output_config": {"effort": "medium"},
             "context_management": {"edits": [{"type": "compact_20260112",
                                                "trigger": {"type": "input_tokens", "value": 100000}}]},
@@ -180,6 +181,8 @@ class AnthropicProvider(unittest.TestCase):
             {"type": "tool_use", "id": "toolu_02", "name": "read", "input": {"path": "pyproject.toml", "limit": None}},
             {"type": "redacted_thinking", "data": "EmwKAhgBEgy3va3pzix/LafPsn4aDFIT"}])
         self.assertEqual(streamed, ["Reading ", "it."])
+        self.assertEqual("".join(self.thoughts), r.content[0]["thinking"])  # the thinking is streamed apart from the text
+        self.assertGreater(len(self.thoughts), 1)
         self.assertEqual((r.stop, r.usage), ("tool_use", {"in": 12, "out": 87, "read": 300, "write": 1500}))
 
     def test_compaction_block_and_iterations(self):
@@ -321,7 +324,7 @@ class AnthropicProvider(unittest.TestCase):
                           "fallback_credit_token": None}, {**self.body(0), "fallback_credit_token": None})
         # The next request goes straight to the fallback model, without the marker block.
         p.request("the prompt", [{"role": "user", "content": "hi"}, {"role": "assistant", "content": r.content},
-                                 {"role": "user", "content": "go on"}], [], self.FALLBACK, lambda t: None)
+                                 {"role": "user", "content": "go on"}], [], self.FALLBACK, lambda *t: None)
         self.assertEqual(self.body(2)["model"], "claude-sonnet-5-5")
         self.assertNotIn("fallback", json.dumps(self.body(2)["messages"]))
         self.assertNotIn("fallback_credit_token", self.body(2))
@@ -389,7 +392,7 @@ class Redirects(unittest.TestCase):
             self.addCleanup(server.shutdown)
         with mock.patch.dict(os.environ, {**ENV, "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{first.server_port}"}):
             with self.assertRaises(providers.StatusError) as caught:
-                Provider(CFG).request("sys", [{"role": "user", "content": "hi"}], [], CFG, lambda t: None)
+                Provider(CFG).request("sys", [{"role": "user", "content": "hi"}], [], CFG, lambda *t: None)
         self.assertEqual(caught.exception.status, 302)
         self.assertEqual(seen, [(first.server_port, "sk-test")])
 
@@ -430,7 +433,7 @@ class VertexProvider(unittest.TestCase):
     def request(self, *answers, cfg=VERTEX, tokens=(), provider=None):
         self.opener = Google(*answers, tokens=tokens)
         p = provider or Provider(cfg, opener=self.opener, sleep=lambda s: None)
-        return p.request("the prompt", [{"role": "user", "content": "hi"}], [], cfg, lambda t: None), p
+        return p.request("the prompt", [{"role": "user", "content": "hi"}], [], cfg, lambda *t: None), p
 
     def test_url_body_and_headers_for_a_region(self):
         r = self.request(message(BLOCKS))[0]
@@ -491,7 +494,7 @@ class VertexProvider(unittest.TestCase):
     def test_token_is_kept_until_shortly_before_it_expires(self):
         self.opener = Google(*[message(BLOCKS)] * 4)
         p = Provider(VERTEX, opener=self.opener, sleep=lambda s: None)
-        ask = lambda: p.request("the prompt", [{"role": "user", "content": "hi"}], [], VERTEX, lambda t: None)
+        ask = lambda: p.request("the prompt", [{"role": "user", "content": "hi"}], [], VERTEX, lambda *t: None)
         for now in (1000, 1000 + 3500, 1000 + 3550, 1000 + 3550 + 3500):  # the token lives 3599 s
             with mock.patch("time.monotonic", return_value=now):
                 ask()

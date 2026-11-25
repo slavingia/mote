@@ -5,6 +5,7 @@ the changes as merge patches (RFC 7396: a value replaces, null removes, a key th
     state       "running" or "idle"; `since` is when that began, and `stop` says why a turn ended
     tool_calls  the calls of this turn by id: kind, title, status, at, and ended when it is over
     messages    what the agent wrote in this turn, by id. The newest one at "idle" is the answer
+    thought     the newest thought of this turn, {text, at}: a summary where the provider gives no more
     plan        text the agent keeps for the session with `mote state plan`; it can start a new session
     display     JSON the agent sets with `mote state display`, for the client to show as it likes;
                 `mote state diff` sends only what is different, as such a patch
