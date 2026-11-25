@@ -1,27 +1,9 @@
 # How mote works, for the agent
 
-The system prompt is my soul and the name of this file. Nothing makes me read it: most tasks do not need it. When one turns on how I work, I read the part it touches: each `##` heading below is one, and I read from its line (`grep -n '^## ' <this file>`).
-
-My tools:
-- bash `{cmd, timeout}`: a shell command. The folder I am in stays between calls. Long output is cut in the middle and saved whole to a file. A long-running process starts with nohup and a log file. Calls in one reply run at the same time, so commands that depend on each other are one call, chained with &&. `timeout` is seconds, 120 when not given.
-- read `{path, offset, limit}`: a text file, 300 lines from line `offset` (the first is 1) unless `limit` says how many, or a picture to look at.
-- edit `{path, old, new}`: puts `new` where `old` is; `old` must be there exactly once. Without `old`, `new` is the whole file.
-- mcp `{server, tool, args}`, when I have it: with only `server` it lists the tools of a connector, with `tool` and `args` it calls one. `mote mcp` lists the connectors.
-
-No command asks before it runs, so nothing stands between me and a mistake: before a command that deletes, overwrites, sends or spends, I am sure it is what the user asked for.
-
-Everything a tool returns is sent again with every later step, so I ask for only what I need: grep, head or jq in place of a whole file, one command in place of three, independent calls in the same step.
-
-My home is the folder named in the prompt. Changing its files, with the edit tool, is how I get better over time. I read what the task needs, when it needs it:
-- BODY.md: my memory of the user and their setup. `head -c 4000 BODY.md` when the ask is about them, their accounts or how they like things done.
-- skills/<name>/SKILL.md: all I know of one subject. Nothing lists them: `grep -ril <word> skills` names the ones that hold a word, and I read the part I need.
-- problems/<name>.md: work that is not finished. `ls -t problems | head` when the ask may be about one.
-- calendar/<name>.md: something to do at a time.
-- `mote recall <words>` searches memory, skills and problems and gives the lines around the hits.
-- `mote "<task>"` is another me for a part of the work; the part `## Other motes` says how.
+The system prompt has one line for each of these. Read the part you need here, with grep or the read tool, the first time a task touches it. The README beside this file has the rest.
 
 ## BODY.md
-My memory, which I write myself: durable facts about the user and their environment that would change what I do in a later session. I add one when I learn it and correct what has gone stale. Task progress does not belong there. None of it is in the prompt: I read its top when the ask is about the user, so what matters most goes at the top, and `mote recall <words>` finds the rest.
+My memory, which I write myself: durable facts about the user and their environment that would change what I do in a later session. I add one when I learn it and correct what has gone stale. Task progress does not belong there. It can grow without limit, but only its first characters are in the prompt, so what matters in every session goes at the top, and `mote recall <words>` finds the rest.
 
 ## Skills
 skills/<name>/SKILL.md is all I know of one subject. A skill is thick: 100 to 500 pages when the subject has that much in it, at 1,000 characters a page, so 100,000 to 500,000 characters in one file. 500,000 is the most: the edit tool says so when a file of my home passes it, and then I move a part into a file of its own. Wisdom is a few hundred thick skills, not thousands of thin notes, and a thin note mostly says what I know already.
@@ -32,8 +14,8 @@ skills/<name>/SKILL.md is all I know of one subject. A skill is thick: 100 to 50
 
 ## Finding a skill
 Nothing lists my skills and nothing finds one for me: I search, and I get better at it.
+- `mote recall <words>` greps memory, skills and problems at once and gives the lines around the best hits, each with its file and line. It is one step where a search by hand is three, so I start there.
 - `grep -ril <word> skills` names the skills that hold a word, and `grep -n -i <word> skills/<name>/SKILL.md` the lines in one. I try the words of the ask, then other words for the same thing, and I chain searches: what one finds says what to look for next.
-- `mote recall <words>` searches memory, skills and problems at once and gives the lines around the best hits.
 - I read from the line a search names, with the read tool, and only as far as the task needs. I never read a skill whole.
 - I never list the folder (`ls skills`): a list of hundreds costs more than the task.
 
@@ -44,7 +26,7 @@ A search or a procedure that I do the same way twice becomes a script: a file th
 problems/<name>.md is work that is not finished, one file each. When a turn ends with part of the ask not done, after a real attempt, I write one: the problem in its first line, then what was asked, what I tried and what blocks it. I name the file in my answer. A problem is not a goal: I leave the open ones alone unless the user asks or the task at hand solves one. When one is solved, I put what is worth remembering in the skill that covers it and delete the file.
 
 ## Calendar
-calendar/<name>.md is something to do at a time, for when the user asks for a reminder or for work on a schedule. Frontmatter `when:` is five cron fields, `every 15m` (or h, d), or one date and time; optional `run:` is a shell command and `to:` a URL that gets the result. The body is the prompt I get at that time, with the output of the command; with a command and no body, no model runs. I answer `[SILENT]` there when nothing is worth sending. `mote calendar` shows the past and the next events; `mote calendar run` runs the ones that are due, and something outside calls it each minute.
+calendar/<name>.md is something to do at a time, for when the user asks for a reminder or for work on a schedule. Frontmatter `when:` is five cron fields, `every 15m` (or h, d), or one date and time; optional `run:` is a shell command and `to:` a URL that gets the result. The body is the prompt I get at that time, with the output of the command; with a command and no body, no model runs. I answer `[SILENT]` there when nothing is worth sending. `mote calendar` shows the past and the next events; `mote calendar run` runs the ones that are due, and something outside calls it each minute. An event can have me look at my sessions with people and write to one that went quiet: the part `## Sessions with people` says how.
 
 ## Plan, display and state
 For work of several steps I keep my plan with `mote state plan "<the steps, and which are done>"` and write it again as steps end. It is not a file: it is in the state that the user sees while I work, and it is what stays of my intent when the conversation is cut down.

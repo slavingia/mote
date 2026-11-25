@@ -75,7 +75,11 @@ class Tools(unittest.TestCase):
         self.assertLess(len(out), 9000)
         self.assertIn("of 20004]", out)
         (home.HOME / "BODY.md").write_text("top fact\n" + "x" * 50000)
-        self.assertNotIn("top fact", home.system_prompt("/tmp"))  # memory is read when the task needs it, and never sent unasked
+        prompt = home.system_prompt(CFG, "/tmp", [])
+        self.assertLess(len(prompt), 12000)
+        self.assertIn("top fact", prompt)
+        self.assertIn("more chars in BODY.md", prompt)
+        self.assertNotIn("top fact", home.system_prompt({**CFG, "body_in_prompt": 0}, "/tmp", []))  # and none of it, when the config says so
         (home.HOME / "BODY.md").write_text("")
         skill.unlink()
 
@@ -192,25 +196,38 @@ class Recall(unittest.TestCase):
         self.assertEqual(recall("zzzxqy"), "nothing found")
         (d / "SKILL.md").unlink()
 
-    def test_open_problems_are_not_in_the_prompt_and_are_recalled(self):
+    def test_open_problems_are_listed_in_the_prompt_and_recalled(self):
         from mote.recall import recall
         d = home.HOME / "problems"
         self.assertTrue(d.is_dir())  # made with the home
+        self.assertIn("# Open problems\n(none)\n", home.system_prompt(CFG, "/tmp", []))
+        for i in range(home.PROBLEMS + 2):
+            (d / f"old-{i:02}.md").write_text(f"# Old problem {i}\n")
+            os.utime(d / f"old-{i:02}.md", (1000 + i, 1000 + i))
         (d / "balrog.md").write_text("\n# The bridge of Khazad-dum is not crossed\nAsked: cross it. Blocked: a balrog.\n")
         self.addCleanup(lambda: [p.unlink() for p in d.glob("*.md")])
-        self.assertNotIn("Khazad-dum", home.system_prompt("/tmp"))
+        prompt = home.system_prompt(CFG, "/tmp", [])
+        self.assertIn("# Open problems\n- balrog.md: The bridge of Khazad-dum is not crossed\n- old-21.md: Old problem 21\n", prompt)
+        self.assertNotIn("old-02.md", prompt)
+        self.assertIn(f"(3 older ones not listed; `ls {d}`)", prompt)
         self.assertTrue(recall("blocked by a balrog").startswith("## problems/balrog.md\n\n[problems/balrog.md:1]\n# The bridge"))
 
-    def test_the_harness_names_the_skill_and_the_prompt_asks_for_no_search(self):
-        """The prompt carries no list and no way to search for one: the harness names the skills that may cover the ask,
-        so a session never lists the skills or greps them."""
-        for name in ("bree", "moria"):
+    def test_skills_are_found_by_search_and_never_listed(self):
+        """The prompt has the count of the skills and how to search them. It lists none, and nothing finds one for the
+        agent: no line under the message names a skill."""
+        for name in ("bree", "moria", "moria/gates"):  # a skill is any folder with a SKILL.md, at any depth
             d = home.HOME / "skills" / name
             d.mkdir(parents=True, exist_ok=True)
             (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {name} lore.\n---\n# Gates\nSpeak friend and enter.\n")
-        self.addCleanup(lambda: [(home.HOME / "skills" / n / "SKILL.md").unlink() for n in ("bree", "moria")])
-        prompt, harness = home.system_prompt("/tmp"), (Path(home.__file__).parent / "HARNESS.md").read_text()
+        self.addCleanup(lambda: [(home.HOME / "skills" / n / "SKILL.md").unlink() for n in ("bree", "moria", "moria/gates")])
+        prompt, harness = home.system_prompt(CFG, "/tmp", []), (Path(home.__file__).parent / "HARNESS.md").read_text()
         self.assertNotIn("bree", prompt)  # no name and no description of a skill is in the prompt
+        self.assertIn(f"You have {len(list((home.HOME / 'skills').rglob('SKILL.md')))} skills in skills/", prompt)
+        self.assertIn("you do not list them: you search", prompt)
+        self.assertIn("`mote recall <words>` greps memory, skills and problems at once", prompt)
+        self.assertIn("all you know of one subject", prompt)
+        self.assertIn("never many thin ones", prompt)
+        self.assertIn("100,000 to 500,000 characters", prompt)
         self.assertIn("I never list the folder", harness)
         self.assertIn("all I know of one subject", harness)
         self.assertIn("I start a new skill only for a subject that has none", harness)
@@ -232,7 +249,8 @@ class Recall(unittest.TestCase):
         self.assertIn("`grep -ril <word> skills`", harness)
         self.assertIn("## Scripts", harness)
         (home.HOME / "skills/moria/SKILL.md").write_text("---\nname: moria\n---\n\n# Gates\nSpeak friend and enter.\n")
-        self.assertEqual(tools.run("bash", {"cmd": "grep -ril 'speak friend' skills | sort"}, c)[0], "skills/bree/SKILL.md\nskills/moria/SKILL.md")
+        self.assertEqual(tools.run("bash", {"cmd": "grep -ril 'speak friend' skills | sort"}, c)[0],
+                         "skills/bree/SKILL.md\nskills/moria/SKILL.md\nskills/moria/gates/SKILL.md")
 
 
 class AuditRegressions(unittest.TestCase):
@@ -369,9 +387,10 @@ class Home(unittest.TestCase):
         skill.write_text(skill.read_text() + "\n")
         self.assertEqual(home.commit("learned"), ["skills/deploy/SKILL.md"])
         self.assertEqual(home.commit("nothing"), [])
-        prompt = home.system_prompt("/tmp")
-        self.assertNotIn("User prefers tabs.", prompt)
-        self.assertEqual(prompt, home.system_prompt("/tmp"))  # stable bytes -> cacheable
+        prompt = home.system_prompt(CFG, "/tmp", ["servant"])
+        for needle in ("User prefers tabs.", "servant"):
+            self.assertIn(needle, prompt)
+        self.assertEqual(prompt, home.system_prompt(CFG, "/tmp", ["servant"]))  # stable bytes -> cacheable
         (home.HOME / "sessions/x.jsonl").write_text("{}")
         self.assertEqual(home.commit("sessions are not versioned"), [])
 

@@ -7,12 +7,12 @@ About 2,400 lines of Python in 17 files. No dependencies: only the standard libr
 
 | | |
 |---|---|
-| Code | 2,429 lines of Python (a test fails past 2,700) |
+| Code | 2,557 lines of Python (a test fails past 2,700) |
 | Tools the model sees | 4: `bash`, `read`, `edit`, `mcp` |
-| Commands | 13 |
-| Settings in `config.json` | 17 |
-| Fixed part of every request | About 1,000 characters in a new home: the system prompt (430: the soul and two lines) and three tool schemas (600). The `mcp` tool adds 200 when a server is named. That is about 260 tokens at 4 characters each; a real tokenizer counts more, and a provider adds its own text when tools are sent |
-| Tests | 146, with no model call |
+| Commands | 15 |
+| Settings in `config.json` | 18 |
+| Fixed part of every request | About 3,800 characters in a new home: the system prompt (2,750) and three tool schemas (1,100). The `mcp` tool adds 300 when a server is named. That is about 950 tokens at 4 characters each; a real tokenizer counts more, and a provider adds its own text when tools are sent. On a real home, with 4,000 characters of memory in the prompt, the smallest ask was 3,791 tokens (#104) |
+| Tests | 150, with no model call |
 
 Counted on 2026-11-25.
 
@@ -46,7 +46,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 |---|---|---|
 | Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,400 lines in 17 files |
 | Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
-| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 1,000 characters in a new home, 260 tokens at 4 characters each, and the same with 700 skills and any memory: none of it is sent unasked. Not measured with a real tokenizer since the prompt became two lines; it was 2.6K real tokens on 2026-11-23, when the prompt was ten times as long, and 8.2K with 103 skills listed |
+| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway. 36,794 for the smallest ask, "what is 1+1", on 2026-11-25 (#104) | 3,791 tokens for the same ask on the same home, with 4,000 characters of memory in the prompt. About 3,800 characters in a new home, and the same with 700 skills: none is listed. It was 8.2K tokens with 103 skills listed |
 | Agents | Subagents and delegation | One agent, one conversation |
 | MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
 | Skills | Loaded whole on every use, however large they have grown | One on each subject, as thick as it needs. Never listed in the prompt and never read whole: found with `grep`, read in pieces of at most 8,000 chars |
@@ -79,9 +79,10 @@ Hermes (issue #81), not from a reading of the Hermes code.
 ## Benchmark against Hermes
 
 These numbers are from the mote of 2026-11-23 (commit `e891be5`) and have not been run again.
-Since then mote changed much: all of the text about the harness, the memory and the open problems left the prompt for files that the
+Since then mote changed much: most of the text about the harness left the prompt for a file that the
 agent reads when it needs it, its own summary became the
-only compaction. So mote today would not give these numbers. To run it yourself, on real Gumroad tasks that
+only compaction, and the search for a skill is the agent's own. So mote today would not give these numbers. A newer
+run, of twelve tasks, is under [Where the tokens go](#where-the-tokens-go). To run it yourself, on real Gumroad tasks that
 anyone can clone, see [benchmarks/](benchmarks/README.md): it has the commands, and a prompt that
 makes a coding agent run them and report.
 
@@ -152,7 +153,7 @@ Flags: `-m model`, `-e effort`, `--session <id>`. In chat: `/new /cost /exit`.
 
 ```
 SOUL.md                 who it is and how it talks
-BODY.md                 its memory: durable facts, any length; read when a task needs it, the top first
+BODY.md                 its memory: durable facts, any length; the top 4,000 chars ride in every request
 skills/<name>/          what it knows about one subject, any length; SKILL.md is the way in
 skills/<name>/.env      the secrets for that subject (never in git, never shown to the model)
 problems/<name>.md      work it could not finish, one file each
@@ -166,7 +167,7 @@ sessions/               transcripts, one JSONL per session, and the state of eac
 ### `SOUL.md` and `BODY.md`
 
 The soul is what you give the agent. The body is what the agent makes of its life: the store
-of its memories, which it writes by itself. The soul is the prompt of every request; the body is read when a task needs it.
+of its memories, which it writes by itself. Both files are in the prompt of every request.
 They are two files because two different writers own them.
 
 | | `SOUL.md` | `BODY.md` |
@@ -174,18 +175,18 @@ They are two files because two different writers own them.
 | What it holds | Who the agent is and how it talks | The agent's memory: what it has learned about you and your setup |
 | Who writes it | You, with the agent. It changes the file only when you ask | The agent, by itself, whenever it learns a fact or finds one that is stale |
 | How often it changes | Almost never | All the time |
-| How much is in the prompt | All of it, so keep it short | None of it: the agent reads the top when the ask is about you, and `mote recall` finds the rest |
+| How much is in the prompt | All of it, so keep it short | The first 4,000 chars (`body_in_prompt`; 0 is none of it); `mote recall` finds the rest |
 | Example | "Be direct. No emoji. Answer in English." | "The user deploys with `make ship`. Staging is on Fly." |
 
 The reason for the split: after a long turn the agent looks back and rewrites its body. With
 one file, that step could rewrite the agent's voice by accident. With two, the file that the
 agent edits all the time is not the file that says who it is.
 
-A new home starts with an empty body. What every mote knows about itself, such as its own
-commands and how its files work, is not memory: it is in [`mote/HARNESS.md`](mote/HARNESS.md), beside
-the code. The prompt names that file, and nothing makes the agent read it: it knows what it is in a line, as a person does, and reads the
-part a task touches. So this text costs tokens when it is used, not in
-every request. The file changes with the code, and a test fails when a command is missing from it.
+A new home starts with an empty body. What every mote knows about itself, such as its own commands and how its files
+work, is not memory: it is in [`mote/HARNESS.md`](mote/HARNESS.md), beside the code and outside the home, because it is
+about mote and not about the person. The prompt has one line for each subject and names that file, and the agent reads
+the part it needs the first time a task touches it. So this text costs tokens when it is used, not in every request.
+The file changes with the code, and a test fails when a command is missing from it.
 
 A rule of thumb: if you would be surprised that the agent changed it by itself, it belongs in
 `SOUL.md`. This is an instruction to the agent and not a lock: nothing stops an edit.
@@ -255,8 +256,10 @@ before the task and fixes it when it turns out wrong.
 
 After a turn with `learn_after` tool calls or more (8; 0 is never), the harness asks for one more turn, the
 reflection: the agent looks back over the work and puts what it would want next time in the skill of its subject, and
-durable facts about you in `BODY.md`, or answers `nothing to keep`. It is one request on the cached conversation. It
-is not shown: your answer is the one from before it, and a client sees the state go to `running` once more.
+durable facts about you in `BODY.md`, or answers `nothing to keep`. It is not shown: your answer is the one from before
+it, and a client sees the state go to `running` once more. It is not free: it is at least one more request with the
+whole conversation in it, and more when it writes. What it costs on real tasks, and whether what it writes is worth
+that, is not measured yet.
 
 Knowledge has no size limit. A skill can be 500,000 characters. What is limited is how much is
 recalled at once: any single read returns at most 8,000 chars and says how much more
@@ -271,12 +274,12 @@ A skill is thick: 100 to 500 pages, at 1,000 characters a page, so 100,000 to
 500,000 characters in one Markdown file. 500,000 is the most. Nothing stops a larger file, but the
 edit tool tells the agent when a file of its home passes it, and to move a part into a file of its
 own. A few hundred skills on a few hundred subjects are what an
-agent knows; thousands of thin notes mostly say what the model knew already. So the harness file tells the
+agent knows; thousands of thin notes mostly say what the model knew already. So the prompt tells the
 agent to add what it learns to the skill of its subject, and to start a new one only for a new subject.
 
 Nothing lists the skills and nothing finds one for the agent: a list of 734 names is 9,243 tokens in every request.
-The agent searches: `grep -ril <word> skills` names the skills that hold a word, `mote recall <words>` gives the lines
-around the best hits, and it chains searches as it learns what to look for.
+The prompt has their count and how to search: `mote recall <words>` gives the lines around the best hits in one step,
+`grep` gives more of one skill, and the agent chains searches as it learns what to look for.
 
 A search or a procedure that it does the same way twice becomes a script, a file that runs, in the folder of the skill
 it belongs to. A script gives the same answer every time and costs no thought. Scripts are not a folder of their own:
@@ -606,19 +609,34 @@ no protocol.
 
 ## Where the tokens go
 
-A session starts with almost nothing and reads more only when its task needs more:
+A request sends the prompt, the tools and all of the conversation before it. So a task of many steps pays for its
+prompt once for each step, and for the result of each step once for every step after it. The second part is the
+large one in any long task: it grows with the square of the number of steps. A token is saved by a step that is not
+taken, and by a result that is small.
 
-| Step | What is read | About |
-|---|---|---|
-| Every request | The soul, two lines that say what it is and name the harness file, and the names of the tools | 1,000 characters |
-| When a task turns on how it works | The first part of `HARNESS.md`, about 2,400 characters, or one part of it | Hundreds |
-| When the task touches it | The top of `BODY.md`, the open problems | Hundreds to thousands |
-| When the task needs depth | The lines around the hits of `mote recall`, or one part of a skill | Thousands |
+This was measured the hard way (#104, 2026-11-25). Twelve real tasks, Claude Opus 5.5 at medium effort, one run of
+each, the tokens sent in all requests, and the answers graded by a model from 1 to 5:
 
-An ask that the model can answer from what it knows stops at the first row.
+| | Tokens | Requests | The smallest ask | Grade |
+|---|---|---|---|---|
+| mote with the prompt of this README, and a line under each message that named the skills which may cover it | 2.87M | 142 | 3,791 | 3.92 |
+| mote with a prompt of the soul and two lines, the rest for the agent to read when it wants, and a reflection after long turns | 5.88M | 208 | 989 | 4.33 |
+| Hermes | 9.13M | 147 | 36,794 | 4.50 |
 
-- Fixed prefix (prompt plus tools) is about 1,000 characters with a new home, and it does not grow with the number of skills
-  or the size of the memory: nothing lists them, and the agent searches. With the list, a home with 734 skills paid 24,910 tokens in every request.
+- The short prompt made the smallest ask cost a quarter, and the six short tasks together 4% less. The six long tasks
+  cost twice as much, and they are 97% of the tokens: their requests grew by a half, from 124 to 185, and the results
+  in them grew too.
+- So the prompt has the lines that keep the steps few and their results small, and the tools say how they are used. A
+  test fails when one of those lines leaves, and a line leaves only when a run of whole tasks says it costs nothing.
+- The grades went the other way, by less than is sure: one point on one task is noise, and the means differ by half a
+  point. More steps may also be more checking.
+- mote as it is now has not been run on these tasks. It has the prompt of the first row without the line that named
+  the skills, and it has the reflection.
+
+What else keeps the tokens down:
+
+- Fixed prefix (prompt plus tools) is about 3,800 characters with a new home, and it does not grow with the number of skills:
+  none is listed, and the agent searches. With the list, a home with 734 skills paid 24,910 tokens in every request.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
 - Long tool output is cut in the middle; the full text goes to a file the agent can grep.
@@ -676,7 +694,7 @@ profile 50` picks 50 sessions at random, replays them, and lists each part with 
 ## Config
 
 `~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `key`, `models`, `request`, `vertex_project`,
-`vertex_region`, `model`, `effort`, `max_tokens`, `compact_at`, `keep_recent`, `learn_after`, `output_cap`,
+`vertex_region`, `model`, `effort`, `max_tokens`, `compact_at`, `keep_recent`, `body_in_prompt`, `learn_after`, `output_cap`,
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time),
 `whisper` (the command of whisper.cpp, for `mote listen`),
 `to` (the URL that gets what a calendar event said).

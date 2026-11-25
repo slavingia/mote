@@ -322,31 +322,31 @@ class StartingBody(unittest.TestCase):
         self.assertGreater(len(commands), 10)
         self.assertEqual([c for c in sorted(commands) if f"`mote {c}" not in harness], [])
         self.assertIn("`mote --json`", harness)
-        first = harness.split("\n## ")[0]
-        prompt = home.system_prompt("/tmp")
-        self.assertIn("Before the first tool call of any other task, read the first", prompt)
-        self.assertIn("they say how your tools, memory and skills work and what to read next.", prompt)
-        self.assertEqual(prompt, home.read("SOUL.md") + "\n\n" + "\n".join(prompt.splitlines()[-3:]) + "\n")  # the soul and three lines
-        self.assertIn("ask for only what you need", prompt)  # put back after #104: the prompt without the harness text cost twice the tokens
-        for subject in ("calendar/", "mote recall", "- bash `{cmd, timeout}`", "- read `{path, offset, limit}`",
-                        "- edit `{path, old, new}`", "- mcp `{server, tool, args}`", "deletes, overwrites, sends or spends"):
-            self.assertIn(subject, first)  # the first part says what there is and how the tools are used
-            self.assertNotIn(subject, prompt)
-        self.assertLess(len(first), 2500)
+        prompt = home.system_prompt(home.config(), "/tmp", [])
+        self.assertIn(f"{home.SRC}/mote/HARNESS.md", prompt)
+        for subject in ("BODY.md", "skills/", "problems/", "calendar/", "mote state plan", "Secrets", "SOUL.md", "sessions/"):
+            self.assertIn(subject, prompt)  # one line for each, so the agent knows it is there
+        # What keeps the steps of a long task few and their results small. A prompt without these was tried (#104):
+        # twelve real tasks cost twice the tokens. A test fails when one of them leaves, so that it is measured first.
         from mote import tools
-        self.assertLess(len(json.dumps(tools.SCHEMAS)), 820)  # the names of the tools and of what they take, and no more
-        self.assertIn('`mote "<task>"` is another me', first)  # the agent knows that it can hand a part to another mote
+        for rule in ("ask for only what you need: grep, head or jq in place of a whole file", "one command in place of three",
+                     "independent calls in the same step", "deletes, overwrites, sends or spends", "Before a task, search for its subject first"):
+            self.assertIn(rule, prompt)
+        self.assertIn("Calls in one reply run at the same time: chain dependent commands with &&.", tools.SCHEMAS[0]["description"])
+        self.assertIn("Long output is cut in the middle", tools.SCHEMAS[0]["description"])
+        self.assertIn("300 lines from `offset`", tools.SCHEMAS[1]["description"])
+        self.assertIn("must occur exactly once", tools.SCHEMAS[2]["description"])
         for heading in ("## BODY.md", "## Skills", "## Problems", "## Calendar", "## Plan, display and state", "## Secrets", "## Other motes",
                         "## Sessions of several", "## Sessions with people", "## Scripts", "## Reflection"):
             self.assertIn(heading, harness)  # and a part to read for each
 
     def test_a_new_home_starts_with_an_empty_memory(self):
         fresh = os.path.join(tempfile.mkdtemp(), "home")
-        code = "from mote import home; home.init(); print(len(home.system_prompt('/tmp')) - len(home.read('SOUL.md')))"
+        code = "from mote import home; home.init(); print(len(home.system_prompt(home.config(), '/tmp', [])))"
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              env={**os.environ, "MOTE_HOME": fresh}).stdout
         self.assertEqual(Path(fresh, "BODY.md").read_text(), "# The user and their setup\n(nothing yet)\n")
-        self.assertLess(int(out), 700)  # what every request carries beside the soul: 2,700 characters before, 675 now
+        self.assertLess(int(out), 3000)  # the fixed part of every request: it was 5,700 characters with the text of the harness in the prompt
 
 
 class Models(unittest.TestCase):
@@ -702,6 +702,7 @@ class State(unittest.TestCase):
         self.assertIn("1 sampled: 2 requests, 343 tokens sent", out)  # 100 + 40 + 3, then 200
         rows = {line.split("  ")[-1].lstrip("# "): line.split() for line in out.splitlines()[3:]}
         self.assertEqual(rows["tools"][2], "2.0")  # the tools and the prompt went with both requests
+        self.assertEqual(rows["prompt/Skills"][2], "2.0")
         self.assertEqual(rows["user/text"][2], "2.0")
         self.assertEqual(rows["call/bash/mote recall"][2], "1.0")  # the call and its result only with the second
         self.assertEqual(rows["result/bash/mote recall"][2], "1.0")

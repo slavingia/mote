@@ -23,11 +23,20 @@ def _schema(name, description, required, **props):
 
 S, I, O = {"type": "string"}, {"type": "integer"}, {"type": "object"}
 
-SCHEMAS = [  # names only: a schema is paid for in every request, so how to use a tool is in HARNESS.md, read when needed
-    _schema("bash", "Shell.", ["cmd"], cmd=S, timeout=I),
-    _schema("read", "A file.", ["path"], path=S, offset=I, limit=I),
-    _schema("edit", "Change a file.", ["path", "new"], path=S, old=S, new=S),
-    _schema("mcp", "A connector.", [], server=S, tool=S, args=O),
+SCHEMAS = [
+    _schema("bash", "Run a shell command. The working directory persists between calls. "
+            "Long output is cut in the middle and saved in full to a file. "
+            "Start long-running processes with nohup and a log file. "
+            "Calls in one reply run at the same time: chain dependent commands with &&.",
+            ["cmd"], cmd=S, timeout={**I, "description": "seconds, default 120"}),
+    _schema("read", "Read a text file (300 lines from `offset` unless `limit` is given) or view an image.",
+            ["path"], path=S, offset={**I, "description": "first line, 1-based"}, limit=I),
+    _schema("edit", "Replace `old`, which must occur exactly once, with `new`. "
+            "Without `old`, write `new` as the whole file.",
+            ["path", "new"], path=S, old=S, new=S),
+    _schema("mcp", "Use a connector. With only `server`, list its tools. "
+            "With `tool` and `args`, call one.",
+            [], server=S, tool=S, args=O),
 ]
 
 def schemas():

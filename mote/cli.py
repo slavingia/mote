@@ -152,10 +152,9 @@ def manage(cmd, rest):
 
 LEARN = ("Before moving on, look back over the work above. If you worked out a procedure you would want next time, hit "
          "a dead end worth avoiding, or were corrected, put it in the skill of its subject, and put any durable fact "
-         "about me or my setup in BODY.md (the parts `## Skills` and `## BODY.md` of HARNESS.md say how, if you have "
-         "not read them). Correct text where it stands instead of adding to the end. The bar is high: keep only what "
-         "would change how you act in a different session, and most turns leave nothing. Reply with one line saying "
-         "what you changed, or `nothing to keep`.")
+         "about me or my setup in BODY.md. Correct text where it stands instead of adding to the end. The bar is "
+         "high: keep only what would change how you act in a different session, and most turns leave nothing. Reply "
+         "with one line saying what you changed, or `nothing to keep`.")
 
 
 def run_turn(agent, text, images=()):
