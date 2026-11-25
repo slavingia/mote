@@ -83,7 +83,8 @@ Since then mote changed much: the fixed prefix grew from 1.7K to about 2.4K toke
 `mote fetch`, parallel calls, the calendar, the starting body, the state), its own summary became the
 only compaction, and the turn of reflection after a long turn is gone, which is one model call less
 after most turns. So mote today would not give these numbers. To run it yourself, on real Gumroad tasks that
-anyone can clone, see [benchmarks/](benchmarks/README.md).
+anyone can clone, see [benchmarks/](benchmarks/README.md): it has the commands, and a prompt that
+makes a coding agent run them and report.
 
 Six real requests taken from one team's Hermes history, each run once on Hermes and once
 on mote (2026-11-23).
