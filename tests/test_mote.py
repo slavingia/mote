@@ -16,6 +16,7 @@ from mote import home, mcp, secrets, tools  # noqa: E402
 home.init()
 home.track()
 CFG = home.config()
+FULL = {**CFG, "skill_index": "full"}  # every skill listed in the prompt, the behaviour before `pointer`
 
 
 USE = f"import sys\nsys.path.insert(0, {str(Path(__file__).parent)!r})\nfrom connector import tool, run\n"  # tests/connector.py
@@ -209,9 +210,27 @@ class Recall(unittest.TestCase):
         d.mkdir(parents=True, exist_ok=True)
         (d / "SKILL.md").write_text("---\nname: long\ndescription: " + "a" * 139 + "bcd\n---\n")
         self.addCleanup(lambda: ((d / "SKILL.md").unlink(), d.rmdir()))
-        self.assertIn("- long: " + "a" * 139 + "b\n", home.system_prompt(CFG, "/tmp", []))
+        self.assertIn("- long: " + "a" * 139 + "b\n", home.system_prompt(FULL, "/tmp", []))
 
-    def test_the_skill_list_can_be_a_pointer_or_only_the_top(self):
+    def test_the_prompt_names_the_way_to_a_skill_instead_of_the_list(self):
+        """`skill_index: pointer` (the default) keeps the whole list out: the prompt says how many there are and how
+        to find one, so a home with hundreds of skills does not pay for all of them on every request."""
+        for name in ("bree", "moria"):
+            d = home.HOME / "skills" / name
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {name} lore.\n---\n# Gates\nSpeak.\n")
+        prompt = home.system_prompt(CFG, "/tmp", [])
+        self.assertNotIn("bree lore", prompt)
+        self.assertIn("one per subject", prompt)
+        self.assertIn("skills/<name>/SKILL.md", prompt)
+        self.assertIn("`mote recall <words>`", prompt)
+        self.assertIn("grep -ril", prompt)
+        self.assertNotIn("ls skills", prompt)  # no way to list them is named: 734 names are 9,243 tokens. The agent searches
+        self.assertNotIn("more not listed", prompt)
+        for name in ("bree", "moria"):
+            (home.HOME / "skills" / name / "SKILL.md").unlink()
+
+    def test_the_top_sixty_can_be_listed_in_place_of_all(self):
         made = []
         for i in range(70):
             d = home.HOME / f"skills/many{i:02d}"
@@ -219,17 +238,17 @@ class Recall(unittest.TestCase):
             (d / "SKILL.md").write_text(f"---\nname: many{i:02d}\ndescription: {'word ' * (i + 1)}\n---\n")
             made.append(d)
         self.addCleanup(lambda: [((d / "SKILL.md").unlink(), d.rmdir()) for d in made])
-        count = lambda cfg: home.system_prompt(cfg, "/tmp", []).count("\n- many")
-        self.assertEqual(count(CFG), 70)
-        pointer = home.system_prompt({**CFG, "skill_index": "pointer"}, "/tmp", [])
+        full = home.system_prompt(FULL, "/tmp", [])
+        self.assertEqual(full.count("\n- many"), 70)
+        pointer = home.system_prompt(CFG, "/tmp", [])
         self.assertEqual(pointer.count("\n- many"), 0)
-        self.assertIn("more in", pointer)
-        self.assertIn("`mote recall <words>` finds the one for a task; do not `ls` them", pointer)
         top = home.system_prompt({**CFG, "skill_index": "top"}, "/tmp", [])
+        self.assertLessEqual(top.count("\n- many"), 60)
         self.assertIn("- many69:", top)       # the longest descriptions stay
         self.assertNotIn("- many00:", top)    # the shortest go behind the pointer
+        self.assertIn("more in skills/, not listed", top)
         self.assertLess(len(pointer), len(top))
-        self.assertLess(len(top), len(home.system_prompt(CFG, "/tmp", [])))
+        self.assertLess(len(top), len(full))
 
     def test_unlisted_skill_stays_out_of_the_prompt_but_is_recalled(self):
         from mote.recall import recall
@@ -237,14 +256,14 @@ class Recall(unittest.TestCase):
             d = home.HOME / "skills" / name
             d.mkdir(parents=True, exist_ok=True)
             (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {name} lore.\n{flag}---\n# Gates\nSpeak friend and enter.\n")
-        prompt = home.system_prompt(CFG, "/tmp", [])
+        prompt = home.system_prompt(FULL, "/tmp", [])
         self.assertIn("- bree: bree lore.", prompt)
         self.assertNotIn("moria", prompt)
-        self.assertIn("(1 more in ", prompt)
+        self.assertIn("(1 more not listed", prompt)
         self.assertIn("skills/moria/SKILL.md", recall("moria gates"))
         for name in ("bree", "moria"):
             (home.HOME / "skills" / name / "SKILL.md").unlink()
-        self.assertNotIn("more not listed", home.system_prompt(CFG, "/tmp", []))
+        self.assertNotIn("more not listed", home.system_prompt(FULL, "/tmp", []))
 
 
 class AuditRegressions(unittest.TestCase):
@@ -381,10 +400,10 @@ class Home(unittest.TestCase):
         skill.write_text(skill.read_text() + "\n")
         self.assertEqual(home.commit("learned"), ["skills/deploy/SKILL.md"])
         self.assertEqual(home.commit("nothing"), [])
-        prompt = home.system_prompt(CFG, "/tmp", ["servant"])
+        prompt = home.system_prompt(FULL, "/tmp", ["servant"])
         for needle in ("- deploy: Ship the app to testers.", "User prefers tabs.", "servant"):
             self.assertIn(needle, prompt)
-        self.assertEqual(prompt, home.system_prompt(CFG, "/tmp", ["servant"]))  # stable bytes -> cacheable
+        self.assertEqual(prompt, home.system_prompt(FULL, "/tmp", ["servant"]))  # stable bytes -> cacheable
         (home.HOME / "sessions/x.jsonl").write_text("{}")
         self.assertEqual(home.commit("sessions are not versioned"), [])
 

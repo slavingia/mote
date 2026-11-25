@@ -98,26 +98,6 @@ The six requests of the table in the main README are from a private repo and are
   compression are not in its session totals, so its numbers are a lower bound.
 - **Neither agent asks before a command.** Hermes runs with `--yolo`, and mote has no approvals. The sandbox is the guard.
 
-## Overhead and leverage
-
-One number to judge a change of the harness by: the grade it earned for each 100K tokens it added
-to what the person typed.
-
-    asked    = the tokens of the request alone
-    overhead = what the harness puts on the wire that is not the request and not the job:
-               the system prompt and the tool schemas, once for each request, and what the
-               agent read of its own home (memory, skills, mote/HARNESS.md)
-    leverage = (grade - 1) / (overhead / 100,000)
-
-Grade 1 is the floor, so `grade - 1` is what the harness earned. Higher is better. `run.py` records
-`asked` and `overhead` for each run, and `report.py` prints both columns and the mean for each agent.
-
-- Tokens here are characters divided by 4, so that a run needs no call to count them. A real
-  tokenizer gives larger numbers; the two agents are counted the same way.
-- **For Hermes the overhead is not complete, and may be empty.** Its store has no tool schemas, and
-  the system prompt is read from a column, `system_prompt`, that was not checked against a real
-  Hermes store. With no such column, the report shows `-` for Hermes.
-
 ## Limits
 
 - Each agent is started by its own command line, so start-up time is in the seconds.

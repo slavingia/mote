@@ -24,8 +24,8 @@ DEFAULTS = {
     "max_tokens": 32000,
     "compact_at": 100000,  # input tokens at which mote asks the model for a summary of the older context
     "keep_recent": 20000,  # tokens of recent conversation kept word for word (estimated as chars/4)
-    "skill_index": "full",  # the skills in the prompt: "full" (one line each), "top" (the 60 with the most to say), "pointer" (none)
-    "body_in_prompt": 1000,  # chars of BODY.md carried in every request; the rest is recalled by search
+    "skill_index": "pointer",  # the skills in the prompt: "pointer" (none, only how to find one), "top" (the 60 with the longest description), "full" (all)
+    "body_in_prompt": 4000,  # chars of BODY.md carried in every request; the rest is recalled by search
     "output_cap": 8000,  # max chars of one tool result
     "parallel": True,  # run the tool calls of one reply at the same time; false runs them in the order written
     "whisper": "",  # the command of whisper.cpp with its model, for `mote listen`: "whisper-cli -m ~/models/ggml-base.en.bin"
@@ -160,13 +160,26 @@ def memory(shown):
 
 def system_prompt(cfg, cwd, servers):
     """Built once per session and then frozen, so the prompt cache holds."""
-    listed, index = skills(), cfg.get("skill_index", "full")
-    shown = [] if index == "pointer" else sorted(listed, key=lambda s: -len(s[1]))[:60] if index == "top" else listed
-    lines = [f"- {n}: {d}" for n, d in sorted(shown)]
-    if hidden := len(listed) - len(shown) + len(skills(listed=False)):  # a list of names costs more than a search: say so
-        lines.append(f"({hidden} more in {HOME}/skills, not listed. `mote recall <words>` finds the one for a task; "
-                     f"do not `ls` them. Then read the opening of its SKILL.md.)")
-    skill_lines = "\n".join(lines) or "(none yet)"
+    mode = cfg.get("skill_index", "pointer")
+    if mode == "pointer":
+        # The way to a skill, not the list of them: a home with hundreds of skills spends tens of thousands of tokens on
+        # the list, and a task needs one or two. No way to list them is named: a list of 734 names is 9,243 tokens, so the
+        # agent searches, and how to search is in the harness file.
+        skill_lines = (f"You have {len(skills()) + len(skills(listed=False))} skills, one per subject, in skills/<name>/SKILL.md. "
+                       "They are not listed here and you do not list them: search. `mote recall <words>` finds the right one "
+                       "by content, and `grep -ril <word> skills --include=SKILL.md` by a word. Then read the opening of that "
+                       "SKILL.md only. Before a task a skill may cover, search first.")
+    elif mode == "top":
+        ranked = sorted(skills(), key=lambda s: -len(s[1]))
+        lines = [f"- {n}: {d}" for n, d in ranked[:60]]
+        if rest := len(ranked) - 60 + len(skills(listed=False)):
+            lines.append(f"({rest} more in skills/, not listed: `mote recall <words>` finds one)")
+        skill_lines = "\n".join(lines)
+    else:
+        lines = [f"- {n}: {d}" for n, d in skills()]
+        if hidden := len(skills(listed=False)):
+            lines.append(f"({hidden} more not listed; `mote recall <words>` finds them)")
+        skill_lines = "\n".join(lines) or "(none yet)"
     return f"""{read("SOUL.md")}
 
 # Harness

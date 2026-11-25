@@ -40,26 +40,18 @@ def main():
         rows[r["task"], r["agent"]].append(r)
     grades_file = B / "results" / "grading" / "grades.json"
     grades = json.loads(grades_file.read_text()) if grades_file.exists() else {}
-    print("| Task | Agent | Runs | Tokens sent | Overhead | Requests | Cost | Seconds | Grade | Leverage |\n"
-          "|---|---|---:|---:|---:|---:|---:|---:|:---:|---:|")
-    notes, suite = [], defaultdict(list)
+    print("| Task | Agent | Runs | Tokens sent | Requests | Cost | Seconds | Grade |\n|---|---|---:|---:|---:|---:|---:|:---:|")
+    notes = []
     for (task, agent), runs in sorted(rows.items()):
         use = [r["usage"] for r in runs if r["usage"]]
         sent = [u["in"] + u["read"] + u["write"] for u in use]
         dollars = [c for c in (cost(MODEL, u) for u in use) if c is not None]
         got = [g[agent] for name, g in grades.items() if re.fullmatch(re.escape(task) + r"-\d+", name) and agent in g]
         failed = sum(r["exit"] != 0 for r in runs)
-        # Overhead: the tokens the harness adds to what the person typed. Leverage: the grade it earned above the floor
-        # of 1, for each 100K tokens of overhead. A run with no overhead recorded (an older result, or Hermes) has none.
-        over = [u["overhead"] for u in use if u.get("overhead")]
-        leverage = (sum(got) / len(got) - 1) / (sum(over) / len(over) / 100_000) if got and over else None
-        if leverage is not None:
-            suite[agent].append((sum(over) / len(over), leverage))
         print(f"| {task} | {agent} | {len(runs)}{f' ({failed} failed)' if failed else ''} | "
-              f"{spread(sent, lambda v: f'{v / 1000:.0f}K')} | {spread(over, lambda v: f'{v / 1000:.1f}K')} | "
-              f"{spread([u['requests'] for u in use], lambda v: f'{v:.0f}')} | "
+              f"{spread(sent, lambda v: f'{v / 1000:.0f}K')} | {spread([u['requests'] for u in use], lambda v: f'{v:.0f}')} | "
               f"{spread(dollars, lambda v: f'${v:.2f}')} | {spread([r['seconds'] for r in runs], lambda v: f'{v:.0f}')} | "
-              f"{spread(got, lambda v: f'{v:.1f}')} | {'-' if leverage is None else f'{leverage:.1f}'} |")
+              f"{spread(got, lambda v: f'{v:.1f}')} |")
         reflect = [u["reflection"] for u in use if u.get("reflection", {}).get("requests")]
         if agent == "mote" and use:
             model = sum(u.get("model_seconds", 0) for u in use) / len(use)
@@ -69,9 +61,6 @@ def main():
                 share = sum(cost(MODEL, {**x, "write": x["write"]}) or 0 for x in reflect) / max(sum(dollars), 1e-9)
                 line += f" The reflection turn ran in {len(reflect)} of {len(use)} runs and was {share:.0%} of the cost."
             notes.append(line)
-    for agent, rows_ in sorted(suite.items()):
-        notes.append(f"- {agent}: mean overhead {sum(o for o, _ in rows_) / len(rows_) / 1000:.1f}K tokens, "
-                     f"mean leverage {sum(v for _, v in rows_) / len(rows_):.1f} over {len(rows_)} tasks.")
     print("\n" + "\n".join(notes))
 
 

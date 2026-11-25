@@ -11,7 +11,7 @@ About 2,400 lines of Python in 17 files. No dependencies: only the standard libr
 | Tools the model sees | 4: `bash`, `read`, `edit`, `mcp` |
 | Commands | 13 |
 | Settings in `config.json` | 17 |
-| Fixed part of every request | About 3,600 characters in a new home: the system prompt (2,200) and the four tool schemas (1,400). That is about 900 tokens at 4 characters each; a real tokenizer counts more |
+| Fixed part of every request | About 3,600 characters in a new home: the system prompt (2,500) and three tool schemas (1,100). The `mcp` tool adds 300 when a server is named. That is about 900 tokens at 4 characters each; a real tokenizer counts more |
 | Tests | 146, with no model call |
 
 Counted on 2026-11-25.
@@ -151,7 +151,7 @@ Flags: `-m model`, `-e effort`, `--session <id>`. In chat: `/new /cost /exit`.
 
 ```
 SOUL.md                 who it is and how it talks
-BODY.md                 its memory: durable facts, any length; the top 1,000 chars ride in every request
+BODY.md                 its memory: durable facts, any length; the top 4,000 chars ride in every request
 skills/<name>/          what it knows about one subject, any length; SKILL.md is the way in
 skills/<name>/.env      the secrets for that subject (never in git, never shown to the model)
 problems/<name>.md      work it could not finish, one file each
@@ -173,7 +173,7 @@ They are two files because two different writers own them.
 | What it holds | Who the agent is and how it talks | The agent's memory: what it has learned about you and your setup |
 | Who writes it | You, with the agent. It changes the file only when you ask | The agent, by itself, whenever it learns a fact or finds one that is stale |
 | How often it changes | Almost never | All the time |
-| How much is in the prompt | All of it, so keep it short | The first 1,000 chars (`body_in_prompt`); `mote recall` finds the rest |
+| How much is in the prompt | All of it, so keep it short | The first 4,000 chars (`body_in_prompt`); `mote recall` finds the rest |
 | Example | "Be direct. No emoji. Answer in English." | "The user deploys with `make ship`. Staging is on Fly." |
 
 The reason for the split: after a long turn the agent looks back and rewrites its body. With
@@ -531,8 +531,10 @@ no protocol.
 
 ## Where the tokens go
 
-- Fixed prefix (prompt plus tools) is about 3,600 characters with a new home. With `skill_index` at `full`, each listed skill adds its
-  name and up to 140 chars of its description, about 55 tokens at most; `pointer` adds one line for all of them.
+- Fixed prefix (prompt plus tools) is about 3,600 characters with a new home. A listed skill adds its
+  name and up to 140 chars of its description, about 55 tokens at most, which is why `skill_index` defaults to `pointer`: the prompt carries the
+  count and how to search (`mote recall`, `grep`), about 60 tokens where the list was 24,910 for a home with 734 of them. It names no way to
+  list them: 734 names are 9,243 tokens. `full` lists every skill; `top` lists the 60 with the longest descriptions.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
 - Long tool output is cut in the middle; the full text goes to a file the agent can grep.
@@ -567,8 +569,9 @@ no protocol.
 
 `~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `key`, `models`, `request`, `vertex_project`,
 `vertex_region`, `model`, `effort`, `max_tokens`, `compact_at`, `keep_recent`, `body_in_prompt`, `output_cap`,
+`skill_index` (`pointer` keeps the skill list out of the prompt and says how to search for one; `top` lists the
+60 skills with the longest descriptions; `full` lists every skill),
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time),
-`skill_index` (`full` lists every skill in the prompt, `top` the 60 with the longest description, `pointer` none: the agent finds one with `mote recall`),
 `whisper` (the command of whisper.cpp, for `mote listen`),
 `to` (the URL that gets what a calendar event said).
 

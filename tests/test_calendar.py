@@ -336,7 +336,6 @@ class StartingBody(unittest.TestCase):
                              env={**os.environ, "MOTE_HOME": fresh}).stdout
         self.assertEqual(Path(fresh, "BODY.md").read_text(), "# The user and their setup\n(nothing yet)\n")
         self.assertLess(int(out), 2600)  # the fixed part of every request: it was 5,700 characters with the text in the prompt
-        self.assertEqual(home.DEFAULTS["body_in_prompt"], 1000)
 
 
 class Models(unittest.TestCase):
