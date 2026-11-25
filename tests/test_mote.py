@@ -68,9 +68,9 @@ class Tools(unittest.TestCase):
     def test_knowledge_can_be_any_length_but_is_recalled_in_pieces(self):
         c = ctx()
         skill = home.HOME / "skills/tolkien/SKILL.md"
-        book = "---\nname: tolkien\ndescription: Everything about Middle-earth.\n---\n" + "\n".join(
+        long = "---\nname: tolkien\ndescription: Everything about Middle-earth.\n---\n" + "\n".join(
             f"line {i}: lore" for i in range(20000))
-        self.assertFalse(tools.run("edit", {"path": str(skill), "new": book}, c)[1])
+        self.assertFalse(tools.run("edit", {"path": str(skill), "new": long}, c)[1])
         out, _ = tools.run("read", {"path": str(skill)}, c)
         self.assertLess(len(out), 9000)
         self.assertIn("of 20004]", out)
@@ -190,7 +190,7 @@ class Recall(unittest.TestCase):
         (d / "SKILL.md").write_text("Lore of the Shire.\n\n" + "A long road.\n" * 500000 + "The Brandywine bridge.\n")
         took = time.time()
         self.assertIn("[skills/shire/SKILL.md:500001]\nA long road.\nA long road.\nThe Brandywine bridge.", recall("brandywine"))
-        self.assertLess(time.time() - took, 2)  # a book of six million characters
+        self.assertLess(time.time() - took, 2)  # a file of six million characters
         self.assertEqual(recall("a of"), "nothing found")  # no word to search for
         self.assertEqual(recall("zzzxqy"), "nothing found")
         (d / "SKILL.md").unlink()
@@ -211,9 +211,9 @@ class Recall(unittest.TestCase):
         self.assertIn(f"(3 older ones not listed; `ls {d}`)", prompt)
         self.assertTrue(recall("blocked by a balrog").startswith("## problems/balrog.md\n\n[problems/balrog.md:1]\n# The bridge"))
 
-    def test_the_harness_names_the_book_and_the_prompt_asks_for_no_search(self):
-        """The prompt carries no list and no way to search for one: the harness names the books that may cover the ask,
-        so a session never lists the shelf or greps it."""
+    def test_the_harness_names_the_skill_and_the_prompt_asks_for_no_search(self):
+        """The prompt carries no list and no way to search for one: the harness names the skills that may cover the ask,
+        so a session never lists the skills or greps them."""
         for name in ("bree", "moria"):
             d = home.HOME / "skills" / name
             d.mkdir(parents=True, exist_ok=True)
@@ -221,24 +221,24 @@ class Recall(unittest.TestCase):
         self.addCleanup(lambda: [(home.HOME / "skills" / n / "SKILL.md").unlink() for n in ("bree", "moria")])
         prompt = home.system_prompt(CFG, "/tmp", [])
         self.assertNotIn("bree lore", prompt)  # no name and no description of a skill is in the prompt
-        self.assertIn(f"You have {len(list((home.HOME / 'skills').glob('*/SKILL.md')))} books in skills/", prompt)
+        self.assertIn(f"You have {len(list((home.HOME / 'skills').glob('*/SKILL.md')))} skills in skills/", prompt)
         self.assertIn("you do not list or grep them", prompt)
         self.assertNotIn("grep -ril", prompt)
-        self.assertIn("a book on one subject", prompt)
+        self.assertIn("all you know of one subject", prompt)
         self.assertIn("never many thin ones", prompt)
         self.assertNotIn("skill_index", home.DEFAULTS)
         self.assertIn("100,000 to 500,000 characters", prompt)
         c = tools.Ctx(cwd=str(home.HOME), cfg=CFG)
         thick = tools.run("edit", {"path": "skills/bree/SKILL.md", "new": "---\nname: bree\n---\n# Gates\nSpeak friend and enter.\n" + "a page of lore\n" * 30000}, c)
-        self.assertEqual(thick, ("ok", False))  # 450,000 characters: a thick book is what is wanted
+        self.assertEqual(thick, ("ok", False))  # 450,000 characters: a thick skill is what is wanted
         over = tools.run("edit", {"path": "skills/bree/SKILL.md", "old": "# Gates", "new": "# Gates\n" + "x" * 60000}, c)
-        self.assertIn("over the 500,000 of one book: move a part into a book of its own", over[0])
+        self.assertIn("over the 500,000 of one file: move a part into a file of its own", over[0])
         self.assertFalse(over[1])  # the edit is done; the note is advice
         self.assertEqual(tools.run("edit", {"path": "/tmp/big-not-in-the-home.md", "new": "x" * 600000}, c), ("ok", False))
         self.assertEqual(home.match("moria gates"), ["moria"])
         self.assertEqual(home.match("what colour is the sky"), [])
-        self.assertEqual(home.with_books("open the moria gates"), "open the moria gates\n\n(books that may cover this: moria)")
-        self.assertEqual(home.with_books("hello"), "hello")  # nothing fits, so nothing is added
+        self.assertEqual(home.with_skills("open the moria gates"), "open the moria gates\n\n(skills that may cover this: moria)")
+        self.assertEqual(home.with_skills("hello"), "hello")  # nothing fits, so nothing is added
 
 
 class AuditRegressions(unittest.TestCase):

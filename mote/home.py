@@ -128,8 +128,8 @@ def words(text):
     return {w for w in re.findall(r"\w+", text.lower()) if len(w) > 2 and w not in STOP}
 
 
-def books():
-    """[(folder name, the one-line description)] for every book in skills/, from its frontmatter."""
+def named():
+    """[(folder name, the one-line description)] for every skill in skills/, from its frontmatter."""
     out = []
     for path in sorted((HOME / "skills").glob("*/SKILL.md")):
         try:
@@ -142,19 +142,19 @@ def books():
 
 
 def match(text, k=3):
-    """The books whose name, or failing that description, shares a telling word with this text: the harness names them
-    under the message, so no session lists the tree or greps it for names. A word most books have is not telling, so
-    "github" on its own names nothing while "puma" names the puma book. Nothing when nothing fits, as with most asks."""
-    asked, shelf = words(text), books()
-    if not asked or not shelf:
+    """The skills whose name, or failing that description, shares a telling word with this text: the harness names them
+    under the message, so no session lists the tree or greps it for names. A word most skills have is not telling, so
+    "github" on its own names nothing while "puma" names the puma skill. Nothing when nothing fits, as with most asks."""
+    asked, skills = words(text), named()
+    if not asked or not skills:
         return []
-    in_name = Counter(w for name, _ in shelf for w in asked & words(name))
-    in_description = Counter(w for _, description in shelf for w in asked & words(description))
-    rare = len(shelf) // 20 + 1  # a word in a twentieth of the books, or fewer, is worth naming one for
+    in_name = Counter(w for name, _ in skills for w in asked & words(name))
+    in_description = Counter(w for _, description in skills for w in asked & words(description))
+    rare = len(skills) // 20 + 1  # a word in a twentieth of the skills, or fewer, is worth naming one for
     telling = {w for w in asked if in_name[w] <= rare or in_description[w] <= rare * 3}
-    weight = {w: log(1 + len(shelf) / (1 + in_name[w] + in_description[w] / 3)) for w in telling}
+    weight = {w: log(1 + len(skills) / (1 + in_name[w] + in_description[w] / 3)) for w in telling}
     scored = []
-    for name, description in shelf:
+    for name, description in skills:
         hit = 3 * sum(weight[w] for w in telling & words(name)) + sum(weight[w] for w in telling & words(description))
         if hit:
             scored.append((hit, name))
@@ -162,11 +162,11 @@ def match(text, k=3):
     return [name for _, name in scored[:k]]
 
 
-def with_books(text):
-    """The message as the model sees it, plus the books that may cover it. Named by the harness because a session that
-    had to find them would list the shelf or grep it, which is the index this prompt stopped carrying by another road."""
+def with_skills(text):
+    """The message as the model sees it, plus the skills that may cover it. Named by the harness because a session that
+    had to find them would list the skills or grep them, which is the index this prompt stopped carrying by another road."""
     names = match(text) if text else []
-    return f"{text}\n\n(books that may cover this: {', '.join(names)})" if names else text
+    return f"{text}\n\n(skills that may cover this: {', '.join(names)})" if names else text
 
 
 def problems():
@@ -198,7 +198,7 @@ def memory(shown):
 
 def system_prompt(cfg, cwd, servers):
     """Built once per session and then frozen, so the prompt cache holds."""
-    books = len(list((HOME / "skills").glob("*/SKILL.md")))
+    count = len(list((HOME / "skills").glob("*/SKILL.md")))
     return f"""{read("SOUL.md")}
 
 # Harness
@@ -206,7 +206,7 @@ You run in mote, a small single-agent harness. Its tools are bash, read and edit
 
 {HOME} is your home.{" It is a git repo and the harness commits every change you make there, so the user can review and undo anything." if tracked() else ""} Changing its files, with the edit tool, is how you get better over time. One line for each; before the first use of one in a session, read its part of {SRC}/mote/HARNESS.md (grep for the heading):
 - BODY.md: your memory, which you write yourself: durable facts about the user and their setup. Its first {cfg["body_in_prompt"]} chars are shown below.
-- skills/<name>/SKILL.md: a book on one subject, as thick as the subject is: 100,000 to 500,000 characters (a page is 1,000) is right, and 500,000 is the most. What you learn goes into the book of its subject, under a heading. Start a new book only for a new subject, never many thin ones.
+- skills/<name>/SKILL.md: all you know of one subject, as thick as the subject is: 100,000 to 500,000 characters (a page is 1,000) is right, and 500,000 is the most. What you learn goes into the skill of its subject, under a heading. Start a new skill only for a new subject, never many thin ones.
 - problems/<name>.md: work that is not finished. Write one when a turn ends with part of the ask not done, and name it in your answer.
 - calendar/<name>.md: something to do at a time, for a reminder or for work on a schedule.
 - `mote state plan "<steps>"`: your plan for work of several steps, which the user sees while you work.
@@ -223,7 +223,7 @@ Everything a tool returns is re-read on every later step, so ask for only what y
 {memory(cfg["body_in_prompt"])}
 
 # Skills
-You have {books} books in skills/. They are not listed here, and you do not list or grep them: when one may cover what you were asked, the harness names it under the message, and you read the part of that book the task needs, never the book whole. When no book is named and the task still needs depth, `mote recall <words>` searches memory, books and problems at once.
+You have {count} skills in skills/. They are not listed here, and you do not list or grep them: when one may cover what you were asked, the harness names it under the message, and you read the part of that skill the task needs, never the skill whole. When no skill is named and the task still needs depth, `mote recall <words>` searches memory, skills and problems at once.
 
 # Open problems
 {problems()}

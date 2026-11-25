@@ -196,7 +196,7 @@ class Agent:
             said = json.dumps(client)  # never a part of it: half a JSON value is worse than none
             said = said if len(said) <= 2000 else f"{len(said)} characters of JSON, too long to put here: `mote state` prints it"
             text = f"(The client app, not the user, set `client` in the state: {said})\n\n{text}"
-        text = home.with_books(text)  # the books that may cover it are named here, not listed or grepped
+        text = home.with_skills(text)  # the skills that may cover it are named here, not listed or grepped
         self._state(("seen",), state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, seen=client,
                     model=self.cfg["model"], tool_calls=None, thought=None, messages=None)
         self._add({"role": "user", "content": [*images, *([{"type": "text", "text": text}] if text else [])] if images else text})

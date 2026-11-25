@@ -49,7 +49,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 | Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 3,600 characters in a new home, 900 tokens at 4 characters each, and the same with 700 skills: none is listed. It was measured as 2.6K real tokens on 2026-11-23, when the prompt was twice as long, and 8.2K with 103 skills listed |
 | Agents | Subagents and delegation | One agent, one conversation |
 | MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
-| Skills | Loaded whole on every use, however large they have grown | Books: one on each subject, as thick as it needs. Never listed in the prompt and never read whole: found with `grep`, read in pieces of at most 8,000 chars |
+| Skills | Loaded whole on every use, however large they have grown | One on each subject, as thick as it needs. Never listed in the prompt and never read whole: found with `grep`, read in pieces of at most 8,000 chars |
 | Self-improvement | Skill and memory updates | The same, while it works: no extra turn asks it to look back. With `mote git`, every change is also a git commit you can read and revert |
 | State | SQLite database, config and backups spread over the home | Plain files in one folder; transcripts as JSONL. Git if you ask for it |
 | Approvals | Dangerous-command prompts | None. Every command runs. What may reach the agent, and what the machine lets it do, is set outside mote |
@@ -253,7 +253,7 @@ Skills are the mechanism. The prompt lists each skill as one line; the agent rea
 file before a matching task and fixes it when it turns out wrong. Nothing asks the agent to
 look back after a turn: the prompt tells it to write down what it learns while it works.
 
-Knowledge has no size limit. A skill can be a book. What is limited is how much is
+Knowledge has no size limit. A skill can be 500,000 characters. What is limited is how much is
 recalled at once: any single read returns at most 8,000 chars and says how much more
 there is, and the agent fetches the part it needs with `mote recall <words>`. Recall
 greps memory, skills and problems, and returns the few lines around the best matches,
@@ -262,17 +262,17 @@ its first empty line, so the part says what it is a part of. It is plain word ma
 no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `BODY.md` is always in mind, the rest
 is searched. Cost follows what is recalled, not what is known.
 
-A skill is a book, and books are thick: 100 to 500 pages, at 1,000 characters a page, so 100,000 to
+A skill is thick: 100 to 500 pages, at 1,000 characters a page, so 100,000 to
 500,000 characters in one Markdown file. 500,000 is the most. Nothing stops a larger file, but the
-edit tool tells the agent when a file of its home passes it, and to move a part into a book of its
-own. A few hundred books on a few hundred subjects are what an
+edit tool tells the agent when a file of its home passes it, and to move a part into a file of its
+own. A few hundred skills on a few hundred subjects are what an
 agent knows; thousands of thin notes mostly say what the model knew already. So the prompt tells the
-agent to add what it learns to the book of its subject, and to start a new one only for a new subject.
+agent to add what it learns to the skill of its subject, and to start a new one only for a new subject.
 
 The prompt lists no skill, and offers no way to list or search for one: a list of 734 names is 9,243 tokens, and a
-`grep` over the shelf is the same index by another road. The prompt gives the count, and the harness names the books
-that may cover each message, from the words of the ask scored against every book's name and description:
-`(books that may cover this: rails-migrations, deploy)`. About 40ms and about 20 tokens, nothing at all when none fit.
+`grep` over the folder is the same index by another road. The prompt gives the count, and the harness names the skills
+that may cover each message, from the words of the ask scored against every skill's name and description:
+`(skills that may cover this: rails-migrations, deploy)`. About 40ms and about 20 tokens, nothing at all when none fit.
 
 ## For a client
 

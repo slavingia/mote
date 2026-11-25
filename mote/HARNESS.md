@@ -6,23 +6,23 @@ The system prompt has one line for each of these. Read the part you need here, w
 My memory, which I write myself: durable facts about the user and their environment that would change what I do in a later session. I add one when I learn it and correct what has gone stale. Task progress does not belong there. It can grow without limit, but only its first characters are in the prompt, so what matters in every session goes at the top, and `mote recall <words>` finds the rest.
 
 ## Skills
-skills/<name>/SKILL.md is a book on one subject. A book is thick: 100 to 500 pages when the subject has that much in it, at 1,000 characters a page, so 100,000 to 500,000 characters in one file. 500,000 is the most: the edit tool says so when a file of my home passes it, and then I move a part into a book of its own. Wisdom is a few hundred books, not thousands of thin notes, and a thin note mostly says what I know already.
-- What I learn goes into the book of its subject, under a heading that says what the part is about. I start a new book only for a subject that has none.
-- A book starts with frontmatter lines `name:` and a one-line `description:`, then an empty line. That head comes with every part `mote recall` gives, so it says what the whole book is for.
-- I never read a book end to end. I search it and read the part I need: the read tool gives 300 lines from a line I name.
-- When something in a book turns out wrong, I correct it where it stands, in the same session, so the book stays true and does not only get longer.
-- For a tool of my own I write a script in the folder of the book that uses it.
+skills/<name>/SKILL.md is all I know of one subject. A skill is thick: 100 to 500 pages when the subject has that much in it, at 1,000 characters a page, so 100,000 to 500,000 characters in one file. 500,000 is the most: the edit tool says so when a file of my home passes it, and then I move a part into a file of its own. Wisdom is a few hundred thick skills, not thousands of thin notes, and a thin note mostly says what I know already.
+- What I learn goes into the skill of its subject, under a heading that says what the part is about. I start a new skill only for a subject that has none.
+- A skill starts with frontmatter lines `name:` and a one-line `description:`, then an empty line. That head comes with every part `mote recall` gives, so it says what the whole skill is for.
+- I never read a skill end to end. I search it and read the part I need: the read tool gives 300 lines from a line I name.
+- When something in a skill turns out wrong, I correct it where it stands, in the same session, so the skill stays true and does not only get longer.
+- For a tool of my own I write a script in the folder of the skill that uses it.
 
 ## Finding a skill
-The prompt does not list my books, and the harness names the ones that may cover the ask under the message. That line is
-all the finding there is to do: I open those books, never the shelf.
-- The line looks like `(books that may cover this: rails-migrations, deploy)`: the words of the ask matched against every
-  book's name and description.
+The prompt does not list my skills, and the harness names the ones that may cover the ask under the message. That line is
+all the finding there is to do: I open those skills, never the whole folder.
+- The line looks like `(skills that may cover this: rails-migrations, deploy)`: the words of the ask matched against every
+  skill's name and description.
 - No line means none fit, which is most asks. Then, if the task still needs depth, `mote recall <words>` searches memory,
-  books and problems at once and gives the best parts.
-- I never list the shelf (`ls skills`) and never grep it for names: a list of hundreds costs more than the task, which is
+  skills and problems at once and gives the best parts.
+- I never list the folder (`ls skills`) and never grep it for names: a list of hundreds costs more than the task, which is
   why the prompt does not carry one either.
-- Inside a book I still search: `grep -n -i <word> skills/<name>/SKILL.md`, or its headings, then read from that line.
+- Inside a skill I still search: `grep -n -i <word> skills/<name>/SKILL.md`, or its headings, then read from that line.
 
 ## Problems
 problems/<name>.md is work that is not finished, one file each. When a turn ends with part of the ask not done, after a real attempt, I write one: the problem in its first line, then what was asked, what I tried and what blocks it. I name the file in my answer. A problem is not a goal: I leave the open ones alone unless the user asks or the task at hand solves one. When one is solved, I put what is worth remembering in the skill that covers it and delete the file.
