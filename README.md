@@ -70,7 +70,7 @@ For anything of that kind it expects a connector or a shell command.
 
 What mote had and took out again, to stay small (#88): commands for the git history of the home,
 the Claude API shape in `mote serve`, a second model to fall back on after a refusal, compaction
-by the API, a turn of reflection after long turns, prices in dollars, and files that are MCP servers.
+by the API, prices in dollars, and files that are MCP servers.
 
 The token figures are measurements from one real Hermes install running Claude Opus 5.5,
 not general claims. The rows about what a client sees are from the notes of an agent that runs on
@@ -81,8 +81,7 @@ Hermes (issue #81), not from a reading of the Hermes code.
 These numbers are from the mote of 2026-11-23 (commit `e891be5`) and have not been run again.
 Since then mote changed much: all of the text about the harness, the memory and the open problems left the prompt for files that the
 agent reads when it needs it, its own summary became the
-only compaction, and the turn of reflection after a long turn is gone, which is one model call less
-after most turns. So mote today would not give these numbers. To run it yourself, on real Gumroad tasks that
+only compaction. So mote today would not give these numbers. To run it yourself, on real Gumroad tasks that
 anyone can clone, see [benchmarks/](benchmarks/README.md): it has the commands, and a prompt that
 makes a coding agent run them and report.
 
@@ -251,8 +250,12 @@ An event can run any command, so whoever may write a file in `calendar/` can do 
 ## Self-improvement
 
 Skills are the mechanism. The harness names the skills that may cover a message; the agent reads the part it needs
-before the task and fixes it when it turns out wrong. Nothing asks the agent to
-look back after a turn: the harness file tells it to write down what it learns while it works.
+before the task and fixes it when it turns out wrong.
+
+After a turn with `learn_after` tool calls or more (8; 0 is never), the harness asks for one more turn, the
+reflection: the agent looks back over the work and puts what it would want next time in the skill of its subject, and
+durable facts about you in `BODY.md`, or answers `nothing to keep`. It is one request on the cached conversation. It
+is not shown: your answer is the one from before it, and a client sees the state go to `running` once more.
 
 Knowledge has no size limit. A skill can be 500,000 characters. What is limited is how much is
 recalled at once: any single read returns at most 8,000 chars and says how much more
@@ -613,7 +616,7 @@ profile 50` picks 50 sessions at random, replays them, and lists each part with 
 ## Config
 
 `~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `key`, `models`, `request`, `vertex_project`,
-`vertex_region`, `model`, `effort`, `max_tokens`, `compact_at`, `keep_recent`, `output_cap`,
+`vertex_region`, `model`, `effort`, `max_tokens`, `compact_at`, `keep_recent`, `learn_after`, `output_cap`,
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time),
 `whisper` (the command of whisper.cpp, for `mote listen`),
 `to` (the URL that gets what a calendar event said).

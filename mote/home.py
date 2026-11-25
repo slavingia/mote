@@ -13,6 +13,7 @@ HOME = Path(os.environ.get("MOTE_HOME", "~/.mote")).expanduser().resolve()
 SRC = Path(__file__).resolve().parent.parent
 
 DEFAULTS = {
+    "learn_after": 8,  # after a turn with this many tool calls, one more turn to put what was learned in skills and memory (0 = never)
     "provider": "anthropic",  # "anthropic", "vertex", or "openai" for any server with the chat completions API
     "base_url": "",  # "openai" only: the server, up to /v1. Empty means api.openai.com
     "key": "",  # "openai" only: the name of the environment variable that holds the API key. Empty means OPENAI_API_KEY

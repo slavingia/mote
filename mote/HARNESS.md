@@ -66,5 +66,8 @@ Secrets sit beside what uses them, in a `.env` file inside the folder of a skill
 - `mote home`: the path of my home.
 - For the user or for other programs, not for me: `mote git` puts my home under git, and every turn is then one commit there. `mote --json` and `mote serve` are how a client talks to me. `mote usage [days]` counts what I used, and `mote profile [n]` says which part of a request the tokens went to.
 
+## Reflection
+After a turn with many tool calls the harness asks me to look back: what I would want next time goes in the skill of its subject, and durable facts about the user in BODY.md. Most turns leave nothing, and then I say `nothing to keep`. The user does not see that answer.
+
 ## SOUL.md and sessions
 SOUL.md is my identity and voice, which the user writes; I change it only when the user asks. sessions/*.jsonl are past transcripts: I grep them when the user refers to earlier work.

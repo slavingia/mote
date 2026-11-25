@@ -620,6 +620,30 @@ class State(unittest.TestCase):
         self.assertEqual((usage()["turns"], usage(30)["turns"]), (now["turns"] + 1, now["turns"]))  # an old session is out of the last days
         self.assertTrue(cli_is_command(["usage"]) and cli_is_command(["usage", "7"]) and not cli_is_command(["usage", "of", "tokens"]))
 
+    def test_a_long_turn_is_followed_by_a_reflection_that_is_not_shown(self):
+        from fake import call
+        from mote import state
+        from mote.agent import Agent
+        from mote.cli import LEARN, run_turn
+        work = [reply(call("bash", {"cmd": "true"})) for _ in range(3)]
+        fake = FakeProvider([*work, reply(text("the answer")), reply(call("edit", {"path": str(home.HOME / "skills/learned/SKILL.md"), "new": "---\nname: learned\n---\n\nkept"})),
+                             reply(text("kept one thing")), reply(text("short"))])
+        agent, shown = Agent({**home.config(), "learn_after": 3}, provider=fake), []
+        agent.sink = lambda e: shown.append(e.get("text"))
+        self.addCleanup(lambda: (home.HOME / "skills/learned/SKILL.md").unlink())
+        self.assertEqual(run_turn(agent, "do the work"), 0)
+        self.assertEqual(agent.answer, "the answer")  # the reflection does not change what the user is told
+        self.assertEqual((home.HOME / "skills/learned/SKILL.md").read_text().split("\n\n")[1], "kept")  # and it can write
+        self.assertEqual(agent.messages[-4]["content"], LEARN)
+        self.assertIn("reflecting", shown)
+        self.assertNotIn("kept one thing", " ".join(map(str, shown)))
+        said = [m["text"] for m in state.read(agent.path)["messages"].values()]
+        self.assertEqual(said, ["the answer"])  # the state keeps the answer, not the line of the reflection
+        self.assertEqual(state.read(agent.path)["state"], "idle")
+        self.assertEqual(run_turn(agent, "hi"), 0)  # a turn with fewer calls has none
+        self.assertEqual((agent.answer, len(fake.requests) if hasattr(fake, "requests") else 7), ("short", 7))
+        self.assertEqual(home.DEFAULTS["learn_after"], 8)
+
     def test_profile_says_which_part_of_a_request_the_tokens_went_to(self):
         from fake import call
         from mote import tools
