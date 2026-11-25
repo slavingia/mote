@@ -80,6 +80,7 @@ class Agent:
             lines = [json.loads(line) for line in resume.read_text().splitlines()]
             self.path, self.system, self.day = resume, lines[0]["system"], lines[0].get("day", date.today().isoformat())
             self.messages, self.summary = view(lines[1:], resume)
+            self.context = state.read(resume).get("context", 0)  # so a session over the limit is cut down before its first call
             if os.path.isdir(lines[0].get("cwd", "")):
                 self.ctx.cwd = lines[0]["cwd"]  # the prompt names this folder, so keep working in it
             last = self.messages[-1] if self.messages else {}
