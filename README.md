@@ -336,10 +336,13 @@ It reads the object, at any time, and draws it.
   `mote state diff '{"updates": {"2026-11-25": "NYT #11, down from #2"}}'`. The client puts the keys in
   order. `null` for a key takes an old entry out.
 - `client` is the part of the client, and the only part it may write: who is there, what was tapped, what
-  it can show. mote gives it no meaning. A write starts no turn and costs no tokens. The model is told
+  it can show. mote gives it no meaning. A write starts no turn and costs no tokens until the next prompt. The model is told
   the whole of `client` once, in front of the next prompt, and only if it changed; the agent can also
   read it in the middle of a turn with `mote state`. `seen` is the `client` that the model was last
-  told of, so a client knows that the agent knows when `seen` is equal to `client`.
+  told of, so a client knows that the agent knows when `seen` is equal to `client`. A `client` of more
+  than 2,000 characters is not put in the prompt: the model is told its size and reads it with
+  `mote state`. When the conversation is cut down to a summary, `seen` is taken away, and the next
+  prompt tells the model again.
 - Every time is in seconds since 1970, and `at` is the time of the last change.
 
 What a display can be. mote gives a display no meaning, but an agent and a client that never met must
@@ -355,7 +358,9 @@ Both can send events, and an event is one of two things, as in a chat:
 
 - **A turn.** The client sends a prompt, and the agent works and answers, with tool calls as always.
   A page asks for one with `parent.postMessage({"type": "prompt", "text": "..."}, "*")`. A tap on a
-  picture is the prompt `tap 120,80`, in the coordinates of `width` and `height`.
+  picture is the prompt `tap 120,80`: x first, then y, counted from the top left corner, in the
+  coordinates of `width` and `height`. A prompt from a page reaches the agent as words of the user,
+  so a client passes one on only after the person tapped, never when the page asks by itself.
 - **No turn.** The client writes `client`. A page asks for that with
   `parent.postMessage({"type": "client", "patch": {...}}, "*")`, where `patch` is a merge patch of
   `client` itself: the client sends it on as `{"client": <patch>}`. Use it for what the agent should know
@@ -381,8 +386,10 @@ How a client writes its part:
 
 - **`mote serve`:** `PATCH /v1/state?user=<user>` or `?session=<id>` with a merge patch of the state
   that has `client` as its only key: `{"client": {"user_state": "away"}}`. `{"client": null}` takes it
-  all away. The answer is the new state. A client may write before the first prompt of a user.
+  all away. The answer is the new state. A client may write before the first prompt of a user; a
+  session named by its id must be there already. NaN and Infinity are refused: they are not JSON.
 - **`mote --json`:** the same patch as a line on stdin: `{"type": "state", "patch": {"client": {...}}}`.
+  A `state` event with the change comes back at once.
 
 A plan is not in the conversation, so it costs no tokens there. When the conversation is cut down
 to a summary, the plan is added to the summary as it is. To go on from a plan in a new session,

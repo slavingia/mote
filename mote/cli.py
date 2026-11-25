@@ -172,8 +172,8 @@ def stream(agent, lines=None, out=None):
             elif kind == "stop":
                 if busy.is_set():
                     os.kill(os.getpid(), signal.SIGINT)  # a real Ctrl-C: it also wakes a wait on a shell command
-            elif kind == "state" and isinstance(m.get("patch"), dict) and set(m["patch"]) == {"client"}:
-                state.change(agent.path, m["patch"])  # the client's own part; the model is told with the next prompt
+            elif kind == "state" and state.owned(m.get("patch")):
+                agent._state(**m["patch"])  # the client's own part; the model is told with the next prompt
             elif line.strip():
                 out({"type": "error", "message": "expected a JSON line with type prompt, stop or state"})
         prompts.put(None)

@@ -611,10 +611,15 @@ class State(unittest.TestCase):
         self.assertEqual(ask("PATCH", "/state?user=ada", {"plan": "mine now"})[0], 400)
         self.assertEqual(ask("PATCH", "/state?user=ada", {"client": {}, "display": {}})[0], 400)
         self.assertEqual(ask("PATCH", "/state?user=ada", raw=b"not json")[0], 400)
+        self.assertEqual(ask("PATCH", "/state?user=ada", raw=b'{"client": NaN}')[0], 400)  # not JSON: a client could not read it back
+        self.assertEqual(ask("PATCH", "/state?user=ada", raw=b'{"client": {"n": 1e999}}')[0], 400)
+        self.assertEqual(ask("PATCH", "/state?session=20990101-000000-nobody", {"client": {}})[0], 404)  # no session is made by a name
+        self.assertEqual(list((home.HOME / "sessions").glob("20990101*")), [])
         self.assertEqual(ask("PATCH", "/state?user=ada", {"client": {}}, key="wrong")[0], 401)
         self.assertEqual(ask("PATCH", "/state", {"client": {}})[0], 404)
         self.assertNotIn("plan", ask("GET", "/state?user=ada")[1])
         # The first prompt of the same user is the same session, and tells the model what the client set.
+        time.sleep(1.1)  # in another second: the name of a session starts with the time
         self.assertEqual(say("hello")[0], 200)
         self.assertEqual(prompt(), '(The client app, not the user, set `client` in the state: '
                                    '{"user_state": "listening", "shows": ["html", "image"]})\n\nhello')
@@ -638,6 +643,47 @@ class State(unittest.TestCase):
         self.assertEqual(prompt(), "last")
         self.assertNotIn("seen", ask("GET", "/state?user=ada")[1])
 
+    def test_a_write_while_the_first_prompt_waits_is_the_same_session(self):
+        fake = FakeProvider([reply(text("one")), reply(text("two"))])
+        server = ThreadingHTTPServer(("127.0.0.1", 0), serve.handler(KEY, fake))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        send = lambda method, path, body: urllib.request.urlopen(urllib.request.Request(
+            url + path, json.dumps(body).encode(), {"Authorization": f"Bearer {KEY}"}, method=method), timeout=30).read()
+        say = lambda words: send("POST", "/chat/completions", {"user": "eve", "messages": [{"role": "user", "content": words}]})
+        with serve.TURN:  # another turn runs, so the first prompt of eve waits
+            first = threading.Thread(target=say, args=("hello",))
+            first.start()
+            time.sleep(1.2)
+            send("PATCH", "/state?user=eve", {"client": {"user_state": "listening"}})
+        first.join()
+        self.assertEqual(fake.requests[0]["messages"][-1]["content"],
+                         '(The client app, not the user, set `client` in the state: {"user_state": "listening"})\n\nhello')
+        say("second")
+        self.assertEqual((len(fake.requests[1]["messages"]), fake.requests[1]["messages"][-1]["content"]), (3, "second"))
+
+    def test_a_long_client_is_not_cut_and_a_cut_of_the_conversation_tells_it_again(self):
+        from mote import state
+        from mote.agent import Agent
+        fake = FakeProvider([reply(text("one")), reply(text("## Goal\nship")), reply(text("two")), reply(text("three")), reply(text("four"))])
+        agent = Agent(home.config(), provider=fake)
+        state.change(agent.path, {"client": {"user_state": "away"}})
+        agent.turn("go")
+        agent.cfg, agent.context = {**agent.cfg, "compact_at": 1, "keep_recent": 0}, 5
+        agent.turn("and now?")  # the conversation is cut down here; the note of the first turn goes with it
+        agent.cfg = {**agent.cfg, "compact_at": 10 ** 9}
+        self.assertNotIn("seen", state.read(agent.path))
+        agent.turn("still there?")
+        self.assertEqual(fake.requests[-1]["messages"][-1]["content"],
+                         '(The client app, not the user, set `client` in the state: {"user_state": "away"})\n\nstill there?')
+        state.change(agent.path, {"client": {"page": "x" * 3000}})
+        agent.turn("look")
+        told = fake.requests[-1]["messages"][-1]["content"]
+        self.assertIn("characters of JSON, too long to put here: `mote state` prints it)\n\nlook", told)
+        self.assertNotIn("xxxx", told)
+
     def test_a_state_line_of_json_sets_the_client_part_and_the_agent_reads_its_own_state(self):
         from fake import call
         from mote import state
@@ -651,6 +697,7 @@ class State(unittest.TestCase):
                          '(The client app, not the user, set `client` in the state: {"tapped": "yes"})\n\ngo')
         self.assertEqual([e["message"] for e in events if e["type"] == "error"],
                          ["expected a JSON line with type prompt, stop or state"] * 2)
+        self.assertEqual(events[1]["patch"]["client"], {"tapped": "yes"})  # the write comes back at once, before any turn
         printed = json.loads(self.fake.requests[1]["messages"][-1]["content"][0]["content"])
         self.assertEqual((printed["client"], printed["session"]), ({"tapped": "yes"}, agent.path.stem))  # its own, not the newest
         self.assertNotIn("display", state.read(agent.path))

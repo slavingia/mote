@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import threading
 import time
 from collections import Counter
 from datetime import date
@@ -73,6 +74,7 @@ class Agent:
         self.retry_at = 0  # context size below which own compaction is not tried again
         self.answer = ""  # the text of the last reply to a prompt
         self.shown, self.ids = {}, iter(())  # the state as last sent; ids of the calls to come
+        self.telling = threading.Lock()
         if resume:
             # Reuse the stored prompt byte for byte: history is only ever appended to.
             lines = [json.loads(line) for line in resume.read_text().splitlines()]
@@ -100,10 +102,11 @@ class Agent:
 
     def _state(self, replace=(), **patch):
         """Change the state of the session, and tell a client what changed."""
-        new = state.change(self.path, patch, replace)
-        changed, self.shown = state.diff(self.shown, new), new
-        if self.sink and changed:
-            self.sink({"type": "state", "patch": changed})
+        with self.telling:  # a client writes its part from another thread while a turn runs
+            new = state.change(self.path, patch, replace)
+            changed, self.shown = state.diff(self.shown, new), new
+            if self.sink and changed:
+                self.sink({"type": "state", "patch": changed})
 
     def _started(self, name, args):
         self.calls += 1
@@ -142,6 +145,7 @@ class Agent:
             summary += f"\n\n## Plan (`mote state plan` changes it)\n{plan}"
         self.messages = [summary_message(summary, self.path)] + (self.messages[-keep:] if keep else [])
         self._write({"compacted": summary, "keep": keep})  # append-only: resume replays this marker
+        self._state(seen=None)  # what the client set was said in a message that is gone now: say it again with the next prompt
         self.note(f"  compacted {dropped} messages at {fmt(self.context)} context; kept {keep}")
         return reply.usage
 
@@ -188,7 +192,9 @@ class Agent:
         self.ctx.session, stop, was = str(self.path), "error", state.read(self.path)
         client = was.get("client")
         if client != was.get("seen"):  # the state is not in the conversation, so what the client set is said once, here
-            text = f"(The client app, not the user, set `client` in the state: {json.dumps(client)[:2000]})\n\n{text}"
+            said = json.dumps(client)  # never a part of it: half a JSON value is worse than none
+            said = said if len(said) <= 2000 else f"{len(said)} characters of JSON, too long to put here: `mote state` prints it"
+            text = f"(The client app, not the user, set `client` in the state: {said})\n\n{text}"
         self._state(("seen",), state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, seen=client,
                     model=self.cfg["model"], tool_calls=None, thought=None, messages=None)
         self._add({"role": "user", "content": [*images, *([{"type": "text", "text": text}] if text else [])] if images else text})
