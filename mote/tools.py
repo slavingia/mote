@@ -2,6 +2,7 @@
 every word here is paid for on every request."""
 import base64
 import contextlib
+import fcntl
 import itertools
 import os
 import shlex
@@ -155,16 +156,26 @@ def read(ctx, path, offset=1, limit=300):
 
 def edit(ctx, path, new, old=None):
     p = _path(path, ctx)
-    if old:
-        text = p.read_text()
-        count = text.count(old)
-        if count != 1:
-            return f"`old` occurs {count} times in {p.name}; it must occur exactly once.", True
-        new = text.replace(old, new)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(new)
-    if p.name.endswith(".env"):
-        p.chmod(0o600)
+    if not old:
+        p.parent.mkdir(parents=True, exist_ok=True)
+    folder = os.open(p.parent, os.O_RDONLY)  # two runs may edit one file; a lock on the file would go with it in os.replace
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        if old:
+            text = p.read_text()
+            count = text.count(old)
+            if count != 1:
+                return f"`old` occurs {count} times in {p.name}; it must occur exactly once.", True
+            new = text.replace(old, new)
+        tmp = Path(f"{p}.new")
+        tmp.write_text(new)
+        if p.name.endswith(".env"):
+            tmp.chmod(0o600)
+        elif p.exists():
+            tmp.chmod(p.stat().st_mode)
+        os.replace(tmp, p)  # a reader never sees half a file
+    finally:
+        os.close(folder)
     if p.suffix == ".md" and HOME in p.parents and len(new) > MOST:  # a file is thick, and it has an end
         return f"ok. {p.name} is now {len(new):,} characters, over the {MOST:,} of one file: move a part into a file of its own.", False
     return "ok", False
