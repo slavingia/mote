@@ -68,17 +68,14 @@ class Tools(unittest.TestCase):
     def test_knowledge_can_be_any_length_but_is_recalled_in_pieces(self):
         c = ctx()
         skill = home.HOME / "skills/tolkien/SKILL.md"
-        book = "---\nname: tolkien\ndescription: Everything about Middle-earth.\n---\n" + "\n".join(
+        long = "---\nname: tolkien\ndescription: Everything about Middle-earth.\n---\n" + "\n".join(
             f"line {i}: lore" for i in range(20000))
-        self.assertFalse(tools.run("edit", {"path": str(skill), "new": book}, c)[1])
+        self.assertFalse(tools.run("edit", {"path": str(skill), "new": long}, c)[1])
         out, _ = tools.run("read", {"path": str(skill)}, c)
         self.assertLess(len(out), 9000)
         self.assertIn("of 20004]", out)
         (home.HOME / "BODY.md").write_text("top fact\n" + "x" * 50000)
-        prompt = home.system_prompt(CFG, "/tmp", [])
-        self.assertLess(len(prompt), 12000)
-        self.assertIn("top fact", prompt)
-        self.assertIn("more chars in BODY.md", prompt)
+        self.assertNotIn("top fact", home.system_prompt("/tmp"))  # memory is read when the task needs it, and never sent unasked
         (home.HOME / "BODY.md").write_text("")
         skill.unlink()
 
@@ -179,78 +176,63 @@ class Recall(unittest.TestCase):
         d = home.HOME / "skills/shire"
         d.mkdir(parents=True, exist_ok=True)
         filler = "\n".join(f"# Chapter {i}\nNothing of note happens on this road." for i in range(400))
-        (d / "SKILL.md").write_text("---\nname: shire\ndescription: Hobbit lore.\n---\n" + filler
+        (d / "SKILL.md").write_text("---\nname: shire\ndescription: Hobbit lore.\n---\n\n" + filler
                                     + "\n# Second breakfast\nServed at eleven; bring seed cake and ale.\n" + filler)
         out = recall("when is second breakfast served")
-        self.assertTrue(out.startswith("## skills/shire/SKILL.md:8"))
-        self.assertIn("seed cake", out.split("\n\n")[0])
-        self.assertLess(len(out), 7000)
+        # the head of the file, the text before its first empty line, then the lines around the hit, and that is all
+        self.assertTrue(out.startswith("## skills/shire/SKILL.md\n---\nname: shire\ndescription: Hobbit lore.\n---\n\n[skills/shire/SKILL.md:8"), out[:200])
+        self.assertIn("# Second breakfast\nServed at eleven; bring seed cake and ale.", out)
+        self.assertEqual(out.count("name: shire"), 1)  # the head comes once for a file, however many parts of it
+        self.assertLess(len(out), 3000)
+        (d / "SKILL.md").write_text("Lore of the Shire.\n\n" + "A long road.\n" * 500000 + "The Brandywine bridge.\n")
+        took = time.time()
+        self.assertIn("[skills/shire/SKILL.md:500001]\nA long road.\nA long road.\nThe Brandywine bridge.", recall("brandywine"))
+        self.assertLess(time.time() - took, 2)  # a file of six million characters
+        self.assertEqual(recall("a of"), "nothing found")  # no word to search for
         self.assertEqual(recall("zzzxqy"), "nothing found")
         (d / "SKILL.md").unlink()
 
-    def test_open_problems_are_listed_in_the_prompt_and_recalled(self):
+    def test_open_problems_are_not_in_the_prompt_and_are_recalled(self):
         from mote.recall import recall
         d = home.HOME / "problems"
         self.assertTrue(d.is_dir())  # made with the home
-        self.assertIn("# Open problems\n(none)\n", home.system_prompt(CFG, "/tmp", []))
-        for i in range(home.PROBLEMS + 2):
-            (d / f"old-{i:02}.md").write_text(f"# Old problem {i}\n")
-            os.utime(d / f"old-{i:02}.md", (1000 + i, 1000 + i))
         (d / "balrog.md").write_text("\n# The bridge of Khazad-dum is not crossed\nAsked: cross it. Blocked: a balrog.\n")
         self.addCleanup(lambda: [p.unlink() for p in d.glob("*.md")])
-        prompt = home.system_prompt(CFG, "/tmp", [])
-        self.assertIn("# Open problems\n- balrog.md: The bridge of Khazad-dum is not crossed\n- old-21.md: Old problem 21\n", prompt)
-        self.assertNotIn("old-02.md", prompt)
-        self.assertIn(f"(3 older ones not listed; `ls {d}`)", prompt)
-        self.assertTrue(recall("blocked by a balrog").startswith("## problems/balrog.md:"))
+        self.assertNotIn("Khazad-dum", home.system_prompt("/tmp"))
+        self.assertTrue(recall("blocked by a balrog").startswith("## problems/balrog.md\n\n[problems/balrog.md:1]\n# The bridge"))
 
-    def test_a_book_can_nest_and_a_symlink_can_stand_in_for_one(self):
-        """skills/ is a filesystem, not a list: a book is any folder with a SKILL.md, at any depth, and a symlink can put
-        a book in the tree from anywhere else."""
-        deep = home.HOME / "skills" / "gumroad" / "payouts"
-        deep.mkdir(parents=True, exist_ok=True)
-        (deep / "SKILL.md").write_text("---\nname: payouts\ndescription: When a payout is held.\n---\n# Hold\nWhy.\n")
-        elsewhere = home.HOME / "elsewhere" / "taxes"
-        elsewhere.mkdir(parents=True, exist_ok=True)
-        (elsewhere / "SKILL.md").write_text("---\nname: taxes\ndescription: Quarterly filings.\n---\n# Filing\nHow.\n")
-        (home.HOME / "skills" / "taxes").symlink_to(elsewhere, target_is_directory=True)
-        self.addCleanup(lambda: [(home.HOME / "skills" / "taxes").unlink(),
-                                 (home.HOME / "skills" / "gumroad/payouts/SKILL.md").unlink()])
-        names = [name for name, _ in home.books()]
-        self.assertIn("gumroad/payouts", names)  # nested, and named by its path
-        self.assertIn("taxes", names)  # through a symlink
-        self.assertEqual(home.match("when is a payout held"), ["gumroad/payouts"])
-        self.assertEqual(home.match("quarterly filings"), ["taxes"])
-
-
-    def test_the_harness_names_the_book_and_the_prompt_asks_for_no_search(self):
-        """The prompt carries no list and no way to search for one: the harness names the books that may cover the ask,
-        so a session never lists the shelf or greps it."""
+    def test_the_harness_names_the_skill_and_the_prompt_asks_for_no_search(self):
+        """The prompt carries no list and no way to search for one: the harness names the skills that may cover the ask,
+        so a session never lists the skills or greps them."""
         for name in ("bree", "moria"):
             d = home.HOME / "skills" / name
             d.mkdir(parents=True, exist_ok=True)
             (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {name} lore.\n---\n# Gates\nSpeak friend and enter.\n")
         self.addCleanup(lambda: [(home.HOME / "skills" / n / "SKILL.md").unlink() for n in ("bree", "moria")])
-        prompt = home.system_prompt(CFG, "/tmp", [])
-        self.assertNotIn("bree lore", prompt)  # no name and no description of a skill is in the prompt
-        self.assertIn(f"You have {len(list((home.HOME / 'skills').glob('*/SKILL.md')))} books in skills/", prompt)
-        self.assertIn("you do not list or grep them", prompt)
-        self.assertNotIn("grep -ril", prompt)
-        self.assertIn("a book on one subject", prompt)
-        self.assertIn("never many thin ones", prompt)
+        prompt, harness = home.system_prompt("/tmp"), (Path(home.__file__).parent / "HARNESS.md").read_text()
+        self.assertNotIn("bree", prompt)  # no name and no description of a skill is in the prompt
+        self.assertIn("I never list the folder", harness)
+        self.assertIn("all I know of one subject", harness)
+        self.assertIn("I start a new skill only for a subject that has none", harness)
         self.assertNotIn("skill_index", home.DEFAULTS)
-        self.assertIn("100,000 to 500,000 characters", prompt)
+        self.assertIn("100,000 to 500,000 characters", harness)
         c = tools.Ctx(cwd=str(home.HOME), cfg=CFG)
         thick = tools.run("edit", {"path": "skills/bree/SKILL.md", "new": "---\nname: bree\n---\n# Gates\nSpeak friend and enter.\n" + "a page of lore\n" * 30000}, c)
-        self.assertEqual(thick, ("ok", False))  # 450,000 characters: a thick book is what is wanted
+        self.assertEqual(thick, ("ok", False))  # 450,000 characters: a thick skill is what is wanted
         over = tools.run("edit", {"path": "skills/bree/SKILL.md", "old": "# Gates", "new": "# Gates\n" + "x" * 60000}, c)
-        self.assertIn("over the 500,000 of one book: move a part into a book of its own", over[0])
+        self.assertIn("over the 500,000 of one file: move a part into a file of its own", over[0])
         self.assertFalse(over[1])  # the edit is done; the note is advice
         self.assertEqual(tools.run("edit", {"path": "/tmp/big-not-in-the-home.md", "new": "x" * 600000}, c), ("ok", False))
-        self.assertEqual(home.match("moria gates"), ["moria"])
-        self.assertEqual(home.match("what colour is the sky"), [])
-        self.assertEqual(home.with_books("open the moria gates"), "open the moria gates\n\n(books that may cover this: moria)")
-        self.assertEqual(home.with_books("hello"), "hello")  # nothing fits, so nothing is added
+        self.assertFalse(hasattr(home, "match") or hasattr(home, "with_skills"))  # nothing finds a skill for the agent
+        from fake import FakeProvider, reply, text
+        from mote.agent import Agent
+        agent = Agent(home.config(), provider=FakeProvider([reply(text("ok"))]))
+        agent.turn("open the moria gates")
+        self.assertEqual(agent.messages[0]["content"], "open the moria gates")  # the message goes as it was written
+        self.assertIn("`grep -ril <word> skills`", harness)
+        self.assertIn("## Scripts", harness)
+        (home.HOME / "skills/moria/SKILL.md").write_text("---\nname: moria\n---\n\n# Gates\nSpeak friend and enter.\n")
+        self.assertEqual(tools.run("bash", {"cmd": "grep -ril 'speak friend' skills | sort"}, c)[0], "skills/bree/SKILL.md\nskills/moria/SKILL.md")
 
 
 class AuditRegressions(unittest.TestCase):
@@ -387,10 +369,9 @@ class Home(unittest.TestCase):
         skill.write_text(skill.read_text() + "\n")
         self.assertEqual(home.commit("learned"), ["skills/deploy/SKILL.md"])
         self.assertEqual(home.commit("nothing"), [])
-        prompt = home.system_prompt(CFG, "/tmp", ["servant"])
-        for needle in ("User prefers tabs.", "servant"):
-            self.assertIn(needle, prompt)
-        self.assertEqual(prompt, home.system_prompt(CFG, "/tmp", ["servant"]))  # stable bytes -> cacheable
+        prompt = home.system_prompt("/tmp")
+        self.assertNotIn("User prefers tabs.", prompt)
+        self.assertEqual(prompt, home.system_prompt("/tmp"))  # stable bytes -> cacheable
         (home.HOME / "sessions/x.jsonl").write_text("{}")
         self.assertEqual(home.commit("sessions are not versioned"), [])
 

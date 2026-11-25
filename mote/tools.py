@@ -23,20 +23,11 @@ def _schema(name, description, required, **props):
 
 S, I, O = {"type": "string"}, {"type": "integer"}, {"type": "object"}
 
-SCHEMAS = [
-    _schema("bash", "Run a shell command. The working directory persists between calls. "
-            "Long output is cut in the middle and saved in full to a file. "
-            "Start long-running processes with nohup and a log file. "
-            "Calls in one reply run at the same time: chain dependent commands with &&.",
-            ["cmd"], cmd=S, timeout={**I, "description": "seconds, default 120"}),
-    _schema("read", "Read a text file (300 lines from `offset` unless `limit` is given) or view an image.",
-            ["path"], path=S, offset={**I, "description": "first line, 1-based"}, limit=I),
-    _schema("edit", "Replace `old`, which must occur exactly once, with `new`. "
-            "Without `old`, write `new` as the whole file.",
-            ["path", "new"], path=S, old=S, new=S),
-    _schema("mcp", "Use a connector. With only `server`, list its tools. "
-            "With `tool` and `args`, call one.",
-            [], server=S, tool=S, args=O),
+SCHEMAS = [  # names only: a schema is paid for in every request, so how to use a tool is in HARNESS.md, read when needed
+    _schema("bash", "Shell.", ["cmd"], cmd=S, timeout=I),
+    _schema("read", "A file.", ["path"], path=S, offset=I, limit=I),
+    _schema("edit", "Change a file.", ["path", "new"], path=S, old=S, new=S),
+    _schema("mcp", "A connector.", [], server=S, tool=S, args=O),
 ]
 
 def schemas():
@@ -45,7 +36,7 @@ def schemas():
     return SCHEMAS if mcp.specs() else SCHEMAS[:-1]
 
 
-BOOK = 500_000  # the most characters of one Markdown file of the home: 500 pages of 1,000
+MOST = 500_000  # the most characters of one Markdown file of the home: 500 pages of 1,000
 
 IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
           ".gif": "image/gif", ".webp": "image/webp"}
@@ -165,8 +156,8 @@ def edit(ctx, path, new, old=None):
     p.write_text(new)
     if p.name.endswith(".env"):
         p.chmod(0o600)
-    if p.suffix == ".md" and HOME in p.parents and len(new) > BOOK:  # a book is thick, and it has an end
-        return f"ok. {p.name} is now {len(new):,} characters, over the {BOOK:,} of one book: move a part into a book of its own.", False
+    if p.suffix == ".md" and HOME in p.parents and len(new) > MOST:  # a file is thick, and it has an end
+        return f"ok. {p.name} is now {len(new):,} characters, over the {MOST:,} of one file: move a part into a file of its own.", False
     return "ok", False
 
 

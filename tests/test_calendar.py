@@ -314,7 +314,7 @@ class StartingBody(unittest.TestCase):
         source = Path(home.__file__).parent
         self.assertLess(sum(len(p.read_text().splitlines()) for p in source.rglob("*.py")), 2700)
 
-    def test_the_harness_book_names_every_command_and_the_prompt_points_at_it(self):
+    def test_the_harness_file_names_every_command_and_the_prompt_points_at_it(self):
         import re
         from mote import cli
         harness = (Path(home.__file__).parent / "HARNESS.md").read_text()
@@ -322,18 +322,31 @@ class StartingBody(unittest.TestCase):
         self.assertGreater(len(commands), 10)
         self.assertEqual([c for c in sorted(commands) if f"`mote {c}" not in harness], [])
         self.assertIn("`mote --json`", harness)
-        prompt = home.system_prompt(home.config(), "/tmp", [])
-        self.assertIn(f"{home.SRC}/mote/HARNESS.md", prompt)
-        for subject in ("BODY.md", "skills/", "problems/", "calendar/", "mote state plan", "Secrets", "SOUL.md", "sessions/"):
-            self.assertIn(subject, prompt)  # one line for each, so the agent knows it is there
+        first = harness.split("\n## ")[0]
+        prompt = home.system_prompt("/tmp")
+        self.assertIn("Before the first tool call of any other task, read the first", prompt)
+        self.assertIn("they say how your tools, memory and skills work and what to read next.", prompt)
+        self.assertEqual(prompt, home.read("SOUL.md") + "\n\n" + "\n".join(prompt.splitlines()[-3:]) + "\n")  # the soul and three lines
+        self.assertIn("ask for only what you need", prompt)  # put back after #104: the prompt without the harness text cost twice the tokens
+        for subject in ("calendar/", "mote recall", "- bash `{cmd, timeout}`", "- read `{path, offset, limit}`",
+                        "- edit `{path, old, new}`", "- mcp `{server, tool, args}`", "deletes, overwrites, sends or spends"):
+            self.assertIn(subject, first)  # the first part says what there is and how the tools are used
+            self.assertNotIn(subject, prompt)
+        self.assertLess(len(first), 2500)
+        from mote import tools
+        self.assertLess(len(json.dumps(tools.SCHEMAS)), 820)  # the names of the tools and of what they take, and no more
+        self.assertIn('`mote "<task>"` is another me', first)  # the agent knows that it can hand a part to another mote
+        for heading in ("## BODY.md", "## Skills", "## Problems", "## Calendar", "## Plan, display and state", "## Secrets", "## Other motes",
+                        "## Sessions of several", "## Sessions with people", "## Scripts", "## Reflection"):
+            self.assertIn(heading, harness)  # and a part to read for each
 
     def test_a_new_home_starts_with_an_empty_memory(self):
         fresh = os.path.join(tempfile.mkdtemp(), "home")
-        code = "from mote import home; home.init(); print(len(home.system_prompt(home.config(), '/tmp', [])))"
+        code = "from mote import home; home.init(); print(len(home.system_prompt('/tmp')) - len(home.read('SOUL.md')))"
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              env={**os.environ, "MOTE_HOME": fresh}).stdout
         self.assertEqual(Path(fresh, "BODY.md").read_text(), "# The user and their setup\n(nothing yet)\n")
-        self.assertLess(int(out), 2800)  # the fixed part of every request: it was 5,700 characters with the text in the prompt
+        self.assertLess(int(out), 700)  # what every request carries beside the soul: 2,700 characters before, 675 now
 
 
 class Models(unittest.TestCase):
@@ -610,6 +623,101 @@ class State(unittest.TestCase):
         (home.HOME / "sessions" / "19990101-000000-old1.jsonl").write_text('{"system": "s", "model": "m"}\n{"role": "user", "content": "hi"}\nhalf a li')
         self.assertEqual((usage()["turns"], usage(30)["turns"]), (now["turns"] + 1, now["turns"]))  # an old session is out of the last days
         self.assertTrue(cli_is_command(["usage"]) and cli_is_command(["usage", "7"]) and not cli_is_command(["usage", "of", "tokens"]))
+
+    def test_a_long_turn_is_followed_by_a_reflection_that_is_not_shown(self):
+        from fake import call
+        from mote import state
+        from mote.agent import Agent
+        from mote.cli import LEARN, run_turn
+        work = [reply(call("bash", {"cmd": "true"})) for _ in range(3)]
+        fake = FakeProvider([*work, reply(text("the answer")), reply(call("edit", {"path": str(home.HOME / "skills/learned/SKILL.md"), "new": "---\nname: learned\n---\n\nkept"})),
+                             reply(text("kept one thing")), reply(text("short"))])
+        agent, shown = Agent({**home.config(), "learn_after": 3}, provider=fake), []
+        agent.sink = lambda e: shown.append(e.get("text"))
+        self.addCleanup(lambda: (home.HOME / "skills/learned/SKILL.md").unlink())
+        self.assertEqual(run_turn(agent, "do the work"), 0)
+        self.assertEqual(agent.answer, "the answer")  # the reflection does not change what the user is told
+        self.assertEqual((home.HOME / "skills/learned/SKILL.md").read_text().split("\n\n")[1], "kept")  # and it can write
+        self.assertEqual(agent.messages[-4]["content"], LEARN)
+        self.assertIn("reflecting", shown)
+        self.assertNotIn("kept one thing", " ".join(map(str, shown)))
+        said = [m["text"] for m in state.read(agent.path)["messages"].values()]
+        self.assertEqual(said, ["the answer"])  # the state keeps the answer, not the line of the reflection
+        self.assertEqual(state.read(agent.path)["state"], "idle")
+        self.assertEqual(run_turn(agent, "hi"), 0)  # a turn with fewer calls has none
+        self.assertEqual((agent.answer, len(fake.requests) if hasattr(fake, "requests") else 7), ("short", 7))
+        self.assertEqual(home.DEFAULTS["learn_after"], 8)
+
+    def test_the_agent_knows_its_sessions_and_can_write_to_one_unasked(self):
+        from mote import serve, state
+        from mote.cli import is_command as cli_is_command
+        ok, said, agent = serve.answer("can you look at the invoice?", [], "frodo", provider=FakeProvider([reply(text("I will, tomorrow."))]))
+        self.assertEqual((ok, said, state.read(agent.path)["user"]), (True, "I will, tomorrow.", "frodo"))
+        line = next(row for row in serve.sessions().splitlines() if row.startswith("frodo · "))
+        self.assertIn("idle · quiet 0.0h · last word: mine · I will, tomorrow.", line)
+        self.assertEqual(serve.say("frodo", "The invoice is paid."), "sent to frodo")
+        now = state.read(agent.path)
+        self.assertEqual((now["state"], now["stop"], max(now["messages"].values(), key=lambda m: m["at"])["text"]), ("idle", "said", "The invoice is paid."))
+        ok, said, again = serve.answer("thanks", [], "frodo", provider=(fake := FakeProvider([reply(text("Any time."))])))
+        self.assertEqual(again.path, agent.path)  # the same chat, and the model has in its history what it wrote unasked
+        self.assertIn("without being asked: The invoice is paid.)", json.dumps(fake.requests[-1]["messages"]) if hasattr(fake, "requests") else json.dumps(again.messages))
+        self.assertEqual(serve.say("sam", "Second breakfast is at eleven."), "sent to sam")  # a new chat, started by the agent
+        sam = serve.session("sam")
+        self.assertEqual(json.loads(sam.read_text().splitlines()[1])["role"], "user")  # a history starts with a user message
+        self.assertIn("sam · idle", serve.sessions())
+        ok, said, _ = serve.answer("what time?", [], "sam", provider=FakeProvider([reply(text("Eleven."))]))
+        self.assertEqual((ok, said), (True, "Eleven."))
+        state.change(sam, {"state": "running"})
+        self.assertEqual(serve.say("sam", "again"), "sam is in a turn now: nothing was sent")
+        state.change(sam, {"state": "idle"})
+        self.assertTrue(cli_is_command(["sessions"]) and cli_is_command(["sessions", "say", "sam", "hello", "there"]))
+        self.assertFalse(cli_is_command(["sessions", "with", "sam"]) or cli_is_command(["say", "hello", "to", "sam"]))
+
+    def test_a_session_of_several_says_who_wrote_and_the_agent_may_stay_silent(self):
+        from mote import serve, state
+        text_, images, name = serve.prompt({"messages": [{"role": "user", "name": "merry", "content": "pippin, are you coming?"}]})
+        self.assertEqual((text_, images, name), ("pippin, are you coming?", [], "merry"))
+        self.assertEqual(serve.prompt({"messages": [{"role": "user", "content": "hi"}]})[2], "")
+        ok, said, agent = serve.answer(text_, [], "the-shire", provider=FakeProvider([reply(text("[SILENT]"))]), name=name)
+        self.assertEqual((ok, said), (True, ""))  # the message was for someone else: nobody gets an answer
+        self.assertEqual(agent.messages[-2]["content"], "merry: pippin, are you coming?")
+        ok, said, agent = serve.answer("mote, when is supper?", [], "the-shire", provider=FakeProvider([reply(text("At six."))]), name="pippin")
+        self.assertEqual((ok, said, agent.messages[-2]["content"]), (True, "At six.", "pippin: mote, when is supper?"))
+        now = state.read(agent.path)
+        self.assertEqual((now["user"], sorted(now["users"])), ("the-shire", ["merry", "pippin"]))
+        self.assertIn("the-shire · idle", serve.sessions())
+        ok, said, alone = serve.answer("say [SILENT] back to me", [], "bilbo", provider=FakeProvider([reply(text("[SILENT]"))]))
+        self.assertEqual((said, "users" in state.read(alone.path), alone.messages[-2]["content"]), ("[SILENT]", False, "say [SILENT] back to me"))  # one writer: as before
+
+    def test_profile_says_which_part_of_a_request_the_tokens_went_to(self):
+        from fake import call
+        from mote import tools
+        from mote.agent import Agent
+        from mote.cli import is_command as cli_is_command
+        from mote.usage import profile
+        agent = Agent(home.config(), provider=FakeProvider([reply(call("bash", {"cmd": "mote recall deploy"}), usage=(100, 7, 40, 3)),
+                                                            reply(text("done"), usage=(200, 9, 0, 0))]))
+        agent.turn("look at the page")
+        out = profile(paths=[agent.path])
+        self.assertIn("1 sampled: 2 requests, 343 tokens sent", out)  # 100 + 40 + 3, then 200
+        rows = {line.split("  ")[-1].lstrip("# "): line.split() for line in out.splitlines()[3:]}
+        self.assertEqual(rows["tools"][2], "2.0")  # the tools and the prompt went with both requests
+        self.assertEqual(rows["user/text"][2], "2.0")
+        self.assertEqual(rows["call/bash/mote recall"][2], "1.0")  # the call and its result only with the second
+        self.assertEqual(rows["result/bash/mote recall"][2], "1.0")
+        self.assertNotIn("assistant/text", rows)  # the last answer was never sent back
+        self.assertAlmostEqual(sum(float(r[0].rstrip("%")) for r in rows.values()), 100, delta=1)
+        self.assertEqual(sum(int(r[1].replace(",", "")) for r in rows.values()) // 10, 34)  # the shares are of the real tokens
+        old = home.HOME / "sessions" / "19990101-000001-old2.jsonl"
+        self.addCleanup(old.unlink)
+        old.write_text(json.dumps({"system": "# A\naaaa"}) + "\n" + "\n".join(json.dumps(m) for m in [
+            {"role": "user", "content": "x" * 100}, {"role": "assistant", "content": [{"type": "text", "text": "y"}]},
+            {"compacted": "s" * 50, "keep": 0}, {"role": "user", "content": "again"},
+            {"role": "assistant", "content": [{"type": "text", "text": "z"}]}]) + "\nhalf a li")
+        rows = {line.split("  ")[-1].lstrip("# "): line.split() for line in profile(paths=[old]).splitlines()[3:]}
+        self.assertEqual((rows["user/text"][2], rows["summary"][2], rows["prompt/A"][2]), ("1.0", "1.0", "2.0"))  # what a compaction dropped is not sent again
+        self.assertIn(" sampled: ", profile(3))
+        self.assertTrue(cli_is_command(["profile"]) and cli_is_command(["profile", "50"]) and not cli_is_command(["profile", "of", "a", "user"]))
 
     def test_a_cut_of_the_conversation_keeps_the_plan(self):
         from mote import state

@@ -1,19 +1,16 @@
 """The agent's home: a folder holding its soul, body (its memory), skills, calendar and connectors. `mote git` puts it under git."""
 import json
 import os
-import platform
-import re
 import subprocess
 import time
-from collections import Counter
 from datetime import date
-from math import log
 from pathlib import Path
 
 HOME = Path(os.environ.get("MOTE_HOME", "~/.mote")).expanduser().resolve()
 SRC = Path(__file__).resolve().parent.parent
 
 DEFAULTS = {
+    "learn_after": 8,  # after a turn with this many tool calls, one more turn to put what was learned in skills and memory (0 = never)
     "provider": "anthropic",  # "anthropic", "vertex", or "openai" for any server with the chat completions API
     "base_url": "",  # "openai" only: the server, up to /v1. Empty means api.openai.com
     "key": "",  # "openai" only: the name of the environment variable that holds the API key. Empty means OPENAI_API_KEY
@@ -26,7 +23,6 @@ DEFAULTS = {
     "max_tokens": 32000,
     "compact_at": 100000,  # input tokens at which mote asks the model for a summary of the older context
     "keep_recent": 20000,  # tokens of recent conversation kept word for word (estimated as chars/4)
-    "body_in_prompt": 4000,  # chars of BODY.md carried in every request; the rest is recalled by search
     "output_cap": 8000,  # max chars of one tool result
     "parallel": True,  # run the tool calls of one reply at the same time; false runs them in the order written
     "whisper": "",  # the command of whisper.cpp with its model, for `mote listen`: "whisper-cli -m ~/models/ggml-base.en.bin"
@@ -114,94 +110,6 @@ def choose(cfg, model):
     return {**cfg, "model": model, **cfg["models"][model]}
 
 
-LINE = 140  # chars of a skill's description or a problem's first line that the prompt shows
-
-
-PROBLEMS = 20  # open problems named in the prompt; recall finds the rest
-
-
-STOP = {"the", "and", "for", "with", "that", "this", "from", "into", "not", "are", "was", "you", "but", "all", "can",
-        "how", "what", "when", "why", "who", "its", "our", "your", "them", "then", "than", "has", "have", "does", "did"}
-
-
-def words(text):
-    return {w for w in re.findall(r"\w+", text.lower()) if len(w) > 2 and w not in STOP}
-
-
-def book_folders(root=None):
-    """Every folder under skills/ holding a SKILL.md, at any depth: that folder is a book, the folders below it are parts
-    of it or books of their own, and a symlink is followed, so a book can point at another home or at the source tree."""
-    root, seen = Path(root or HOME / "skills"), set()
-    for base, folders, files in os.walk(root, followlinks=True):
-        real = os.path.realpath(base)
-        if real in seen:  # a symlink that leads back to a folder already walked
-            folders[:] = []
-            continue
-        seen.add(real)
-        if "SKILL.md" in files:
-            yield Path(base)
-
-
-def books():
-    """[(book, one-line description)] for every book, named by its path under skills/, from its frontmatter."""
-    out, root = [], HOME / "skills"
-    for folder in book_folders(root):
-        try:
-            head = (folder / "SKILL.md").read_text(errors="replace")[:2000]
-        except OSError:
-            continue
-        found = re.search(r"^description:\s*(.+)$", head, re.M)
-        out.append((folder.relative_to(root).as_posix(), (found.group(1).strip().strip("\"'") if found else "")[:140]))
-    return sorted(out)
-
-
-def match(text, k=3):
-    """The books whose name, or failing that description, shares a telling word with this text: the harness names them
-    under the message, so no session lists the tree or greps it for names. A word most books have is not telling, so
-    "github" on its own names nothing while "puma" names the puma book. Nothing when nothing fits, as with most asks."""
-    asked, shelf = words(text), books()
-    if not asked or not shelf:
-        return []
-    in_name = Counter(w for name, _ in shelf for w in asked & words(name))
-    in_description = Counter(w for _, description in shelf for w in asked & words(description))
-    rare = len(shelf) // 20 + 1  # a word in a twentieth of the books, or fewer, is worth naming one for
-    telling = {w for w in asked if in_name[w] <= rare or in_description[w] <= rare * 3}
-    weight = {w: log(1 + len(shelf) / (1 + in_name[w] + in_description[w] / 3)) for w in telling}
-    scored = []
-    for name, description in shelf:
-        hit = 3 * sum(weight[w] for w in telling & words(name.replace("/", " "))) + sum(
-            weight[w] for w in telling & words(description))
-        if hit:
-            scored.append((hit, name))
-    scored.sort(key=lambda s: (-s[0], s[1]))
-    return [name for _, name in scored[:k]]
-
-
-def book_line(text):
-    """The line naming the books that may cover this message, or nothing when none do. It is read from the ask alone: the
-    notes the harness adds about a date or a client are not what the person asked about and would draw false names."""
-    names = match(text) if text else []
-    return f"\n\n(books that may cover this: {', '.join(names)})" if names else ""
-
-
-def with_books(text):
-    """The message as the model sees it, plus the books that may cover it. Named by the harness because a session that
-    had to find them would list the shelf or grep it, which is the index this prompt stopped carrying by another road."""
-    return text + book_line(text)
-
-
-def problems():
-    """One line per open problem: the file and its first line. The newest come first."""
-    paths = sorted((HOME / "problems").glob("*.md"), key=lambda p: (-p.stat().st_mtime, p.name))
-    lines = []
-    for path in paths[:PROBLEMS]:
-        first = next((s for s in path.read_text(errors="replace").splitlines() if s.strip("# \t")), "")
-        lines.append(f"- {path.name}: {first.strip('# \t')[:LINE]}")
-    if len(paths) > PROBLEMS:
-        lines.append(f"({len(paths) - PROBLEMS} older ones not listed; `ls {HOME}/problems`)")
-    return "\n".join(lines) or "(none)"
-
-
 def read(name, cap=None):
     try:
         text = (HOME / name).read_text(errors="replace").strip()
@@ -210,50 +118,18 @@ def read(name, cap=None):
     return text[:cap] if cap else text
 
 
-def memory(shown):
-    text = read("BODY.md")
-    if len(text) <= shown:
-        return text or "(empty)"
-    return f"{text[:shown]}\n[{len(text) - shown} more chars in BODY.md; `mote recall <words>` when something might be there]"
-
-
-def system_prompt(cfg, cwd, servers):
-    """Built once per session and then frozen, so the prompt cache holds."""
-    books = sum(1 for _ in book_folders())
+def system_prompt(cwd):
+    """The soul, and where the agent is. Built once per session and then frozen, so the prompt cache holds. Nothing
+    else is here, and nothing tells the agent to read more: it knows what it is in a line, as a person does, and
+    HARNESS.md is its anatomy, to read when a task turns on it. The last line is a rule that every step may
+    pay for when it is missing: on twelve real tasks the prompt without the harness text cost twice the tokens (#104),
+    and this is the first thing put back. Whether it was the cause is for the next benchmark to say."""
+    first = (SRC / "mote" / "HARNESS.md").read_text().split("\n## ")[0].count("\n")
     return f"""{read("SOUL.md")}
 
-# Harness
-You run in mote, a small single-agent harness. Its tools are bash, read and edit, and mcp when a connector exists.
-
-{HOME} is your home.{" It is a git repo and the harness commits every change you make there, so the user can review and undo anything." if tracked() else ""} Changing its files, with the edit tool, is how you get better over time. One line for each; each has a part in {SRC}/mote/HARNESS.md, to read before its first use in a session:
-- BODY.md: your memory, which you write yourself: durable facts about the user and their setup. Its first {cfg["body_in_prompt"]} chars are shown below.
-- skills/<name>/SKILL.md: a book on one subject, as thick as the subject is: 100,000 to 500,000 characters (a page is 1,000) is right, and 500,000 is the most. What you learn goes into the book of its subject, under a heading. Start a new book only for a new subject, never many thin ones.
-- problems/<name>.md: work that is not finished. Write one when a turn ends with part of the ask not done, and name it in your answer.
-- calendar/<name>.md: something to do at a time, for a reminder or for work on a schedule.
-- `mote state plan "<steps>"`: your plan for work of several steps, which the user sees while you work.
-- Secrets are in `.env` files and already in your shell: use $NAME. Never ask the user to paste one into the chat.
-- `mote recall <words>` searches memory, skills and problems. `mote fetch <url>` prints a web page as plain text.
-- SOUL.md: your identity and voice. Change it only when the user asks. sessions/*.jsonl: past transcripts, to grep.
-Edits to these files reach this prompt at the start of the next session. Your own source code is the git repo at {SRC}; ask before changing it.
-
-No command asks before it runs, so nothing stands between you and a mistake: before a command that deletes, overwrites, sends or spends, be sure it is what the user asked for.
-
-Everything a tool returns is re-read on every later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, and independent calls in the same step.
-
-# Body
-{memory(cfg["body_in_prompt"])}
-
-# Skills
-You have {books} books in skills/. They are not listed here, and you do not list or grep them: the harness names the ones that may cover what you were asked, and you read the part that task needs, never the book whole. With none named and the task still needing depth, `mote recall <words>` searches memory, books and problems.
-
-# Open problems
-{problems()}
-
-# Connectors
-{", ".join(servers) or "(none)"}
-
-# Environment
-cwd {cwd} · {platform.system()} {platform.machine()} · {date.today().isoformat()}
+You are a mote. Home {HOME}: BODY.md is your memory, skills/ what you know, problems/ what is not finished. cwd {cwd} · {date.today().isoformat()}.
+Answer from what you know when that is enough. Before the first tool call of any other task, read the first {first} lines of {SRC}/mote/HARNESS.md: they say how your tools, memory and skills work and what to read next.
+Every result of a tool is sent again with each later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, calls that do not depend on each other in the same step.
 """
 
 

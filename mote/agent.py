@@ -92,7 +92,7 @@ class Agent:
                          "is_error": True} for i in dangling]})
         else:
             self.path, self.day = home.new_session_path(), date.today().isoformat()
-            self.system = home.system_prompt(cfg, self.ctx.cwd, list(mcp.specs()))
+            self.system = home.system_prompt(self.ctx.cwd)
             self.messages = []
 
     def note(self, text):
@@ -184,11 +184,11 @@ class Agent:
         self.context = used["in"] + used["read"] + used["write"]
         return reply
 
-    def turn(self, text, images=()):
-        """Run one user message, with its pictures (image blocks), to completion. Returns the usage of this turn."""
-        spent, self.calls, self.answer = Counter(), 0, ""
+    def turn(self, text, images=(), aside=False):
+        """Run one user message, with its pictures (image blocks), to completion. Returns the usage of this turn.
+        An aside is a turn the harness asks for, as the reflection is: it is not shown, and the answer before it stays."""
+        spent, self.calls, self.answer = Counter(), 0, self.answer if aside else ""
         label = " ".join(text.split())[:72] or "session"  # what the commit of this turn is called
-        covering = home.book_line(text)  # from the ask itself, before the harness adds its own notes
         if (today := date.today().isoformat()) != self.day:  # the prompt is frozen, with the date of the first day
             self.day, text = today, f"(The date is now {today}.)\n\n{text}"
         self.ctx.session, stop, was = str(self.path), "error", state.read(self.path)
@@ -198,15 +198,14 @@ class Agent:
             said = said if len(said) <= 2000 else f"{len(said)} characters of JSON, too long to put here: `mote state` prints it"
             text = f"(The client app, not the user, set `client` in the state: {said})\n\n{text}"
         self._state(("seen",), state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, seen=client,
-                    model=self.cfg["model"], tool_calls=None, thought=None, messages=None)
-        text = f"{text}{covering}"
+                    model=self.cfg["model"], **({} if aside else {"asked": round(time.time(), 2)}), tool_calls=None, thought=None, **({} if aside else {"messages": None}))
         self._add({"role": "user", "content": [*images, *([{"type": "text", "text": text}] if text else [])] if images else text})
         try:
             while True:
                 compact = self.context >= max(self.cfg["compact_at"], self.retry_at)
                 if compact:
                     spent.update(self._compact())
-                reply = self._request()
+                reply = self._request(quiet=aside)
                 if compact:  # a skipped summary, or a tail that is still over the threshold, is not paid for on every step
                     self.retry_at = int(self.context * GROWTH)
                 spent.update(reply.usage)
@@ -214,7 +213,7 @@ class Agent:
                     self._add({"role": "assistant", "content": reply.content})
                 calls = [b for b in reply.content if b["type"] == "tool_use"]
                 said = "\n".join(b["text"] for b in reply.content if b["type"] == "text").strip()
-                if said:
+                if said and not aside:
                     self._state(messages={f"msg-{len(self.messages)}": {"text": said, "at": round(time.time(), 2)}})
                 if reply.stop == "pause":
                     continue
@@ -224,7 +223,7 @@ class Agent:
                     self.note("  reply hit max_tokens")
                 if not calls:
                     stop = {"end": "end_turn"}.get(reply.stop, reply.stop)
-                    self.answer = said
+                    self.answer = self.answer if aside else said
                     break
                 self.ids = iter([c["id"] for c in calls])
                 results, started = [], time.monotonic()
