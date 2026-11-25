@@ -204,7 +204,9 @@ class Recall(unittest.TestCase):
         self.assertIn(f"(3 older ones not listed; `ls {d}`)", prompt)
         self.assertTrue(recall("blocked by a balrog").startswith("## problems/balrog.md:"))
 
-    def test_skills_are_books_found_by_search_and_never_listed(self):
+    def test_the_harness_names_the_book_and_the_prompt_asks_for_no_search(self):
+        """The prompt carries no list and no way to search for one: the harness names the books that may cover the ask,
+        so a session never lists the shelf or greps it."""
         for name in ("bree", "moria"):
             d = home.HOME / "skills" / name
             d.mkdir(parents=True, exist_ok=True)
@@ -212,20 +214,15 @@ class Recall(unittest.TestCase):
         self.addCleanup(lambda: [(home.HOME / "skills" / n / "SKILL.md").unlink() for n in ("bree", "moria")])
         prompt = home.system_prompt(CFG, "/tmp", [])
         self.assertNotIn("bree lore", prompt)  # no name and no description of a skill is in the prompt
-        self.assertNotIn("moria", prompt)
         self.assertIn(f"You have {len(list((home.HOME / 'skills').glob('*/SKILL.md')))} books in skills/", prompt)
-        self.assertIn("`grep -ril <word> skills`", prompt)
-        for way_to_list in ("ls skills", "mote recall", "skill_index"):
-            self.assertNotIn(way_to_list, prompt.split("# Skills")[1].split("# Open problems")[0])
+        self.assertIn("you do not list or grep them", prompt)
+        self.assertNotIn("grep -ril", prompt)
         self.assertIn("a book on one subject", prompt)
         self.assertIn("never many thin ones", prompt)
-        self.assertNotIn("skill_index", home.DEFAULTS)
-        c = tools.Ctx(cwd=str(home.HOME), cfg=CFG)  # and the search that the prompt names finds the book
-        self.assertEqual(tools.run("bash", {"cmd": "grep -ril 'speak friend' skills | sort"}, c)[0], "skills/bree/SKILL.md\nskills/moria/SKILL.md")
-
-
-class AuditRegressions(unittest.TestCase):
-    """Each of these was a reproduced defect from the independent audit."""
+        self.assertEqual(home.match("moria gates"), ["moria"])
+        self.assertEqual(home.match("what colour is the sky"), [])
+        self.assertEqual(home.with_books("open the moria gates"), "open the moria gates\n\n(books that may cover this: moria)")
+        self.assertEqual(home.with_books("hello"), "hello")  # nothing fits, so nothing is added
 
     def test_no_call_is_refused_and_an_unknown_tool_is_an_error_not_a_crash(self):
         c = tools.Ctx(cwd=tempfile.mkdtemp(), cfg=CFG)

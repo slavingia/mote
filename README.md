@@ -265,9 +265,10 @@ A skill is a book, and books are thick. A few hundred books on a few hundred sub
 agent knows; thousands of thin notes mostly say what the model knew already. So the prompt tells the
 agent to add what it learns to the book of its subject, and to start a new one only for a new subject.
 
-The prompt lists no skill, and names no way to list them: a list of 734 names is 9,243 tokens. It
-gives the count and says how to search, with `grep`. Searching well is a skill of its own, and
-`mote/HARNESS.md` has a short part on it.
+The prompt lists no skill, and offers no way to list or search for one: a list of 734 names is 9,243 tokens, and a
+`grep` over the shelf is the same index by another road. The prompt gives the count, and the harness names the books
+that may cover each message, from the words of the ask scored against every book's name and description:
+`(books that may cover this: rails-migrations, deploy)`. About 40ms and about 20 tokens, nothing at all when none fit.
 
 ## For a client
 
@@ -537,7 +538,8 @@ no protocol.
 ## Where the tokens go
 
 - Fixed prefix (prompt plus tools) is about 3,600 characters with a new home, and it does not grow with the number of skills:
-  the prompt has their count and how to search them, not their names. With the list, a home with 734 skills paid 24,910 tokens in every request.
+  the prompt has their count and the harness names the ones that may cover a message, about 20 tokens when some do and
+  nothing when none do. With the list, a home with 734 skills paid 24,910 tokens in every request.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
 - Long tool output is cut in the middle; the full text goes to a file the agent can grep.

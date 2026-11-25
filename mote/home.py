@@ -2,9 +2,12 @@
 import json
 import os
 import platform
+import re
 import subprocess
 import time
+from collections import Counter
 from datetime import date
+from math import log
 from pathlib import Path
 
 HOME = Path(os.environ.get("MOTE_HOME", "~/.mote")).expanduser().resolve()
@@ -117,6 +120,55 @@ LINE = 140  # chars of a skill's description or a problem's first line that the 
 PROBLEMS = 20  # open problems named in the prompt; recall finds the rest
 
 
+STOP = {"the", "and", "for", "with", "that", "this", "from", "into", "not", "are", "was", "you", "but", "all", "can",
+        "how", "what", "when", "why", "who", "its", "our", "your", "them", "then", "than", "has", "have", "does", "did"}
+
+
+def words(text):
+    return {w for w in re.findall(r"\w+", text.lower()) if len(w) > 2 and w not in STOP}
+
+
+def books():
+    """[(folder name, the one-line description)] for every book in skills/, from its frontmatter."""
+    out = []
+    for path in sorted((HOME / "skills").glob("*/SKILL.md")):
+        try:
+            head = path.read_text(errors="replace")[:2000]
+        except OSError:
+            continue
+        found = re.search(r"^description:\s*(.+)$", head, re.M)
+        out.append((path.parent.name, (found.group(1).strip().strip("\"'") if found else "")[:140]))
+    return out
+
+
+def match(text, k=3):
+    """The books whose name, or failing that description, shares a telling word with this text: the harness names them
+    under the message, so no session lists the tree or greps it for names. A word most books have is not telling, so
+    "github" on its own names nothing while "puma" names the puma book. Nothing when nothing fits, as with most asks."""
+    asked, shelf = words(text), books()
+    if not asked or not shelf:
+        return []
+    in_name = Counter(w for name, _ in shelf for w in asked & words(name))
+    in_description = Counter(w for _, description in shelf for w in asked & words(description))
+    rare = len(shelf) // 20 + 1  # a word in a twentieth of the books, or fewer, is worth naming one for
+    telling = {w for w in asked if in_name[w] <= rare or in_description[w] <= rare * 3}
+    weight = {w: log(1 + len(shelf) / (1 + in_name[w] + in_description[w] / 3)) for w in telling}
+    scored = []
+    for name, description in shelf:
+        hit = 3 * sum(weight[w] for w in telling & words(name)) + sum(weight[w] for w in telling & words(description))
+        if hit:
+            scored.append((hit, name))
+    scored.sort(key=lambda s: (-s[0], s[1]))
+    return [name for _, name in scored[:k]]
+
+
+def with_books(text):
+    """The message as the model sees it, plus the books that may cover it. Named by the harness because a session that
+    had to find them would list the shelf or grep it, which is the index this prompt stopped carrying by another road."""
+    names = match(text) if text else []
+    return f"{text}\n\n(books that may cover this: {', '.join(names)})" if names else text
+
+
 def problems():
     """One line per open problem: the file and its first line. The newest come first."""
     paths = sorted((HOME / "problems").glob("*.md"), key=lambda p: (-p.stat().st_mtime, p.name))
@@ -171,7 +223,7 @@ Everything a tool returns is re-read on every later step, so ask for only what y
 {memory(cfg["body_in_prompt"])}
 
 # Skills
-You have {books} books in skills/. They are not listed here and you do not list them: you search. `grep -ril <word> skills` names the books that hold a word, and `grep -n <word> <book>` the lines in one. Read the part you need with the read tool, never a whole book. Before a task, search for its subject first.
+You have {books} books in skills/. They are not listed here, and you do not list or grep them: when one may cover what you were asked, the harness names it under the message, and you read the part of that book the task needs, never the book whole. When no book is named and the task still needs depth, `mote recall <words>` searches memory, books and problems at once.
 
 # Open problems
 {problems()}
