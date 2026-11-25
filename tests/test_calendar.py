@@ -330,10 +330,12 @@ class StartingBody(unittest.TestCase):
                         "- edit `{path, old, new}`", "- mcp `{server, tool, args}`", "deletes, overwrites, sends or spends"):
             self.assertIn(subject, first)  # the first part says what there is and how the tools are used
             self.assertNotIn(subject, prompt)
-        self.assertLess(len(first), 2400)
+        self.assertLess(len(first), 2500)
         from mote import tools
         self.assertLess(len(json.dumps(tools.SCHEMAS)), 820)  # the names of the tools and of what they take, and no more
-        for heading in ("## BODY.md", "## Skills", "## Problems", "## Calendar", "## Plan, display and state", "## Secrets"):
+        self.assertIn('`mote "<task>"` is another me', first)  # the agent knows that it can hand a part to another mote
+        for heading in ("## BODY.md", "## Skills", "## Problems", "## Calendar", "## Plan, display and state", "## Secrets", "## Other motes",
+                        "## Sessions of several", "## Sessions with people", "## Scripts", "## Reflection"):
             self.assertIn(heading, harness)  # and a part to read for each
 
     def test_a_new_home_starts_with_an_empty_memory(self):

@@ -367,6 +367,19 @@ session, and nothing new to set up. The client says who wrote each message with 
   API from the shell costs less than a shared session.
 - What the agent learns about each person goes in `BODY.md` under a heading with their name. There is no folder of users.
 
+### Motes that use motes
+
+mote has no subagents, and needs none: `mote "<task>"` in the agent's shell is another mote in a session of its own,
+and that one can do the same, as deep as the work needs.
+
+- The other mote has the same home, skills and tools and nothing of the conversation, so the agent tells it what it
+  needs. Only its answer comes back: the steps it took are in its own session and are never sent again with every
+  later request of the first one. A part that takes thirty steps and gives three lines costs the first mote three lines.
+- Parts that do not depend on each other run at the same time, as calls in one reply.
+- A mote on another machine is a request to its `mote serve`, with its key in a `.env` file.
+- The harness file tells the agent to give away a part and never the whole task, and to do short parts itself.
+  Nothing else limits how deep this goes or what it costs: `mote usage` and `mote profile` count every session.
+
 ## Senses
 
 What the agent takes in besides text. Each sense is a shell command and not a tool, so it costs
