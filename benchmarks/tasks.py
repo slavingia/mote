@@ -22,6 +22,9 @@ TASKS = {
     "share": dict(kind="qa", repo="fixture", ask="how do i share a report with a teammate?"),  # an answer from the repo
     "slug": dict(kind="code", repo="fixture",  # a small fix with a test that fails before it
                  ask="slugify('Hello,  World!') gives 'hello--world'. It should give 'hello-world'. Fix it."),
+    # The floor: the smallest ask there is. Anything the harness puts on the wire before answering is overhead here,
+    # with no task to hide it in, so it is the honest measure of what a session costs before it does anything.
+    "oneplusone": dict(kind="qa", repo=None, ask="what is 1+1?"),
 }
 
 # The sample repo, as {path: text}.
