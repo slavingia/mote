@@ -21,7 +21,7 @@ mote profile [n]             where the tokens went, by part of the request, from
 
 mote git        put the home under git: from then on every turn is one commit, to read or revert with git
 mote mcp [server [tool [json-args]]]   list or call connectors without spending tokens
-mote recall <words>          the lines of memory, skills and problems that best match
+mote recall <words>          the lines that best match, in the Markdown of the home: memory, skills and what else it keeps
 mote fetch <url>             a web page as plain text
 mote see <url> [file.png]    a web page as a picture, made by the Chrome on this machine
 mote listen <file|url>       the words in a sound or a video, by the whisper.cpp on this machine
@@ -183,7 +183,7 @@ def stream(agent, lines=None, out=None):
     """--json: one chat for a client. Each line on stdin is {"type": "prompt", "text": ...}, {"type": "stop"} or
     {"type": "state", "patch": {"client": ...}} (what the client sets in the state);
     each line on stdout is one event: a piece of text, a note, or a patch of the state. Nothing ever waits for an answer,
-    and a turn is over when the state is "idle": its patch has why it stopped, the usage and the open problems."""
+    and a turn is over when the state is "idle": its patch has why it stopped and the usage."""
     out = out or (lambda event: print(json.dumps(event), flush=True))
     prompts, busy = queue.Queue(), threading.Event()
 

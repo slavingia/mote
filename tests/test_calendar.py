@@ -346,6 +346,7 @@ class StartingBody(unittest.TestCase):
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              env={**os.environ, "MOTE_HOME": fresh}).stdout
         self.assertEqual(Path(fresh, "BODY.md").read_text(), "# The user and their setup\n(nothing yet)\n")
+        self.assertEqual(sorted(p.name for p in Path(fresh).iterdir() if p.is_dir()), ["calendar", "connectors", "sessions", "skills", "spill"])
         self.assertLess(int(out), 3000)  # the fixed part of every request: it was 5,700 characters with the text of the harness in the prompt
 
 

@@ -184,7 +184,7 @@ class Recall(unittest.TestCase):
                                     + "\n# Second breakfast\nServed at eleven; bring seed cake and ale.\n" + filler)
         out = recall("when is second breakfast served")
         # the head of the file, the text before its first empty line, then the lines around the hit, and that is all
-        self.assertTrue(out.startswith("## skills/shire/SKILL.md\n---\nname: shire\ndescription: Hobbit lore.\n---\n\n[skills/shire/SKILL.md:8"), out[:200])
+        self.assertIn("## skills/shire/SKILL.md\n---\nname: shire\ndescription: Hobbit lore.\n---\n\n[skills/shire/SKILL.md:8", out)
         self.assertIn("# Second breakfast\nServed at eleven; bring seed cake and ale.", out)
         self.assertEqual(out.count("name: shire"), 1)  # the head comes once for a file, however many parts of it
         self.assertLess(len(out), 3000)
@@ -196,21 +196,45 @@ class Recall(unittest.TestCase):
         self.assertEqual(recall("zzzxqy"), "nothing found")
         (d / "SKILL.md").unlink()
 
-    def test_open_problems_are_listed_in_the_prompt_and_recalled(self):
+    def test_problems_are_a_line_of_the_prompt_and_no_concern_of_the_code(self):
+        """Where work that is not finished goes is text, in PROMPT.md. The code lists no problems, keeps none in the
+        state and makes no folder for them, so a home can keep such work as issues, or in any other way, by its text."""
+        import mote
         from mote.recall import recall
         d = home.HOME / "problems"
-        self.assertTrue(d.is_dir())  # made with the home
-        self.assertIn("# Open problems\n(none)\n", home.system_prompt(CFG, "/tmp", []))
-        for i in range(home.PROBLEMS + 2):
-            (d / f"old-{i:02}.md").write_text(f"# Old problem {i}\n")
-            os.utime(d / f"old-{i:02}.md", (1000 + i, 1000 + i))
+        d.mkdir(exist_ok=True)  # the first write of the agent makes the folder; the home does not start with one
         (d / "balrog.md").write_text("\n# The bridge of Khazad-dum is not crossed\nAsked: cross it. Blocked: a balrog.\n")
-        self.addCleanup(lambda: [p.unlink() for p in d.glob("*.md")])
+        (home.HOME / "issues").mkdir(exist_ok=True)  # another frame: a folder that the code has never heard of
+        (home.HOME / "issues/42.md").write_text("# Issue 42\nThe mithril shipment is late.\n")
+        self.addCleanup(lambda: [p.unlink() for p in (*d.glob("*.md"), *(home.HOME / "issues").glob("*.md"))])
         prompt = home.system_prompt(CFG, "/tmp", [])
-        self.assertIn("# Open problems\n- balrog.md: The bridge of Khazad-dum is not crossed\n- old-21.md: Old problem 21\n", prompt)
-        self.assertNotIn("old-02.md", prompt)
-        self.assertIn(f"(3 older ones not listed; `ls {d}`)", prompt)
-        self.assertTrue(recall("blocked by a balrog").startswith("## problems/balrog.md\n\n[problems/balrog.md:1]\n# The bridge"))
+        self.assertIn("- problems/<name>.md: work that is not finished. Write one when a turn ends with part of the ask not done", prompt)
+        self.assertNotIn("Khazad-dum", prompt)  # no list of them: a list grows with the home, and is paid for in every request
+        self.assertNotIn("Open problems", prompt)
+        self.assertIn("[problems/balrog.md:1]\n# The bridge", recall("blocked by a balrog"))  # found as all else the home keeps is
+        self.assertIn("[issues/42.md:1]\n# Issue 42\nThe mithril shipment is late.", recall("mithril shipment"))
+        source = "".join(p.read_text() for p in Path(mote.__file__).parent.rglob("*.py"))
+        self.assertNotIn('"problems"', source)  # the code names no such folder
+        self.assertNotIn("You run in mote", source)  # and has no sentence of the prompt: that is PROMPT.md
+        self.assertIn("You run in mote", (Path(mote.__file__).parent / "PROMPT.md").read_text())
+
+    def test_the_prompt_is_a_file_with_the_values_of_the_harness_put_in(self):
+        import re
+        (home.HOME / "BODY.md").write_text("A brace {home} and {nothing} in memory stay as they are.")
+        self.addCleanup(lambda: (home.HOME / "BODY.md").write_text(""))
+        prompt = home.system_prompt({**CFG, "body_in_prompt": 123}, "/work/dir", ["browser", "servant"])
+        self.assertTrue(prompt.startswith(home.read("SOUL.md") + "\n\n# Harness\nYou run in mote"))
+        self.assertIn(f"\n{home.HOME} is your home.", prompt)
+        self.assertIn("Its first 123 chars are shown below.", prompt)
+        self.assertIn("\n# Body\nA brace {home} and {nothing} in memory stay as they are.\n", prompt)  # one pass: memory is not a template
+        self.assertIn("\n# Connectors\nbrowser, servant\n", prompt)
+        self.assertRegex(prompt, r"\n# Environment\ncwd /work/dir · \w+ \w+ · \d{4}-\d\d-\d\d\n$")
+        self.assertEqual(re.findall(r"\{\w+\??", prompt.replace("{home} and {nothing}", "")), [])  # every name of the file was filled
+        told = "It is a git repo and the harness commits every change you make there"
+        self.assertEqual(told in prompt, home.tracked())  # `{git? ...}` is there when the home is a git repo, and only then
+        template = (Path(home.__file__).parent / "PROMPT.md").read_text()
+        self.assertIn("{git? " + told, template)
+        self.assertEqual(home.system_prompt(CFG, "/tmp", []).count("{"), 2)  # only the two braces of the memory above
 
     def test_skills_are_found_by_search_and_never_listed(self):
         """The prompt has the count of the skills and how to search them. It lists none, and nothing finds one for the

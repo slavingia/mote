@@ -251,8 +251,7 @@ class Agent:
             stop = "cancelled"
             raise
         finally:
-            self._state(state="idle", since=round(time.time(), 2), stop=stop, usage=dict(self.total), context=self.context,
-                        problems=sorted(p.name for p in (home.HOME / "problems").glob("*.md")))
+            self._state(state="idle", since=round(time.time(), 2), stop=stop, usage=dict(self.total), context=self.context)
             changed = home.commit(label)
             if changed:
                 more = f" and {len(changed) - 5} more" if len(changed) > 5 else ""

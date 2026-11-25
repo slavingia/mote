@@ -2,6 +2,7 @@
 import json
 import os
 import platform
+import re
 import subprocess
 import time
 from datetime import date
@@ -50,7 +51,7 @@ def init():
     """Create the home if missing. Safe to call every start."""
     if (HOME / "config.json").exists() or tracked():
         return False
-    for d in ("skills", "problems", "calendar", "connectors", "sessions", "spill"):
+    for d in ("skills", "calendar", "connectors", "sessions", "spill"):
         (HOME / d).mkdir(parents=True, exist_ok=True)
     defaults = {
         "SOUL.md": SOUL,
@@ -112,22 +113,6 @@ def choose(cfg, model):
     return {**cfg, "model": model, **cfg["models"][model]}
 
 
-LINE = 140  # chars of a problem's first line that the prompt shows
-PROBLEMS = 20  # open problems named in the prompt; recall finds the rest
-
-
-def problems():
-    """One line per open problem: the file and its first line. The newest come first."""
-    paths = sorted((HOME / "problems").glob("*.md"), key=lambda p: (-p.stat().st_mtime, p.name))
-    lines = []
-    for path in paths[:PROBLEMS]:
-        first = next((s for s in path.read_text(errors="replace").splitlines() if s.strip("# \t")), "")
-        lines.append(f"- {path.name}: {first.strip('# \t')[:LINE]}")
-    if len(paths) > PROBLEMS:
-        lines.append(f"({len(paths) - PROBLEMS} older ones not listed; `ls {HOME}/problems`)")
-    return "\n".join(lines) or "(none)"
-
-
 def read(name, cap=None):
     try:
         text = (HOME / name).read_text(errors="replace").strip()
@@ -144,49 +129,26 @@ def memory(shown):
 
 
 def system_prompt(cfg, cwd, servers):
-    """Built once per session and then frozen, so the prompt cache holds.
+    """SOUL.md, then PROMPT.md with what only the harness knows put in: the paths, the top of the memory, the count of
+    the skills, the connectors, the folder and the day. `{name}` is a value, and `{name? text}` is the text when the
+    value is true. Built once per session and then frozen, so the prompt cache holds.
 
-    It is not as short as it can be made, and that was measured (#104). A prompt of the soul and two lines made the
-    smallest ask cost a quarter (989 tokens for 3,791), and twelve real tasks together cost twice (5.88M tokens for
-    2.87M): the steps of the long tasks grew by a half and their results by a third, and a step sends all before it
-    again. So what is here is what keeps the steps few and their results small. A line leaves when a benchmark of
+    No sentence of how the agent works is in this code. It is text, in PROMPT.md and in the parts of HARNESS.md that
+    it points at, so the code knows no memory, skill or problem by what it is for, and a line can be tried on whole
+    tasks without a change of code.
+
+    The text is not as short as it can be made, and that was measured (#104). A prompt of the soul and two lines made
+    the smallest ask cost a quarter (989 tokens for 3,791), and twelve real tasks together cost twice (5.88M tokens
+    for 2.87M): the steps of the long tasks grew by a half and their results by a third, and a step sends all before
+    it again. So what is there is what keeps the steps few and their results small. A line leaves when a benchmark of
     whole tasks says that it costs nothing to take it out, and not before."""
-    skills = sum("SKILL.md" in files for _, _, files in os.walk(HOME / "skills"))
-    return f"""{read("SOUL.md")}
-
-# Harness
-You run in mote, a small single-agent harness. Its tools are bash, read and edit, and mcp when a connector exists.
-
-{HOME} is your home.{" It is a git repo and the harness commits every change you make there, so the user can review and undo anything." if tracked() else ""} Changing its files, with the edit tool, is how you get better over time. One line for each; each has a part in {SRC}/mote/HARNESS.md, to read before its first use in a session:
-- BODY.md: your memory, which you write yourself: durable facts about the user and their setup. Its first {cfg["body_in_prompt"]} chars are shown below.
-- skills/<name>/SKILL.md: all you know of one subject, as thick as the subject is: 100,000 to 500,000 characters (a page is 1,000) is right, and 500,000 is the most. What you learn goes into the skill of its subject, under a heading. Start a new skill only for a new subject, never many thin ones.
-- problems/<name>.md: work that is not finished. Write one when a turn ends with part of the ask not done, and name it in your answer.
-- calendar/<name>.md: something to do at a time, for a reminder or for work on a schedule.
-- `mote state plan "<steps>"`: your plan for work of several steps, which the user sees while you work.
-- Secrets are in `.env` files and already in your shell: use $NAME. Never ask the user to paste one into the chat.
-- `mote recall <words>` searches memory, skills and problems. `mote fetch <url>` prints a web page as plain text.
-- SOUL.md: your identity and voice. Change it only when the user asks. sessions/*.jsonl: past transcripts, to grep.
-Edits to these files reach this prompt at the start of the next session. Your own source code is the git repo at {SRC}; ask before changing it.
-
-No command asks before it runs, so nothing stands between you and a mistake: before a command that deletes, overwrites, sends or spends, be sure it is what the user asked for.
-
-Everything a tool returns is re-read on every later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, and independent calls in the same step.
-
-# Body
-{memory(cfg["body_in_prompt"])}
-
-# Skills
-You have {skills} skills in skills/. They are not listed here and you do not list them: you search. `mote recall <words>` greps memory, skills and problems at once and gives the lines around the best hits, each with its file and line, and `grep -rn <word> skills/<name>` gives more of one skill. Read the part you need with the read tool, never a skill whole. Before a task, search for its subject first.
-
-# Open problems
-{problems()}
-
-# Connectors
-{", ".join(servers) or "(none)"}
-
-# Environment
-cwd {cwd} · {platform.system()} {platform.machine()} · {date.today().isoformat()}
-"""
+    values = {"home": HOME, "src": SRC, "git": tracked(), "body_in_prompt": cfg["body_in_prompt"],
+              "memory": memory(cfg["body_in_prompt"]), "connectors": ", ".join(servers) or "(none)", "cwd": cwd,
+              "skills": sum("SKILL.md" in files for _, _, files in os.walk(HOME / "skills")),
+              "system": f"{platform.system()} {platform.machine()}", "date": date.today().isoformat()}
+    text = (Path(__file__).parent / "PROMPT.md").read_text()  # one pass over the text: a brace in the memory is not a name
+    filled = re.sub(r"\{(\w+)(?:\?([^}]*))?\}", lambda m: (m[2] if values[m[1]] else "") if m[2] is not None else str(values[m[1]]), text)
+    return f"{read('SOUL.md')}\n\n{filled}"
 
 
 def new_session_path():
