@@ -1,7 +1,6 @@
 """The agent's home: a folder holding its soul, body (its memory), skills, calendar and connectors. `mote git` puts it under git."""
 import json
 import os
-import re
 import subprocess
 import time
 from datetime import date
