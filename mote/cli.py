@@ -8,7 +8,8 @@ mote calendar run     run the events that are due, then exit; cron or a client c
 mote serve [[host:]port]   answer Claude and OpenAI API requests with the agent (needs MOTE_KEY)
 
 mote state                   the state of the last session, as JSON: what the agent does now, its plan
-mote state plan <text>       (for the agent) keep a plan for this session; `display <json>` sets what a client shows
+mote state plan <text>       (for the agent) keep a plan for this session; `display <json>` sets what a client shows,
+                             and `diff <json>` changes only the keys it names
 
 mote git        put the home under git: from then on every turn is one commit
 mote log [n]    what the agent changed about itself (needs `mote git`)
@@ -93,13 +94,20 @@ def manage(cmd, rest):
             return 0
         session, value = os.environ.get("MOTE_SESSION"), " ".join(rest[1:])
         if not session:
-            print("mote state plan|display works in a shell command of the agent, where MOTE_SESSION names its session", file=sys.stderr)
+            print("mote state plan|display|diff works in a shell command of the agent, where MOTE_SESSION names its session", file=sys.stderr)
             return 1
-        if rest[0] == "display":
+        if rest[0] in ("display", "diff"):
             try:
                 value = json.loads(value)
             except ValueError:
                 pass  # plain text is a display too
+        if rest[0] == "diff":  # only what is different in the display: the patch of state.merge
+            if not isinstance(value, dict):
+                print("mote state diff takes a JSON object: a key replaces its value, null removes it, the rest stays", file=sys.stderr)
+                return 1
+            state.change(session, {"display": value})
+            print("display changed")
+            return 0
         state.change(session, {rest[0]: value or None})
         print(f"{rest[0]} {'set' if value else 'cleared'}")
     elif cmd == "calendar":

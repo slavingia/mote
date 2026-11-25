@@ -577,6 +577,17 @@ class State(unittest.TestCase):
         self.assertEqual((final["plan"], final["display"]), (plan, {"image": "a.png"}))
         self.assertEqual([m["text"] for m in final["messages"].values()], ["two"])
         self.assertNotIn("tool_calls", final)
+        mote = lambda *args: subprocess.run([sys.executable, "-m", "mote.cli", "state", *args], capture_output=True, text=True,
+                                            env={**os.environ, "MOTE_HOME": str(home.HOME), "MOTE_SESSION": str(agent.path)})
+        mote("display", '{"board": "start", "turn": "white", "last": {"from": "e2", "to": "e4"}}')
+        changed = mote("diff", '{"turn": "black", "last": {"to": null}, "check": true}')  # only what is different
+        self.assertEqual((changed.returncode, changed.stdout), (0, "display changed\n"))
+        self.assertEqual(state.read(agent.path)["display"], {"board": "start", "turn": "black", "last": {"from": "e2"}, "check": True})
+        self.assertEqual(state.read(agent.path)["plan"], plan)  # a diff of the display touches nothing else
+        refused = mote("diff", "just text")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("takes a JSON object", refused.stderr)
+        self.assertEqual(state.read(agent.path)["display"]["turn"], "black")
         self.assertEqual(state.kind("bash", {"cmd": "rm -rf build"}), "delete")
         self.assertEqual(state.kind("bash", {"cmd": "mote fetch example.com"}), "fetch")
         self.assertEqual(state.kind("bash", {"cmd": "npm test"}), "execute")

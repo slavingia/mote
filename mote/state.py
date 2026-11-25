@@ -6,7 +6,8 @@ the changes as merge patches (RFC 7396: a value replaces, null removes, a key th
     tool_calls  the calls of this turn by id: kind, title, status, at, and ended when it is over
     messages    what the agent wrote in this turn, by id. The newest one at "idle" is the answer
     plan        text the agent keeps for the session with `mote state plan`; it can start a new session
-    display     JSON the agent sets with `mote state display`, for the client to show as it likes
+    display     JSON the agent sets with `mote state display`, for the client to show as it likes;
+                `mote state diff` sends only what is different, as such a patch
     usage, context, problems, model, session, at (the time of the last change)
 
 Names and values are those of the Agent Client Protocol where it has them: the states, the kinds
