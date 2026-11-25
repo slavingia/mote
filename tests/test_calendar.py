@@ -580,8 +580,9 @@ class State(unittest.TestCase):
         mote = lambda *args: subprocess.run([sys.executable, "-m", "mote.cli", "state", *args], capture_output=True, text=True,
                                             env={**os.environ, "MOTE_HOME": str(home.HOME), "MOTE_SESSION": str(agent.path)})
         mote("display", '{"board": "start", "turn": "white", "last": {"from": "e2", "to": "e4"}}')
+        self.assertNotIn("image", state.read(agent.path)["display"])  # a display is set whole: no key of the old one stays
         changed = mote("diff", '{"turn": "black", "last": {"to": null}, "check": true}')  # only what is different
-        self.assertEqual((changed.returncode, changed.stdout), (0, "display changed\n"))
+        self.assertEqual((changed.returncode, changed.stdout, changed.stderr), (0, "display changed\n", ""))
         self.assertEqual(state.read(agent.path)["display"], {"board": "start", "turn": "black", "last": {"from": "e2"}, "check": True})
         self.assertEqual(state.read(agent.path)["plan"], plan)  # a diff of the display touches nothing else
         refused = mote("diff", "just text")

@@ -59,7 +59,7 @@ def is_command(argv):
     """`mote undo` is a command; `mote undo the last change` is a prompt."""
     n, number = len(argv) - 1, len(argv) == 2 and argv[1].isdigit()
     return {"home": n == 0, "log": n == 0 or number, "undo": n == 0 or number, "diff": n <= 1,
-            "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1, "see": n in (1, 2), "git": n == 0, "state": n == 0 or argv[1] in state.OWN,
+            "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1, "see": n in (1, 2), "git": n == 0, "state": n == 0 or argv[1] in (*state.OWN, "diff"),
             "listen": n == 1 and is_media(argv[1]), "watch": n in (1, 2) and is_media(argv[1]) and (n == 1 or argv[2].isdigit()),
             "calendar": n == 0 or argv[1:] == ["run"],
             "serve": n == 0 or n == 1 and argv[1].rpartition(":")[2].isdigit()}.get(argv[0], False)
@@ -108,7 +108,7 @@ def manage(cmd, rest):
             state.change(session, {"display": value})
             print("display changed")
             return 0
-        state.change(session, {rest[0]: value or None})
+        state.change(session, {rest[0]: value or None}, replace=rest[:1])  # a new display has no key of the old one
         print(f"{rest[0]} {'set' if value else 'cleared'}")
     elif cmd == "calendar":
         from . import calendar

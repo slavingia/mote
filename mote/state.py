@@ -64,15 +64,15 @@ def read(session):
         return {}
 
 
-def change(session, patch):
-    """Apply a merge patch to the state on disk and return the new state. The lock is for the two writers:
+def change(session, patch, replace=()):
+    """Apply a merge patch to the state on disk and return the new state. A key in `replace` is set whole, not merged. The lock is for the two writers:
     the harness, and `mote state` that the agent runs in its shell while the harness waits for it."""
     path = file(session)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(str(path) + ".lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         old = read(session)  # `at` always goes up, so a client that waits for another `at` never misses a change
-        new = merge(old, {**patch, "at": max(round(time.time(), 2), round(old.get("at", 0) + 0.01, 2))})
+        new = merge({k: v for k, v in old.items() if k not in replace}, {**patch, "at": max(round(time.time(), 2), round(old.get("at", 0) + 0.01, 2))})
         Path(str(path) + ".new").write_text(json.dumps(new))
         os.replace(str(path) + ".new", path)  # a reader never sees half a file
     return new
