@@ -317,18 +317,13 @@ class StartingBody(unittest.TestCase):
     def test_the_harness_book_names_every_command_and_the_prompt_points_at_it(self):
         import re
         from mote import cli
-        book = Path(home.__file__).parent / "skills" / "harness"
-        harness = "\n".join(p.read_text() for p in sorted(book.rglob("*.md")))
+        harness = (Path(home.__file__).parent / "HARNESS.md").read_text()
         commands = set(re.findall(r"^mote ([a-z]+)", cli.__doc__, re.M))
         self.assertGreater(len(commands), 10)
         self.assertEqual([c for c in sorted(commands) if f"`mote {c}" not in harness], [])
         self.assertIn("`mote --json`", harness)
-        index = (book / "SKILL.md").read_text()
-        for part in ("memory.md", "books.md", "finding.md", "problems.md", "calendar.md", "state.md", "secrets.md",
-                     "senses.md", "commands.md", "soul.md"):
-            self.assertIn(f"]({part})", index)  # the index names every part, and each part is a file beside it
         prompt = home.system_prompt(home.config(), "/tmp", [])
-        self.assertIn("the book `harness`", prompt)
+        self.assertIn(f"{home.SRC}/mote/HARNESS.md", prompt)
         for subject in ("BODY.md", "skills/", "problems/", "calendar/", "mote state plan", "Secrets", "SOUL.md", "sessions/"):
             self.assertIn(subject, prompt)  # one line for each, so the agent knows it is there
 

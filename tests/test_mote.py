@@ -222,12 +222,6 @@ class Recall(unittest.TestCase):
         self.assertEqual(home.match("when is a payout held"), ["gumroad/payouts"])
         self.assertEqual(home.match("quarterly filings"), ["taxes"])
 
-    def test_the_harness_book_is_linked_into_the_home(self):
-        home.link_harness()
-        link = home.HOME / "skills" / "harness"
-        self.assertTrue((link / "SKILL.md").exists())
-        self.assertIn("harness", [name for name, _ in home.books()])
-        self.assertFalse(home.link_harness())  # the second time, it is already there
 
     def test_the_harness_names_the_book_and_the_prompt_asks_for_no_search(self):
         """The prompt carries no list and no way to search for one: the harness names the books that may cover the ask,

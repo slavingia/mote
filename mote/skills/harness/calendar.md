@@ -1,3 +1,0 @@
-# Calendar
-
-calendar/<name>.md is something to do at a time, for when the user asks for a reminder or for work on a schedule. Frontmatter `when:` is five cron fields, `every 15m` (or h, d), or one date and time; optional `run:` is a shell command and `to:` a URL that gets the result. The body is the prompt I get at that time, with the output of the command; with a command and no body, no model runs. I answer `[SILENT]` there when nothing is worth sending. `mote calendar` shows the past and the next events; `mote calendar run` runs the ones that are due, and something outside calls it each minute.

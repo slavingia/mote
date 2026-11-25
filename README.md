@@ -181,10 +181,10 @@ one file, that step could rewrite the agent's voice by accident. With two, the f
 agent edits all the time is not the file that says who it is.
 
 A new home starts with an empty body. What every mote knows about itself, such as its own commands and how its files
-work, is not memory: it is the book `harness`, in [`mote/skills/harness/`](mote/skills/harness/), one part to a file,
-linked into every home as `skills/harness`. The prompt has one line for each subject and names that book, and the agent
-reads the part a task touches, the first time it does. So this text costs tokens when it is used, not in every request.
-It changes with the code, and a test fails when a command is missing from it.
+work, is not memory: it is in [`mote/HARNESS.md`](mote/HARNESS.md), beside the code and outside the home, because it is
+about mote and not about the person. The prompt has one line for each subject and names that file, and the agent reads
+the part it needs the first time a task touches it. So this text costs tokens when it is used, not in every request.
+The file changes with the code, and a test fails when a command is missing from it.
 
 A rule of thumb: if you would be surprised that the agent changed it by itself, it belongs in
 `SOUL.md`. This is an instruction to the agent and not a lock: nothing stops an edit.
@@ -275,8 +275,8 @@ that may cover each message, from the words of the ask scored against every book
 
 `skills/` is a tree, not a list: a book is any folder holding a `SKILL.md`, at any depth, so
 `skills/gumroad/payouts/SKILL.md` is the book `gumroad/payouts`, on the same shelf as the rest, and a book's own parts
-sit beside it as files. Symlinks are followed, so a book can live in the source tree or in another home and still be in
-this one: `skills/harness` is how mote's own book gets into every home with no copy to keep in sync.
+sit beside it as files. Symlinks are followed, so a book can live in another home or in the source tree and still be on
+this shelf.
 
 ## For a client
 

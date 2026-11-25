@@ -56,34 +56,14 @@ def init():
         (HOME / d).mkdir(parents=True, exist_ok=True)
     defaults = {
         "SOUL.md": SOUL,
-        "BODY.md": (Path(__file__).parent / "BODY.md").read_text(),  # empty: what every mote knows about itself is in the book `harness`
+        "BODY.md": (Path(__file__).parent / "BODY.md").read_text(),  # empty: what every mote knows about itself is in HARNESS.md
         "config.json": json.dumps(DEFAULTS, indent=2) + "\n",
         "mcp.json": json.dumps({"mcpServers": {}}, indent=2) + "\n",
     }
     for name, text in defaults.items():
         if not (HOME / name).exists():
             (HOME / name).write_text(text)
-    link_harness()
     return True
-
-
-BUILT_IN = Path(__file__).parent / "skills"  # the books that ship with mote: one, about mote itself
-
-
-def link_harness():
-    """Put mote's own book in the home as a symlink to the copy the source ships, so it updates with the code and the home
-    is still one tree of books. A real folder the user put there is left alone. Returns whether it made the link."""
-    link, source = HOME / "skills" / "harness", BUILT_IN / "harness"
-    if link.exists() or link.is_symlink() or not source.is_dir():
-        return False
-    try:
-        link.parent.mkdir(parents=True, exist_ok=True)
-        link.symlink_to(source, target_is_directory=True)
-        return True
-    except OSError:  # a home on a filesystem without symlinks still gets the book, as a copy
-        import shutil
-        shutil.copytree(source, link, dirs_exist_ok=True)
-        return True
 
 
 def tracked():
@@ -245,7 +225,7 @@ def system_prompt(cfg, cwd, servers):
 # Harness
 You run in mote, a small single-agent harness. Its tools are bash, read and edit, and mcp when a connector exists.
 
-{HOME} is your home.{" It is a git repo and the harness commits every change you make there, so the user can review and undo anything." if tracked() else ""} Changing its files, with the edit tool, is how you get better over time. One line for each; the book `harness` has a part on each, to read before the first use of one in a session:
+{HOME} is your home.{" It is a git repo and the harness commits every change you make there, so the user can review and undo anything." if tracked() else ""} Changing its files, with the edit tool, is how you get better over time. One line for each; each has a part in {SRC}/mote/HARNESS.md, to read before its first use in a session:
 - BODY.md: your memory, which you write yourself: durable facts about the user and their setup. Its first {cfg["body_in_prompt"]} chars are shown below.
 - skills/<name>/SKILL.md: a book on one subject, as thick as the subject is: 100,000 to 500,000 characters (a page is 1,000) is right, and 500,000 is the most. What you learn goes into the book of its subject, under a heading. Start a new book only for a new subject, never many thin ones.
 - problems/<name>.md: work that is not finished. Write one when a turn ends with part of the ask not done, and name it in your answer.
@@ -264,7 +244,7 @@ Everything a tool returns is re-read on every later step, so ask for only what y
 {memory(cfg["body_in_prompt"])}
 
 # Skills
-You have {books} books in skills/. They are not listed here, and you do not list or grep them: when one may cover what you were asked, the harness names it under the message, and you read the part of that book the task needs, never the book whole. When no book is named and the task still needs depth, `mote recall <words>` searches memory, books and problems at once.
+You have {books} books in skills/. They are not listed here, and you do not list or grep them: the harness names the ones that may cover what you were asked, and you read the part that task needs, never the book whole. With none named and the task still needing depth, `mote recall <words>` searches memory, books and problems.
 
 # Open problems
 {problems()}

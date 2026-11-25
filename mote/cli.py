@@ -228,7 +228,6 @@ def repl(agent):
 def main():
     argv = sys.argv[1:]
     created = home.init()
-    home.link_harness()  # a home made before the harness was a book gets it on this start
     if argv and is_command(argv):
         sys.exit(manage(argv[0], argv[1:]))
 
