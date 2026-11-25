@@ -6,7 +6,8 @@ the changes as merge patches (RFC 7396: a value replaces, null removes, a key th
     tool_calls  the calls of this turn by id: kind, title, status, at, and ended when it is over
     messages    what the agent wrote in this turn, by id. The newest one at "idle" is the answer
     plan        text the agent keeps for the session with `mote state plan`; it can start a new session
-    display     JSON the agent sets with `mote state display`, for the client to show as it likes
+    display     JSON the agent sets with `mote state display`, for the client to show as it likes;
+                `mote state diff` sends only what is different, as such a patch
     usage, context, problems, model, session, at (the time of the last change)
 
 Names and values are those of the Agent Client Protocol where it has them: the states, the kinds
@@ -63,15 +64,15 @@ def read(session):
         return {}
 
 
-def change(session, patch):
-    """Apply a merge patch to the state on disk and return the new state. The lock is for the two writers:
+def change(session, patch, replace=()):
+    """Apply a merge patch to the state on disk and return the new state. A key in `replace` is set whole, not merged. The lock is for the two writers:
     the harness, and `mote state` that the agent runs in its shell while the harness waits for it."""
     path = file(session)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(str(path) + ".lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         old = read(session)  # `at` always goes up, so a client that waits for another `at` never misses a change
-        new = merge(old, {**patch, "at": max(round(time.time(), 2), round(old.get("at", 0) + 0.01, 2))})
+        new = merge({k: v for k, v in old.items() if k not in replace}, {**patch, "at": max(round(time.time(), 2), round(old.get("at", 0) + 0.01, 2))})
         Path(str(path) + ".new").write_text(json.dumps(new))
         os.replace(str(path) + ".new", path)  # a reader never sees half a file
     return new

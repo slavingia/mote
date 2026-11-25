@@ -325,6 +325,11 @@ It reads the object, at any time, and draws it.
 - `plan` and `display` are the agent's own and last for the session. It sets them from its shell:
   `mote state plan "..."` and `mote state display '<json>'`. A plan is text. A display is any JSON,
   and the client decides what it can show of it. mote gives it no meaning.
+- A diff is what is different, and nothing else. `mote state diff '<json>'` changes the display with
+  one: a key in it replaces that key, `null` removes it, and a key that is not in it stays. After
+  `display '{"board": "...", "turn": "white", "last": "e4"}'`, the diff `'{"turn": "black", "last": null}'`
+  leaves `{"board": "...", "turn": "black"}`. The agent writes the few tokens that changed and not
+  the whole display again. It is the same merge patch that a client gets in a `state` event.
 - Every time is in seconds since 1970, and `at` is the time of the last change.
 
 How a client gets it:
