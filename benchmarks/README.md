@@ -18,6 +18,38 @@ Other forms:
     PROVIDER=openai MODEL=<model> python benchmarks/run.py   # another provider and model, for both agents
     TASKS=~/private/tasks.py python benchmarks/run.py   # your own tasks
 
+## A prompt to run it
+
+Give this to a coding agent on a Mac that has Hermes, in a checkout of this repo. It runs the
+benchmark, and it must say what it could not do in place of filling a gap.
+
+```text
+Run the mote benchmark against Hermes in this checkout and report the result. Read
+benchmarks/README.md first and follow it.
+
+1. Check the setup before any run, and stop with a clear list if something is missing: macOS with
+   sandbox-exec, Python 3.10 or later, `hermes` on PATH and signed in with its gateway running,
+   and model access for mote (benchmarks/mote-home/config.json, or ANTHROPIC_API_KEY). Say which
+   model and effort both agents will use. Do not install anything and do not change my Hermes home.
+2. Run the three sample tasks once to prove the setup: python benchmarks/run.py
+   If a run fails, show the end of its .log in benchmarks/results/ and stop.
+3. Run the real tasks three times each: TASKS=benchmarks/gumroad.py python benchmarks/run.py --runs 3
+   This takes a long time and spends real tokens on both agents. Tell me the count of runs before
+   you start, and keep going unless a run fails for a reason of the setup.
+4. Grade and report: python benchmarks/grade.py, then python benchmarks/report.py
+5. Give me the table of report.py as it is, then in plain words: which agent sent fewer tokens and
+   by how much, which was faster, how the grades compare, and how wide the spread of the three
+   runs is. A difference inside the spread is noise: say so.
+6. Say what you could not do or did not check: a task that failed or timed out, a run you left
+   out, a grade that looks wrong and why. Never fill a missing number with an estimate.
+
+Do not push, do not open a pull request and do not edit the README. Leave benchmarks/results/ in
+place so that I can read the answers, the diffs and the logs.
+```
+
+The six requests of the table in the main README are from a private repo, so this prompt runs
+the Gumroad tasks, which anyone can clone. Its table will not be the same one.
+
 ## What it needs
 
 - macOS (`sandbox-exec`), and Python 3.10 or later. mote runs from this checkout; nothing is installed.
@@ -55,7 +87,7 @@ The six requests of the table in the main README are from a private repo and are
   folders removed. The grader is the model in `mote-home/config.json`, or `GRADER=<model>`.
   `--packets` builds the packets only.
 - `report.py`: one row per task and agent, with mean, lowest and highest. For mote it also
-  says how long it waited for the model and what the reflection turn cost.
+  says how long it waited for the model.
 
 ## How the numbers are taken
 
