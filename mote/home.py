@@ -159,10 +159,30 @@ def memory(shown):
 
 def system_prompt(cfg, cwd, servers):
     """Built once per session and then frozen, so the prompt cache holds."""
-    lines = [f"- {n}: {d}" for n, d in skills()]
-    if hidden := len(skills(listed=False)):
-        lines.append(f"({hidden} more not listed; `mote recall <words>` finds them)")
-    skill_lines = "\n".join(lines) or "(none yet)"
+    mode = cfg.get("skill_index", "pointer")
+    if mode == "pointer":
+        # The way to a skill, not the list of them: a home with hundreds of skills spends tens of thousands of tokens on
+        # the list, and a task needs one or two of them. `ls skills` and `mote recall` find the right one when the task
+        # is known, which is after this prompt is built.
+        count = len(skills())
+        skill_lines = (f"You have {count} skills, one per subject, in skills/<name>/SKILL.md; the frontmatter has a "
+                       "one-line description. `ls skills` lists the names, `mote recall <words>` finds the right one by "
+                       "content, and you read only that SKILL.md (never the whole tree). Before a task a skill may "
+                       "cover, find it first.")
+    elif mode == "top":
+        ranked = sorted(skills(), key=lambda s: -len(s[1]))
+        kept, rest = ranked[:int(cfg.get("skill_index_top", 60))], ranked[int(cfg.get("skill_index_top", 60)):]
+        lines = [f"- {n}: {d}" for n, d in kept]
+        if rest:
+            lines.append(f"({len(rest)} more in skills/; `ls skills`, or `mote recall <words>`)")
+        skill_lines = "\n".join(lines)
+    else:
+        lines = [f"- {n}: {d}" for n, d in skills()]
+        if hidden := len(skills(listed=False)):
+            lines.append(f"({hidden} more not listed; `mote recall <words>` finds them)")
+        skill_lines = "\n".join(lines) or "(none yet)"
+    listing = ("(the list below shows its first 140 chars)" if mode in ("full", "top")
+               else "(this prompt carries no list of them; `ls skills` names them, `mote recall` finds one)")
     return f"""{read("SOUL.md")}
 
 # Harness
@@ -170,7 +190,7 @@ You run in mote, a small single-agent harness with four tools: bash, read, edit,
 
 {HOME} is your home.{" It is a git repo and the harness commits every change you make there, so the user can review and undo anything." if tracked() else ""} Changing these files, with the edit tool, is how you get better over time:
 - BODY.md: your memory, which you write yourself: durable facts about the user and their environment that would change what you do in a later session. Add one when you learn it, correct what has gone stale. Task progress does not belong there. It can grow without limit, but only its first {cfg["body_in_prompt"]} chars are shown below, so keep what matters in every session at the top and use `mote recall` for the rest.
-- skills/<name>/: what you know about one subject, as long as it needs to be, a book if the subject deserves one. SKILL.md starts with frontmatter lines `name:` and a one-line `description:`, (the list below shows its first 140 chars), then a short contents list pointing at sections or sibling files. Before a task a listed skill covers, read its opening, then pull the part you need with `mote recall <words>` (best-matching sections across memory, skills and problems) or grep; never read a long skill end to end. Give sections headings, since recall cuts at them. `listed: false` keeps a rarely needed skill out of this list. When something in it turns out wrong, correct it where it stands in the same session, so it stays true and does not just get longer.
+- skills/<name>/: what you know about one subject, as long as it needs to be, a book if the subject deserves one. SKILL.md starts with frontmatter lines `name:` and a one-line `description:`, {listing}, then a short contents list pointing at sections or sibling files. Before a task a listed skill covers, read its opening, then pull the part you need with `mote recall <words>` (best-matching sections across memory, skills and problems) or grep; never read a long skill end to end. Give sections headings, since recall cuts at them. `listed: false` keeps a rarely needed skill out of this list. When something in it turns out wrong, correct it where it stands in the same session, so it stays true and does not just get longer.
 - problems/<name>.md: work that is not finished, one file each. When a turn ends with part of the ask not done, after a real attempt, write one: the problem in its first line, then what was asked, what you tried and what blocks it. Name the file in your answer. A problem is not a goal: leave the open ones alone unless the user asks or the task at hand solves one. When one is solved, put what is worth remembering in the skill that covers it and delete the file.
 - calendar/<name>.md: something to do at a time, for when the user asks for a reminder or for work on a schedule. Frontmatter `when:` is five cron fields, `every 15m` (or h, d), or one date and time; optional `run:` is a shell command and `to:` a URL that gets the result. The body is the prompt you get at that time, with the command's output; with a command and no body, no model runs. Answer `[SILENT]` there when nothing is worth sending. `mote calendar` shows past and next events.
 - For work of several steps, keep your plan with `mote state plan "<the steps, and which are done>"` and write it again as steps end. It is not a file: it is in the state that the user sees while you work, and it is what stays of your intent when the conversation is cut down.

@@ -529,8 +529,10 @@ no protocol.
 
 ## Where the tokens go
 
-- Fixed prefix (prompt plus tools) is about 2.4K tokens with a new home; about 400 of them are the starting `BODY.md`. Each listed skill adds its
-  name and up to 140 chars of its description, about 55 tokens at most.
+- Fixed prefix (prompt plus tools) is about 2.4K tokens with a new home; about 400 of them are the starting `BODY.md`. A listed skill adds its
+  name and up to 140 chars of its description, about 55 tokens at most, which is why `skill_index` defaults to `pointer`: the prompt carries the
+  count and the way to one (`ls skills`, `mote recall`), about 40 tokens instead of 24,910 for a home with 734 of them. `full` lists every skill;
+  `top` lists the 60 with the longest descriptions.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
 - Long tool output is cut in the middle; the full text goes to a file the agent can grep.
@@ -565,6 +567,8 @@ no protocol.
 
 `~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `key`, `models`, `request`, `vertex_project`,
 `vertex_region`, `model`, `effort`, `max_tokens`, `compact_at`, `keep_recent`, `body_in_prompt`, `output_cap`,
+`skill_index` (`pointer` keeps the skill list out of the prompt and names the way to it; `top` lists the
+`skill_index_top` skills with the longest descriptions, 60 by default; `full` lists every skill),
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time),
 `whisper` (the command of whisper.cpp, for `mote listen`),
 `to` (the URL that gets what a calendar event said).
