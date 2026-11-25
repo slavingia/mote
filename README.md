@@ -140,7 +140,7 @@ mote fetch <url>          a web page as plain text (standard library only)
 mote see <url> [file]     a web page as a picture, made by the Chrome on the machine
 mote listen <file|url>    the words in a sound or a video, by the whisper.cpp on the machine
 mote watch <file|url> [n] a video as n pictures and the words of its sound, by ffmpeg
-mote recall <words>       best-matching sections of memory, skills and problems
+mote recall <words>       the lines around the best matches in memory, skills and problems
 mote secret [folder NAME] list secrets by folder, or store one without the model seeing it
 mote mcp [server [tool [json]]]   list or call connectors without the model
 ```
@@ -255,9 +255,10 @@ look back after a turn: the prompt tells it to write down what it learns while i
 
 Knowledge has no size limit. A skill can be a book. What is limited is how much is
 recalled at once: any single read returns at most 8,000 chars and says how much more
-there is, and the agent is told to read a skill's opening and then fetch the part it
-needs with `mote recall <words>`, which returns the best-matching sections (cut at
-Markdown headings) across memory and skills. It is plain word matching over the files:
+there is, and the agent fetches the part it needs with `mote recall <words>`. Recall
+greps memory, skills and problems, and returns the few lines around the best matches,
+never a file whole. With a part of a file comes the head of that file, the text before
+its first empty line, so the part says what it is a part of. It is plain word matching:
 no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `BODY.md` is always in mind, the rest
 is searched. Cost follows what is recalled, not what is known.
 

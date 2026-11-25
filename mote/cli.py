@@ -16,7 +16,7 @@ mote usage [days]            what was used, counted from the sessions: turns, mo
 
 mote git        put the home under git: from then on every turn is one commit, to read or revert with git
 mote mcp [server [tool [json-args]]]   list or call connectors without spending tokens
-mote recall <words>          the sections of memory, skills and problems that best match
+mote recall <words>          the lines of memory, skills and problems that best match
 mote fetch <url>             a web page as plain text
 mote see <url> [file.png]    a web page as a picture, made by the Chrome on this machine
 mote listen <file|url>       the words in a sound or a video, by the whisper.cpp on this machine

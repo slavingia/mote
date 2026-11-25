@@ -179,12 +179,19 @@ class Recall(unittest.TestCase):
         d = home.HOME / "skills/shire"
         d.mkdir(parents=True, exist_ok=True)
         filler = "\n".join(f"# Chapter {i}\nNothing of note happens on this road." for i in range(400))
-        (d / "SKILL.md").write_text("---\nname: shire\ndescription: Hobbit lore.\n---\n" + filler
+        (d / "SKILL.md").write_text("---\nname: shire\ndescription: Hobbit lore.\n---\n\n" + filler
                                     + "\n# Second breakfast\nServed at eleven; bring seed cake and ale.\n" + filler)
         out = recall("when is second breakfast served")
-        self.assertTrue(out.startswith("## skills/shire/SKILL.md:8"))
-        self.assertIn("seed cake", out.split("\n\n")[0])
-        self.assertLess(len(out), 7000)
+        # the head of the file, the text before its first empty line, then the lines around the hit, and that is all
+        self.assertTrue(out.startswith("## skills/shire/SKILL.md\n---\nname: shire\ndescription: Hobbit lore.\n---\n\n[skills/shire/SKILL.md:8"), out[:200])
+        self.assertIn("# Second breakfast\nServed at eleven; bring seed cake and ale.", out)
+        self.assertEqual(out.count("name: shire"), 1)  # the head comes once for a file, however many parts of it
+        self.assertLess(len(out), 3000)
+        (d / "SKILL.md").write_text("Lore of the Shire.\n\n" + "A long road.\n" * 500000 + "The Brandywine bridge.\n")
+        took = time.time()
+        self.assertIn("[skills/shire/SKILL.md:500001]\nA long road.\nA long road.\nThe Brandywine bridge.", recall("brandywine"))
+        self.assertLess(time.time() - took, 2)  # a book of six million characters
+        self.assertEqual(recall("a of"), "nothing found")  # no word to search for
         self.assertEqual(recall("zzzxqy"), "nothing found")
         (d / "SKILL.md").unlink()
 
@@ -202,7 +209,7 @@ class Recall(unittest.TestCase):
         self.assertIn("# Open problems\n- balrog.md: The bridge of Khazad-dum is not crossed\n- old-21.md: Old problem 21\n", prompt)
         self.assertNotIn("old-02.md", prompt)
         self.assertIn(f"(3 older ones not listed; `ls {d}`)", prompt)
-        self.assertTrue(recall("blocked by a balrog").startswith("## problems/balrog.md:"))
+        self.assertTrue(recall("blocked by a balrog").startswith("## problems/balrog.md\n\n[problems/balrog.md:1]\n# The bridge"))
 
     def test_the_harness_names_the_book_and_the_prompt_asks_for_no_search(self):
         """The prompt carries no list and no way to search for one: the harness names the books that may cover the ask,
