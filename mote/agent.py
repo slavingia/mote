@@ -116,9 +116,9 @@ class Agent:
         else:
             print(f"\033[2m{text}\033[0m", file=sys.stderr, flush=True)
 
-    def _state(self, **patch):
+    def _state(self, replace=(), **patch):
         """Change the state of the session, and tell a client what changed."""
-        new = state.change(self.path, patch)
+        new = state.change(self.path, patch, replace)
         changed, self.shown = state.diff(self.shown, new), new
         if self.sink and changed:
             self.sink({"type": "state", "patch": changed})
@@ -211,9 +211,12 @@ class Agent:
         if self.seed:  # a session that starts from the plan of another
             self._state(plan=self.seed)
             text, self.seed = f"(This session goes on from another one. Its plan:\n{self.seed})\n\n{text}", ""
-        self.ctx.session, stop = str(self.path), "error"
-        self._state(state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, model=self.cfg["model"],
-                    tool_calls=None, thought=None, **({"messages": None} if mine else {}))
+        self.ctx.session, stop, was = str(self.path), "error", state.read(self.path)
+        client = was.get("client") if mine else was.get("seen")
+        if client != was.get("seen"):  # the state is not in the conversation, so what the client set is said once, here
+            text = f"(The client app, not the user, set `client` in the state: {json.dumps(client)[:2000]})\n\n{text}"
+        self._state(("seen",), state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, seen=client,
+                    model=self.cfg["model"], tool_calls=None, thought=None, **({"messages": None} if mine else {}))
         self._add({"role": "user", "content": [*images, *([{"type": "text", "text": text}] if text else [])] if images else text})
         try:
             while True:

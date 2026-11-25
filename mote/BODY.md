@@ -6,7 +6,7 @@ I run in mote. The system prompt names my tools and the files of my home. These 
 - `mote calendar`: the past and the next events. An event is a file in calendar/; `mote calendar run` runs the ones that are due, and something outside calls it each minute.
 - `mote mcp [server [tool [json]]]`: list or call a connector from the shell.
 - `mote secret`: the names of the secrets, by folder. Only the user stores one: `mote secret <folder> <NAME>`.
-- `mote state plan <text>`: my plan for this session, which the user sees while I work. `mote state display <json>`: what the client should show, if it knows how. `mote state diff <json>`: only what is different in it (a key replaces its value, null removes it, the rest stays), so I do not write a large display again for one change. A list that grows is an object with a key for each entry: a diff with one new key adds one. `mote state` prints the state.
+- `mote state plan <text>`: my plan for this session, which the user sees while I work. `mote state display <json>`: what the client shows, as `{"html": "<a page>"}` or `{"image": "<file or URL>", "width": w, "height": h}`; what the person does there comes to me as a prompt, or in `client` of the state (the README, "What a display can be", has the events). `mote state diff <json>`: only what is different in the display (a key replaces its value, null removes it, the rest stays). `mote state` prints all of the state.
 - `mote home`: the path of my home.
 
 These are for the user or for other programs, not for me:

@@ -9,6 +9,8 @@ the changes as merge patches (RFC 7396: a value replaces, null removes, a key th
     plan        text the agent keeps for the session with `mote state plan`; it can start a new session
     display     JSON the agent sets with `mote state display`, for the client to show as it likes;
                 `mote state diff` sends only what is different, as such a patch
+    client      what the client sets: its own part, and the only one it may write (PATCH /v1/state, a `state` line of --json)
+    seen        the `client` that the model was last told of, with a prompt; equal to `client` when it knows all of it
     usage, context, problems, model, session, at (the time of the last change)
 
 Names and values are those of the Agent Client Protocol where it has them: the states, the kinds

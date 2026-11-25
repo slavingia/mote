@@ -6,8 +6,8 @@ and a calendar event can send what it said to this or another mote.
 The agent keeps its own history: requests with the same `user` (OpenAI) or `metadata.user_id` (Claude)
 are one session, and earlier messages in a request are not read. Pictures in the message go to the model.
 With `"stream": true` the text arrives as the model writes it, as the events of the API asked for.
-GET /v1/state gives what the agent does now (see state.py). One turn runs at a time; a read of the state
-does not wait for it. Every request needs the key in MOTE_KEY."""
+GET /v1/state gives what the agent does now (see state.py), and PATCH /v1/state lets the client write its own
+part of it. One turn runs at a time; a read or a write of the state does not wait for it. Every request needs the key in MOTE_KEY."""
 import contextlib
 import hashlib
 import hmac
@@ -28,8 +28,9 @@ def session(user):
     if not user:
         return home.new_session_path()
     mark = hashlib.sha256(str(user).encode()).hexdigest()[:12]
-    found = sorted((home.HOME / "sessions").glob(f"*-{mark}.jsonl"))
-    return found[-1] if found else home.HOME / "sessions" / f"{time.strftime('%Y%m%d-%H%M%S')}-{mark}.jsonl"
+    found = sorted((home.HOME / "sessions").glob(f"*-{mark}.*"))  # also the state a client wrote before the first prompt
+    name = found[-1].name.split(".")[0] if found else f"{time.strftime('%Y%m%d-%H%M%S')}-{mark}"
+    return home.HOME / "sessions" / f"{name}.jsonl"
 
 
 def prompt(body):
@@ -109,21 +110,42 @@ def handler(key, provider=None):
             given = self.headers.get("x-api-key") or self.headers.get("Authorization", "").removeprefix("Bearer ")
             return hmac.compare_digest(given.encode(), key.encode()) or self.fail(401, "authentication_error", "wrong or missing key")
 
-        def do_GET(self):
-            """GET /v1/state?user=<the user of the chat> or ?session=<id>: the state, whole. With `at` (the `at` of the
-            state the client has) and `wait` (seconds), the answer comes when the state is another one, or the time is up."""
+        def state_of(self):
+            """(the session file that a /v1/state request names, its query). The file is None after a refusal."""
             url = urllib.parse.urlsplit(self.path)
             ask = dict(urllib.parse.parse_qsl(url.query))
             if not self.allowed():
-                return
+                return None, ask
             if url.path.rstrip("/") != "/v1/state" or not (ask.get("user") or ask.get("session")):
-                return self.fail(404, "not_found_error", "GET /v1/state?user=... or ?session=...")
+                return self.fail(404, "not_found_error", f"{self.command} /v1/state?user=... or ?session=..."), ask
             name = os.path.basename(ask.get("session", ""))
-            path = home.HOME / "sessions" / f"{name}.jsonl" if name else session(ask["user"])
+            return home.HOME / "sessions" / f"{name}.jsonl" if name else session(ask["user"]), ask
+
+        def do_GET(self):
+            """GET /v1/state?user=<the user of the chat> or ?session=<id>: the state, whole. With `at` (the `at` of the
+            state the client has) and `wait` (seconds), the answer comes when the state is another one, or the time is up."""
+            path, ask = self.state_of()
+            if not path:
+                return
             until = time.time() + min(float(ask.get("wait") or 0), 60)
             while (now := state.read(path)).get("at") == float(ask.get("at") or -1) and time.time() < until:
                 time.sleep(0.1)
             self.send(200, now) if now else self.fail(404, "not_found_error", "no state for this session yet")
+
+        def do_PATCH(self):
+            """PATCH /v1/state?user=... or ?session=...: the client changes its own part of the state. The body is a merge
+            patch of the state as GET gives it, with `client` as its only key. The answer is the new state. No turn starts:
+            the model is told of the change with the next prompt."""
+            path, _ = self.state_of()
+            if not path:
+                return
+            try:
+                patch = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+            except ValueError:
+                patch = None
+            if not isinstance(patch, dict) or set(patch) != {"client"}:
+                return self.fail(400, "invalid_request_error", 'the body is a JSON merge patch with the one key "client"')
+            self.send(200, state.change(path, patch))
 
         def do_POST(self):
             if not self.allowed():

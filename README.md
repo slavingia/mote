@@ -231,6 +231,7 @@ writes one event per line on stdout. Start one process per chat; `--session <id>
 in   {"type": "prompt", "text": "fix the failing test"}
 in   {"type": "prompt", "text": "what is wrong here?", "images": ["data:image/png;base64,..."]}
 in   {"type": "stop"}                      ends the turn that is running; the next prompt steers
+in   {"type": "state", "patch": {"client": {...}}}   what the client sets in the state (see "State")
 
 out  {"type": "session", "id": "20261124-101500-a1b2", "model": "claude-opus-5-5"}
 out  {"type": "text", "text": "..."}       the reply, as it streams
@@ -265,7 +266,7 @@ curl localhost:8642/v1/chat/completions -H "Authorization: Bearer $MOTE_KEY" \
   prompt and the tools of a request are not read. The `model` is: see "Several providers".
 - Every request needs the key, as `Authorization: Bearer` or `x-api-key`. With no `MOTE_KEY` the
   server does not start. The key is never given to shell commands.
-- One turn runs at a time. A second one waits. `GET /v1/state` does not wait: see "State".
+- One turn runs at a time. A second one waits. `GET` and `PATCH /v1/state` do not wait: see "State".
 
 ## Senses
 
@@ -310,7 +311,8 @@ It reads the object, at any time, and draws it.
   },
   "messages": {"msg-2": {"text": "The bug is in the cart total. I run the tests now.", "at": 1795560002.9}},
   "plan": "1. find the bug (done)\n2. fix it\n3. run the tests",
-  "display": {"image": "/tmp/cart.png"},
+  "display": {"image": "/tmp/cart.png", "width": 1280, "height": 800},
+  "client": {"user_state": "listening"},
   "at": 1795560003.0
 }
 ```
@@ -338,17 +340,53 @@ It reads the object, at any time, and draws it.
   `tool_calls` and `messages` are. To add an update to a dashboard, the agent sends only the new one:
   `mote state diff '{"updates": {"2026-11-25": "NYT #11, down from #2"}}'`. The client puts the keys in
   order. `null` for a key takes an old entry out.
+- `client` is the part of the client, and the only part it may write: who is there, what was tapped, what
+  it can show. mote gives it no meaning. A write starts no turn and costs no tokens. The model is told
+  the whole of `client` once, in front of the next prompt, and only if it changed; the agent can also
+  read it in the middle of a turn with `mote state`. `seen` is the `client` that the model was last
+  told of, so a client knows that the agent knows when `seen` is equal to `client`.
 - Every time is in seconds since 1970, and `at` is the time of the last change.
+
+What a display can be. mote gives a display no meaning, but an agent and a client that never met must
+agree on something, so two shapes have a name:
+
+- **A page:** `{"html": "<the page>"}`. The client shows it in a frame that has no rights of its own
+  (a sandboxed iframe) and sends it every change of the state:
+  `{"type": "state", "state": {...}, "patch": {...}}`.
+- **A picture:** `{"image": "<file or URL>", "width": 640, "height": 480}`. The size is in pixels, so
+  that a place in the picture has coordinates.
+
+Both can send events, and an event is one of two things, as in a chat:
+
+- **A turn.** The client sends a prompt, and the agent works and answers, with tool calls as always.
+  A page asks for one with `parent.postMessage({"type": "prompt", "text": "..."}, "*")`. A tap on a
+  picture is the prompt `tap 120,80`, in the coordinates of `width` and `height`.
+- **No turn.** The client writes `client`. A page asks for that with
+  `parent.postMessage({"type": "client", "patch": {...}}, "*")`. Use it for what the agent should know
+  but need not answer: the place of the player, the score, `"user_state": "away"` (the three values
+  of LiveKit are `speaking`, `listening` and `away`).
+
+The agent answers with `mote state diff`: the few keys that changed, and the page or the client draws
+them. A model call takes seconds, so the page does what must be instant (a step, a menu, an
+animation) and the agent does what needs a model (the move of the other side, what a character says).
 
 How a client gets it:
 
-- **A file:** `sessions/<id>.state.json`, always whole. `mote state` prints the newest one.
+- **A file:** `sessions/<id>.state.json`, always whole. `mote state` prints the newest one; in a shell
+  command of the agent it prints the state of its own session.
 - **`mote --json`:** `state` events. Each `patch` is a JSON merge patch (RFC 7396): a value replaces,
   `null` removes a key, a key that is not in the patch stays. Apply them in order to an object that
   starts empty, and it is the same as the file.
 - **`mote serve`:** `GET /v1/state?user=<user>` or `?session=<id>` gives the object. With
   `&at=<the at you have>&wait=30` the answer comes when the state is another one, or after 30
   seconds. A turn that runs does not hold this request back.
+
+How a client writes its part:
+
+- **`mote serve`:** `PATCH /v1/state?user=<user>` or `?session=<id>` with a merge patch of the state
+  that has `client` as its only key: `{"client": {"user_state": "away"}}`. `{"client": null}` takes it
+  all away. The answer is the new state. A client may write before the first prompt of a user.
+- **`mote --json`:** the same patch as a line on stdin: `{"type": "state", "patch": {"client": {...}}}`.
 
 A plan is not in the conversation, so it costs no tokens there, and two things use it:
 
@@ -359,7 +397,7 @@ A plan is not in the conversation, so it costs no tokens there, and two things u
 The names are those of the Agent Client Protocol (version 2, in preview) where it has them, so a
 bridge to it is a translation. What differs: ACP sends events that the client must put together,
 and a client that comes late must ask for the history again; it has no time on a step, no display
-of the agent's own, and no start from a plan. Not in the state yet: a state that the client can write.
+of the agent's own, no part that the client writes, and no start from a plan.
 
 ## Problems
 
