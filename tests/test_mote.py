@@ -65,6 +65,19 @@ class Tools(unittest.TestCase):
         self.assertTrue(tools.run("read", {"path": "missing"}, c)[1])
         self.assertTrue(tools.run("read", {}, c)[1])
 
+    def test_edits_from_many_processes_lose_nothing(self):  # a chat turn and a calendar event can edit BODY.md at once
+        import subprocess
+        c = ctx()
+        Path(c.cwd, "BODY.md").write_text("END\n")
+        code = ("import sys\nfrom mote import home, tools\nc = tools.Ctx(cwd=sys.argv[1], cfg=home.config())\nsys.stdin.read()\n"
+                "for i in range(25):\n    tools.run('edit', {'path': 'BODY.md', 'old': 'END\\n', 'new': f'{sys.argv[2]}.{i}\\nEND\\n'}, c)\n")
+        procs = [subprocess.Popen([sys.executable, "-c", code, c.cwd, str(n)], stdin=subprocess.PIPE, cwd=Path(__file__).parent.parent) for n in range(8)]
+        for p in procs:  # all wait on stdin, so the edits start together
+            p.stdin.close()
+        self.assertEqual([p.wait() for p in procs], [0] * 8)
+        lost = 8 * 25 + 1 - len(Path(c.cwd, "BODY.md").read_text().splitlines())  # a lost write, or an edit that read a cut file
+        self.assertEqual(lost, 0)
+
     def test_knowledge_can_be_any_length_but_is_recalled_in_pieces(self):
         c = ctx()
         skill = home.HOME / "skills/tolkien/SKILL.md"
