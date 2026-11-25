@@ -219,10 +219,23 @@ class Recall(unittest.TestCase):
         self.assertNotIn("grep -ril", prompt)
         self.assertIn("a book on one subject", prompt)
         self.assertIn("never many thin ones", prompt)
+        self.assertNotIn("skill_index", home.DEFAULTS)
+        self.assertIn("100,000 to 500,000 characters", prompt)
+        c = tools.Ctx(cwd=str(home.HOME), cfg=CFG)
+        thick = tools.run("edit", {"path": "skills/bree/SKILL.md", "new": "---\nname: bree\n---\n# Gates\nSpeak friend and enter.\n" + "a page of lore\n" * 30000}, c)
+        self.assertEqual(thick, ("ok", False))  # 450,000 characters: a thick book is what is wanted
+        over = tools.run("edit", {"path": "skills/bree/SKILL.md", "old": "# Gates", "new": "# Gates\n" + "x" * 60000}, c)
+        self.assertIn("over the 500,000 of one book: move a part into a book of its own", over[0])
+        self.assertFalse(over[1])  # the edit is done; the note is advice
+        self.assertEqual(tools.run("edit", {"path": "/tmp/big-not-in-the-home.md", "new": "x" * 600000}, c), ("ok", False))
         self.assertEqual(home.match("moria gates"), ["moria"])
         self.assertEqual(home.match("what colour is the sky"), [])
         self.assertEqual(home.with_books("open the moria gates"), "open the moria gates\n\n(books that may cover this: moria)")
         self.assertEqual(home.with_books("hello"), "hello")  # nothing fits, so nothing is added
+
+
+class AuditRegressions(unittest.TestCase):
+    """Each of these was a reproduced defect from the independent audit."""
 
     def test_no_call_is_refused_and_an_unknown_tool_is_an_error_not_a_crash(self):
         c = tools.Ctx(cwd=tempfile.mkdtemp(), cfg=CFG)

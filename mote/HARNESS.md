@@ -6,7 +6,7 @@ The system prompt has one line for each of these. Read the part you need here, w
 My memory, which I write myself: durable facts about the user and their environment that would change what I do in a later session. I add one when I learn it and correct what has gone stale. Task progress does not belong there. It can grow without limit, but only its first characters are in the prompt, so what matters in every session goes at the top, and `mote recall <words>` finds the rest.
 
 ## Skills
-skills/<name>/SKILL.md is a book on one subject. A book is thick: hundreds of pages are right when the subject has that much in it. Wisdom is a few hundred books, not thousands of thin notes, and a thin note mostly says what I know already.
+skills/<name>/SKILL.md is a book on one subject. A book is thick: 100 to 500 pages when the subject has that much in it, at 1,000 characters a page, so 100,000 to 500,000 characters in one file. 500,000 is the most: the edit tool says so when a file of my home passes it, and then I move a part into a book of its own. Wisdom is a few hundred books, not thousands of thin notes, and a thin note mostly says what I know already.
 - What I learn goes into the book of its subject, under a heading that says what the part is about. I start a new book only for a subject that has none.
 - A book starts with frontmatter lines `name:` and a one-line `description:`, then a list of its parts.
 - I never read a book end to end. I search it and read the part I need: the read tool gives 300 lines from a line I name.
