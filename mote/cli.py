@@ -5,16 +5,13 @@ mote --json     for a client: prompts in and events out, as JSON lines (see READ
 
 mote calendar        past and next events of the calendar (files in calendar/)
 mote calendar run     run the events that are due, then exit; cron or a client calls this each minute
-mote serve [[host:]port]   answer Claude and OpenAI API requests with the agent (needs MOTE_KEY)
+mote serve [[host:]port]   answer OpenAI chat completions requests with the agent (needs MOTE_KEY)
 
 mote state                   the state of the last session, as JSON: what the agent does now, its plan
 mote state plan <text>       (for the agent) keep a plan for this session; `display <json>` sets what a client shows,
                              and `diff <json>` changes only the keys it names
 
-mote git        put the home under git: from then on every turn is one commit
-mote log [n]    what the agent changed about itself (needs `mote git`)
-mote diff [rev] show one of those changes (default: the latest)
-mote undo [n]   revert the last n changes
+mote git        put the home under git: from then on every turn is one commit, to read or revert with git
 mote mcp [server [tool [json-args]]]   list or call connectors without spending tokens
 mote recall <words>          the sections of memory, skills and problems that best match
 mote fetch <url>             a web page as plain text
@@ -38,17 +35,6 @@ import threading
 from . import home, mcp, providers, secrets, state
 from .recall import recall
 
-LEARN = ("Before moving on, look back over the work above. If you worked out a procedure you would want next "
-         "time, hit a dead end worth avoiding, or were corrected, create or fix the skill that covers it, and "
-         "put any durable fact about me or my setup in BODY.md. Replace text instead of appending. "
-         "The bar is high: keep only what would change how you act in a different session, and most turns "
-         "leave nothing. Reply with one line saying what you changed, or `nothing to keep`.")
-
-
-def undo_report(n):
-    undone, problem = home.undo(n)
-    lines = [f"undid: {subject}" for subject in undone] + ([problem] if problem else [])
-    return "\n".join(lines)
 
 
 def is_media(word):
@@ -56,9 +42,9 @@ def is_media(word):
 
 
 def is_command(argv):
-    """`mote undo` is a command; `mote undo the last change` is a prompt."""
-    n, number = len(argv) - 1, len(argv) == 2 and argv[1].isdigit()
-    return {"home": n == 0, "log": n == 0 or number, "undo": n == 0 or number, "diff": n <= 1,
+    """`mote git` is a command; `mote git push fails, why?` is a prompt."""
+    n = len(argv) - 1
+    return {"home": n == 0,
             "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1, "see": n in (1, 2), "git": n == 0, "state": n == 0 or argv[1] in (*state.OWN, "diff"),
             "listen": n == 1 and is_media(argv[1]), "watch": n in (1, 2) and is_media(argv[1]) and (n == 1 or argv[2].isdigit()),
             "calendar": n == 0 or argv[1:] == ["run"],
@@ -130,9 +116,6 @@ def manage(cmd, rest):
             mcp.close_all()
     elif cmd == "git":
         print(f"{home.HOME} is now under git: every turn is one commit" if home.track() else f"{home.HOME} is already under git")
-    elif cmd in ("log", "diff", "undo") and not home.tracked():
-        print(home.OFF, file=sys.stderr)
-        return 1
     elif cmd == "secret":
         if len(rest) == 2:
             path = secrets.store(rest[0], rest[1], getpass.getpass(f"{rest[1]}: "))
@@ -140,14 +123,6 @@ def manage(cmd, rest):
         else:
             for f in sorted(secrets.files()):
                 print(f"{f.relative_to(home.HOME)}: {', '.join(secrets.parse(f)) or '(empty)'}")
-    elif cmd == "log":
-        print(home.git("log", f"-{rest[0] if rest else 15}", "--format=%h %ad %s", "--date=short", "--stat").stdout, end="")
-    elif cmd == "diff":
-        print(home.git("show", rest[0] if rest else "HEAD").stdout, end="")
-    elif cmd == "undo":
-        report = undo_report(int(rest[0]) if rest else 1)
-        print(report)
-        return 0 if report.startswith("undid") and "could not" not in report else 1
     elif cmd == "mcp":
         name, tool = (rest + [None, None])[:2]
         args = json.loads(rest[2]) if len(rest) > 2 else ({} if tool else None)
@@ -161,10 +136,6 @@ def manage(cmd, rest):
 def run_turn(agent, text, images=()):
     try:
         used = agent.turn(text, images=images)
-        after = agent.cfg["learn_after"]
-        if after and agent.calls >= after:  # self-improvement, only after real work
-            agent.note("  reflecting")
-            used.update(agent.turn(LEARN, label="reflection"))
         agent.note(f"  {agent.report(used)} · {agent.timing()}")
         return 0
     except (KeyboardInterrupt, EOFError):
@@ -183,7 +154,8 @@ def run_turn(agent, text, images=()):
 def stream(agent, lines=None, out=None):
     """--json: one chat for a client. Each line on stdin is {"type": "prompt", "text": ...}, {"type": "stop"} or
     {"type": "state", "patch": {"client": ...}} (what the client sets in the state);
-    each line on stdout is one event. Nothing ever waits for an answer, and the end of each turn names the open problems."""
+    each line on stdout is one event: a piece of text, a note, or a patch of the state. Nothing ever waits for an answer,
+    and a turn is over when the state is "idle": its patch has why it stopped, the usage and the open problems."""
     out = out or (lambda event: print(json.dumps(event), flush=True))
     prompts, busy = queue.Queue(), threading.Event()
 
@@ -215,13 +187,11 @@ def stream(agent, lines=None, out=None):
             if prompt is None:
                 break
             busy.set()
-            ok = run_turn(agent, *prompt) == 0
+            run_turn(agent, *prompt)
         except KeyboardInterrupt:  # a stop that came just as the turn ended
-            ok = False
+            pass
         finally:
             busy.clear()
-        out({"type": "turn_end", "ok": ok, "usage": dict(agent.total), "context": agent.context,
-             "problems": sorted(p.name for p in (home.HOME / "problems").glob("*.md"))})
 
 
 def repl(agent):
@@ -229,7 +199,7 @@ def repl(agent):
         import readline  # noqa: F401  (line editing and history)
     except ImportError:
         pass
-    agent.note(f"mote · {agent.cfg['model']} · {agent.cfg['effort']} · /new /undo /cost /exit")
+    agent.note(f"mote · {agent.cfg['model']} · {agent.cfg['effort']} · /new /cost /exit")
     while True:
         try:
             text = input("\n› ").strip()
@@ -241,8 +211,6 @@ def repl(agent):
             break
         if text == "/new":
             agent = type(agent)(agent.cfg)
-        elif text == "/undo":
-            agent.note("  " + undo_report(1))
         elif text == "/cost":
             agent.note(f"  session: {agent.report(agent.total)}")
         else:
@@ -254,7 +222,6 @@ def repl(agent):
 def main():
     argv = sys.argv[1:]
     created = home.init()
-    home.ignore_secrets()
     if argv and is_command(argv):
         sys.exit(manage(argv[0], argv[1:]))
 
@@ -264,13 +231,9 @@ def main():
     p.add_argument("-m", "--model")
     p.add_argument("-e", "--effort")
     p.add_argument("--json", action="store_true", help="talk to a client: JSON lines in on stdin, events out on stdout")
-    p.add_argument("--session", help="with --json: continue the session with this id")
-    p.add_argument("--from", dest="seed", metavar="SESSION", help="start a new session from the plan of this one")
+    p.add_argument("--session", help="continue the session with this id")
     a = p.parse_args(argv)
 
-    seed = state.read(home.HOME / "sessions" / f"{a.seed}.jsonl").get("plan", "") if a.seed else ""
-    if a.seed and not seed:
-        sys.exit(f"mote: session {a.seed} has no plan to start from")
     from .agent import Agent  # the commands above never need the loop
     try:
         cfg = {**home.choose(home.config(), a.model), **({"effort": a.effort} if a.effort else {})}
@@ -280,11 +243,11 @@ def main():
     if created:
         print(f"Created {home.HOME}. Edit SOUL.md and config.json there.", file=sys.stderr)
 
+    resume = home.HOME / "sessions" / f"{a.session}.jsonl" if a.session else home.last_session() if a.cont else None
+    if a.session and not resume.exists():
+        sys.exit(f"no session {a.session}")
     if a.json:
-        resume = home.HOME / "sessions" / f"{a.session}.jsonl" if a.session else None
-        if resume and not resume.exists():
-            sys.exit(f"no session {a.session}")
-        agent = Agent(cfg, resume=resume, seed=seed)
+        agent = Agent(cfg, resume=resume)
         try:
             stream(agent)
         finally:
@@ -297,7 +260,7 @@ def main():
     if not sys.stdin.isatty() and (not prompt or select.select([sys.stdin], [], [], 0.3)[0]):
         prompt = (prompt + "\n\n" + sys.stdin.read()).strip()
     interactive = sys.stdin.isatty() and not prompt
-    agent = Agent(cfg, resume=home.last_session() if a.cont else None, seed=seed)
+    agent = Agent(cfg, resume=resume)
     try:
         if interactive:
             repl(agent)

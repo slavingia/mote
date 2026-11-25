@@ -133,19 +133,14 @@ def perform(name, keys, prompt, provider=None):
 
 
 def post(url, name, text):
-    """Send text to a URL as one user message: the body of a Claude request if the URL ends in /messages,
-    else of an OpenAI one. `mote serve` reads both, so the receiver can be another mote. Never follows a redirect."""
+    """Send text to a URL as one user message, in the body of an OpenAI chat completions request.
+    `mote serve` reads it, so the receiver can be another mote. Never follows a redirect."""
     from .providers.anthropic import NoRedirect
-    sender, message = f"calendar/{name}", [{"role": "user", "content": text}]
-    if url.rstrip("/").endswith("/messages"):
-        body = {"model": "auto", "max_tokens": 1024, "messages": message, "metadata": {"user_id": sender}}
-    else:
-        body = {"model": "auto", "messages": message, "user": sender}
-    headers = {"Content-Type": "application/json", "User-Agent": "mote", "anthropic-version": "2023-06-01"}
+    body = {"model": "auto", "messages": [{"role": "user", "content": text}], "user": f"calendar/{name}"}
+    headers = {"Content-Type": "application/json", "User-Agent": "mote"}
     held = secrets.parse(DIR / ".env")
     if "KEY" in held:  # `mote secret calendar KEY`
-        key = secrets.resolve("KEY", held["KEY"])
-        headers.update({"Authorization": f"Bearer {key}", "x-api-key": key})
+        headers["Authorization"] = f"Bearer {held['KEY']}"
     request = urllib.request.Request(url, json.dumps(body).encode(), headers)
     urllib.request.build_opener(NoRedirect).open(request, timeout=120).close()
 

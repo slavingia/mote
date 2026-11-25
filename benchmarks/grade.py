@@ -59,7 +59,7 @@ def packets():
 
 def grade(key):
     from mote import home, providers
-    cfg = {**home.config(), "compaction": "own", "effort": "medium"}
+    cfg = {**home.config(), "effort": "medium"}
     cfg["model"] = os.environ.get("GRADER", cfg["model"])
     provider, grades = providers.get(cfg), {}
     for name, labels in key.items():

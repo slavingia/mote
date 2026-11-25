@@ -17,7 +17,7 @@ from mote.providers.anthropic import Provider
 
 STREAMS = Path(__file__).parent / "streams"
 CFG = {"provider": "anthropic", "model": "claude-opus-5-5", "max_tokens": 32000, "effort": "medium",
-       "compact_at": 100000, "fallback_model": "", "compaction": "api"}
+       "compact_at": 100000}
 ENV = {"ANTHROPIC_API_KEY": "sk-test", "ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_BASE_URL": ""}
 
 
@@ -115,21 +115,14 @@ class AnthropicProvider(unittest.TestCase):
             "cache_control": {"type": "ephemeral"},
             "thinking": {"type": "adaptive", "display": "summarized"},
             "output_config": {"effort": "medium"},
-            "context_management": {"edits": [{"type": "compact_20260112",
-                                               "trigger": {"type": "input_tokens", "value": 100000}}]},
             "stream": True,
         })
         req = self.opener.requests[0]
         self.assertEqual(req["url"], "https://api.anthropic.com/v1/messages")
-        self.assertEqual((req["headers"]["anthropic-beta"], req["headers"]["anthropic-version"]),
-                         ("compact-2026-01-12", "2026-10-21"))
+        self.assertEqual(req["headers"]["anthropic-version"], "2026-10-21")
+        self.assertNotIn("anthropic-beta", req["headers"])  # no beta: the loop compacts, and a refusal stands
         self.assertEqual((req["headers"]["x-api-key"], req["timeout"]), ("sk-test", 600))
         self.assertNotIn("authorization", req["headers"])
-
-    def test_own_compaction_sends_no_compaction_beta(self):
-        self.request(message(BLOCKS), cfg={**CFG, "compaction": "own"})
-        self.assertNotIn("anthropic-beta", self.opener.requests[0]["headers"])
-        self.assertNotIn("context_management", self.body())
 
     def test_auth_token_base_url_and_no_credentials(self):
         with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "", "ANTHROPIC_AUTH_TOKEN": "tok",
@@ -158,7 +151,6 @@ class AnthropicProvider(unittest.TestCase):
         r, streamed = self.request(message(BLOCKS))
         self.assertEqual(r.content, BLOCKS)
         self.assertEqual((r.stop, r.usage), ("tool_use", {"in": 100, "out": 20, "read": 30, "write": 0}))
-        self.assertEqual(r.context, 130)
         self.assertEqual(streamed, ["Reading it."])
 
     def test_recorded_real_stream(self):
@@ -171,7 +163,7 @@ class AnthropicProvider(unittest.TestCase):
         self.assertEqual(r.content[2], {"type": "tool_use", "id": "toolu_01recorded", "name": "bash",
                                         "input": {"cmd": "python3 -c \"print(9.11 > 9.9)\""},
                                         "caller": {"type": "direct"}})
-        self.assertEqual((r.stop, r.usage, r.context), ("tool_use", {"in": 4, "out": 150, "read": 0, "write": 931}, 935))
+        self.assertEqual((r.stop, r.usage), ("tool_use", {"in": 4, "out": 150, "read": 0, "write": 931}))
 
     def test_thinking_tool_json_and_redacted_thinking(self):
         r, streamed = self.request((STREAMS / "tool.sse").read_text())
@@ -184,22 +176,6 @@ class AnthropicProvider(unittest.TestCase):
         self.assertEqual("".join(self.thoughts), r.content[0]["thinking"])  # the thinking is streamed apart from the text
         self.assertGreater(len(self.thoughts), 1)
         self.assertEqual((r.stop, r.usage), ("tool_use", {"in": 12, "out": 87, "read": 300, "write": 1500}))
-
-    def test_compaction_block_and_iterations(self):
-        r = self.request((STREAMS / "compaction.sse").read_text())[0]
-        self.assertEqual(r.content, [{"type": "compaction", "content": "## Goal\nShip it."},
-                                     {"type": "text", "text": "Done."}])
-        self.assertEqual(r.usage, {"in": 48, "write": 11546, "read": 103446, "out": 1118})
-        self.assertEqual(r.context, 57498)  # the final pass, not the billed sum
-
-    def test_usage_counts_the_compaction_pass(self):
-        r = self.request(message(BLOCKS, usage=COMPACTED))[0]
-        self.assertEqual(r.usage, {"in": 48, "write": 11546, "read": 103446, "out": 1118})
-        self.assertEqual(r.context, 57498)
-
-    def test_usage_with_one_message_iteration_is_the_top_level(self):
-        r = self.request(message(BLOCKS, usage={**COMPACTED, "iterations": COMPACTED["iterations"][1:]}))[0]
-        self.assertEqual((r.usage, r.context), ({"in": 2, "write": 0, "read": 57496, "out": 190}, 57498))
 
     def test_unknown_blocks_deltas_and_events_pass_through(self):
         r, streamed = self.request((STREAMS / "unknown.sse").read_text())
@@ -294,71 +270,9 @@ class AnthropicProvider(unittest.TestCase):
 
     # The fallback model
 
-    FALLBACK = {**CFG, "fallback_model": "claude-sonnet-5-5"}
-
-    def test_fallback_sends_the_credit_beta(self):
-        self.request(message(BLOCKS), cfg=self.FALLBACK)
-        self.assertEqual(self.opener.requests[0]["headers"]["anthropic-beta"],
-                         "compact-2026-01-12,fallback-credit-2026-07-01")
-        self.assertEqual(self.body()["model"], "claude-opus-5-5")
-
-    def test_refusal_with_a_credit_token_falls_back_and_sticks(self):
-        p = self.provider((STREAMS / "refusal_token.sse").read_text(), (STREAMS / "fallback_answer.sse").read_text(),
-                          message(BLOCKS), cfg=self.FALLBACK)
-        r, streamed = self.request(provider=p, cfg=self.FALLBACK)
-        sig = "EqQBCkYIBxgCKkBzK+/x9=="
-        self.assertEqual(r.content, [
-            {"type": "thinking", "thinking": "Hmm.", "signature": sig}, {"type": "text", "text": "I can"},
-            {"type": "fallback", "from": {"model": "claude-opus-5-5"}, "to": {"model": "claude-sonnet-5-5"},
-             "trigger": {"type": "refusal", "category": "cyber"}},
-            {"type": "text", "text": " help."}])
-        self.assertEqual((r.stop, streamed), ("end", ["I can", " help."]))
-        self.assertEqual(r.usage, {"in": 32, "out": 13, "read": 2100, "write": 1500})  # both requests are billed
-        self.assertEqual(r.context, 1820)
-        hop = self.body(1)
-        self.assertEqual((hop["model"], hop["fallback_credit_token"]),
-                         ("claude-sonnet-5-5", {"token": "fct_abc", "mode": "best_effort"}))
-        self.assertEqual(hop["messages"][-1], {"role": "assistant", "content": [
-            {"type": "thinking", "thinking": "Hmm.", "signature": sig}, {"type": "text", "text": "I can"}]})
-        self.assertEqual({**hop, "model": "claude-opus-5-5", "messages": hop["messages"][:-1],
-                          "fallback_credit_token": None}, {**self.body(0), "fallback_credit_token": None})
-        # The next request goes straight to the fallback model, without the marker block.
-        p.request("the prompt", [{"role": "user", "content": "hi"}, {"role": "assistant", "content": r.content},
-                                 {"role": "user", "content": "go on"}], [], self.FALLBACK, lambda *t: None)
-        self.assertEqual(self.body(2)["model"], "claude-sonnet-5-5")
-        self.assertNotIn("fallback", json.dumps(self.body(2)["messages"]))
-        self.assertNotIn("fallback_credit_token", self.body(2))
-
-    def test_refusal_before_any_output_falls_back_without_a_token(self):
-        r = self.request((STREAMS / "refusal_prestream.sse").read_text(),
-                         (STREAMS / "fallback_answer.sse").read_text(), cfg=self.FALLBACK)[0]
-        self.assertEqual([b["type"] for b in r.content], ["fallback", "text"])
-        self.assertEqual(r.content[0]["trigger"], {"type": "refusal"})
-        self.assertNotIn("fallback_credit_token", self.body(1))
-        self.assertEqual(self.body(1)["messages"], self.body(0)["messages"])
-
-    def test_prefill_never_ends_on_thinking(self):
-        refused = message([{"type": "text", "text": "So"}, {"type": "thinking", "thinking": "hm", "signature": "s"}],
-                          "refusal")
-        refused = refused.replace('"stop_reason": "refusal"', '"stop_reason": "refusal", "stop_details": {"type": '
-                                  '"refusal", "fallback_credit_token": "t", "fallback_has_prefill_claim": true}')
-        self.request(refused, message(BLOCKS), cfg=self.FALLBACK)
-        self.assertEqual(self.body(1)["messages"][-1], {"role": "assistant", "content": [{"type": "text", "text": "So"}]})
-
-    def test_refusal_after_output_without_a_token_stands(self):
-        r = self.request((STREAMS / "refusal_notoken.sse").read_text(), cfg=self.FALLBACK)[0]
-        self.assertEqual((r.stop, len(self.opener.requests)), ("refusal", 1))
-
-    def test_refusal_without_a_fallback_model_stands(self):
+    def test_a_refusal_stands(self):
         r = self.request((STREAMS / "refusal_token.sse").read_text())[0]
         self.assertEqual((r.stop, len(self.opener.requests)), ("refusal", 1))
-
-    def test_rejected_prefill_is_dropped_once_then_the_refusal_stands(self):
-        r = self.request((STREAMS / "refusal_token.sse").read_text(), http_error(400, "bad prefill"),
-                         http_error(500), cfg=self.FALLBACK)[0]
-        self.assertEqual([b["messages"][-1]["role"] for b in (self.body(1), self.body(2))], ["assistant", "user"])
-        self.assertEqual((r.stop, r.usage["out"], len(self.opener.requests), self.sleeps), ("refusal", 9, 3, []))
-
 
 VERTEX = {**CFG, "provider": "vertex", "vertex_project": "proj-1", "vertex_region": "us-east5"}
 
@@ -443,7 +357,7 @@ class VertexProvider(unittest.TestCase):
         self.assertNotIn("model", req["body"])
         self.assertEqual((req["body"]["anthropic_version"], req["body"]["stream"]), ("2026-10-21", True))
         self.assertEqual(req["headers"]["authorization"], "Bearer tok1")
-        self.assertEqual(req["headers"]["anthropic-beta"], "compact-2026-01-12")
+        self.assertNotIn("anthropic-beta", req["headers"])
         self.assertNotIn("x-api-key", req["headers"])
         self.assertNotIn("anthropic-version", req["headers"])  # the SDK's Vertex client sent none
         self.assertEqual((r.content, len(self.opener.auth)), (BLOCKS, 1))
@@ -454,12 +368,6 @@ class VertexProvider(unittest.TestCase):
             self.request(message(BLOCKS), cfg={**VERTEX, "vertex_region": region})
             self.assertEqual(self.opener.requests[0]["url"], f"https://{host}/v1/projects/proj-1/locations/{region}"
                                                              "/publishers/anthropic/models/claude-opus-5-5:streamRawPredict")
-
-    def test_fallback_model_goes_into_the_url(self):
-        cfg = {**VERTEX, "fallback_model": "claude-sonnet-5-5"}
-        self.request((STREAMS / "refusal_token.sse").read_text(), (STREAMS / "fallback_answer.sse").read_text(), cfg=cfg)
-        self.assertTrue(self.opener.requests[1]["url"].endswith("/models/claude-sonnet-5-5:streamRawPredict"))
-        self.assertEqual(self.opener.requests[1]["body"]["fallback_credit_token"]["token"], "fct_abc")
 
     def test_a_user_login_in_the_default_file_refreshes_its_token(self):
         self.request(message(BLOCKS))

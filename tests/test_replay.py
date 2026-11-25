@@ -108,16 +108,16 @@ class Replay(unittest.TestCase):
         kinds = [e["type"] for e in events]
         self.assertEqual(kinds[0], "session")
         self.assertEqual(events[0]["id"], a.path.stem)
-        self.assertEqual(kinds.count("turn_end"), 2)
-        first = events[:kinds.index("turn_end") + 1]
+        self.assertEqual(set(kinds), {"session", "text", "state", "note", "error"})  # each thing is sent once, in the state
+        ends = [e["patch"] for e in events if e["type"] == "state" and e["patch"].get("state") == "idle"]
+        self.assertEqual(len(ends), 2)  # a turn is over when the state is idle
+        first = events[:events.index({"type": "state", "patch": ends[0]}) + 1]
         self.assertIn({"type": "text", "text": "on it"}, first)
-        self.assertIn({"type": "tool", "name": "bash", "summary": tools.summary("bash", {"cmd": "touch never.txt"})}, first)
-        result = next(e for e in first if e["type"] == "tool_result")
-        self.assertFalse(result["error"])  # no command asks before it runs
-        self.assertEqual(first[-1]["problems"], sorted(p.name for p in (home.HOME / "problems").glob("*.md")))
-        self.assertTrue(first[-1]["ok"])
+        steps = [c for e in first if e["type"] == "state" for c in (e["patch"].get("tool_calls") or {}).values()]
+        self.assertEqual([(c.get("title"), c["status"]) for c in steps], [("touch never.txt", "in_progress"), (None, "completed")])
+        self.assertEqual((ends[0]["stop"], ends[0]["problems"]), ("end_turn", sorted(p.name for p in (home.HOME / "problems").glob("*.md"))))
         self.assertIn({"type": "error", "message": "expected a JSON line with type prompt, stop or state"}, events)
-        self.assertEqual(events[-1]["usage"]["in"], 30)
+        self.assertEqual(ends[-1]["usage"]["in"], 30)
         self.assertTrue(Path(self.cwd, "never.txt").exists())
 
     def test_json_stream_stop_ends_the_turn_and_the_next_prompt_runs(self):
@@ -134,8 +134,8 @@ class Replay(unittest.TestCase):
         started = time.monotonic()
         cli.stream(a, lines(), events.append)
         self.assertLess(time.monotonic() - started, 5)
-        ends = [e for e in events if e["type"] == "turn_end"]
-        self.assertEqual([e["ok"] for e in ends], [False, True])
+        stops = [e["patch"]["stop"] for e in events if e["type"] == "state" and e["patch"].get("state") == "idle"]
+        self.assertEqual(stops, ["cancelled", "end_turn"])
         self.assertIn({"type": "text", "text": "steered"}, events)
         self.assertEqual(self.fake.requests[1]["messages"][-1], {"role": "user", "content": "do this instead"})
 
@@ -276,16 +276,6 @@ class Replay(unittest.TestCase):
         self.turn(a, "continue")
         self.assertEqual(self.fake.requests[0]["messages"][:3], self.history)
 
-    def test_resume_on_another_provider_drops_its_opaque_blocks(self):
-        path = self.stored("other")
-        a = self.agent([reply(text("back"))], resume=path)
-        self.turn(a, "continue")
-        self.assertEqual(self.fake.requests[0]["messages"], [
-            {"role": "user", "content": "start"},
-            {"role": "assistant", "content": [{"type": "text", "text": "hi"}]},
-            {"role": "user", "content": "continue"}])
-        self.assertIn('"signature": "sig"', path.read_text())  # the file keeps them
-
     def test_new_session_header_names_the_provider(self):
         a = self.agent([reply(text("hello"))])
         self.turn(a, "hi")
@@ -421,31 +411,6 @@ class Replay(unittest.TestCase):
         sent = self.fake.requests[0]["messages"]
         self.assertEqual(sent[:3], a.messages)
         self.assertTrue(all(set(m) == {"role", "content"} for m in sent))  # a marker is never sent as a message
-
-    def test_context_is_the_final_pass_and_usage_the_billed_sum(self):
-        # A request in which the API compacted: billed 5,000 tokens, but the model read 300 on the final pass.
-        a = self.agent([reply(text("one"), usage=(1000, 50, 3000, 1000), context=300)], cfg=self.OWN)
-        spent = self.turn(a, "first")
-        self.assertEqual(a.context, 300)
-        self.assertEqual(dict(spent), {"in": 1000, "out": 50, "read": 3000, "write": 1000})
-        self.assertEqual(a.total, spent)
-        usage = [json.loads(line) for line in a.path.with_suffix(".usage").read_text().splitlines()]
-        self.assertEqual(usage, [{"in": 1000, "out": 50, "read": 3000, "write": 1000, "secs": 0.0}])
-        self.assertTrue(a.report(spent).endswith("context 300"))
-        self.fake.script = [reply(text("two"))]  # 300 is below the threshold: no own compaction
-        self.turn(a, "second")
-        self.assertEqual(len(self.fake.requests), 2)
-        self.assertEqual(a.context, 10)  # a reply without context falls back to in + read + write
-
-    def test_api_compaction_mode_never_compacts_in_the_loop(self):
-        a = self.agent([reply(text("one"), usage=(5000, 5, 0, 0))], cfg={**self.OWN, "compaction": "api"})
-        self.turn(a, "first " + self.BIG)
-        self.fake.script = [reply(text("two"))]
-        self.turn(a, "second")
-        self.assertEqual(len(self.fake.requests), 2)
-        self.assertEqual(self.fake.requests[1]["messages"][0]["content"], "first " + self.BIG)
-        self.assertIsNone(a.summary)
-
 
 if __name__ == "__main__":
     unittest.main()

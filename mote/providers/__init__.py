@@ -17,14 +17,10 @@ Reply is what the request is billed for, every sampling pass of it; context is t
 """
 from typing import NamedTuple
 
-LOOP_BLOCKS = {"text", "tool_use", "tool_result", "image"}
-
-
 class Reply(NamedTuple):
     content: list  # blocks to store and send back
     stop: str  # "end", "tool_use", "max_tokens", "refusal" or "pause"
-    usage: dict  # in, out, read, write: everything billed for the request
-    context: int = None  # tokens the final pass read, if the usage holds more passes; else in + read + write
+    usage: dict  # in, out, read, write: what the request is billed for
 
 
 class ProviderError(Exception):
@@ -53,8 +49,6 @@ class Unreachable(ProviderError):
 
 def get(cfg):
     if cfg["provider"] == "openai":  # any server with the chat completions API
-        if cfg["compaction"] != "own":
-            raise SystemExit("mote: the \"api\" compaction is Claude only; set \"compaction\" to \"own\" in config.json")
         from .openai import Provider
         return Provider(cfg)
     if cfg["provider"] not in ("anthropic", "vertex"):  # never fall back to the direct API in silence
@@ -71,13 +65,3 @@ def image(url):
     kind, found, data = url[5:].partition(";base64,") if url.startswith("data:") else ("", "", "")
     return {"type": "image", "source": {"type": "base64", "media_type": kind, "data": data} if found else {"type": "url", "url": url}}
 
-
-def portable(messages):
-    """The history without the blocks another provider could not read."""
-    out = []
-    for m in messages:
-        if isinstance(m["content"], list):
-            m = {**m, "content": [b for b in m["content"] if b.get("type") in LOOP_BLOCKS]}
-        if m["content"]:
-            out.append(m)
-    return out

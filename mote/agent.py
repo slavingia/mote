@@ -8,21 +8,6 @@ from datetime import date
 
 from . import home, mcp, providers, state, tools
 
-# $ per million tokens: input, output, cache read. Cache writes cost 1.25x input.
-PRICES = {
-    "claude-opus-5-5": (4, 20, 0.2),
-    "claude-sonnet-5-5": (2, 10, 0.1),
-    "claude-fable-5-2": (8, 40, 0.2),
-}
-
-
-def cost(model, u, prices=None):
-    if model not in PRICES and not prices:
-        return None
-    i, o, r = prices or PRICES[model]
-    return (u["in"] * i + u["write"] * i * 1.25 + u["read"] * r + u["out"] * o) / 1e6
-
-
 def fmt(n):
     return f"{n / 1000:.1f}k" if n >= 1000 else str(n)
 
@@ -35,7 +20,6 @@ SUMMARISE = ("Do not call any tool now. The conversation above is about to be cu
              "values. Reply with the summary only.")
 UPDATE = (" The summary at the start of the conversation covers what came before it: write one new summary that "
           "covers both. Replace it, do not append to it, and keep what still matters from it.")
-SHOWN = 2000  # chars of a tool result that a --json client is sent
 GROWTH = 1.1  # after a compaction attempt, the next one waits until the context is this much larger
 SUMMARY = ("The earlier conversation was compacted. Its full text is in {path}: grep it for a detail the "
            "summary lacks. The summary:\n\n")
@@ -76,7 +60,7 @@ def view(lines, path):
 
 
 class Agent:
-    def __init__(self, cfg, resume=None, provider=None, seed=""):
+    def __init__(self, cfg, resume=None, provider=None):
         self.cfg = cfg
         self.provider = provider or providers.get(cfg)  # tests pass a scripted fake
         self.ctx = tools.Ctx(cwd=os.getcwd(), cfg=cfg)
@@ -87,15 +71,13 @@ class Agent:
         self.context = 0  # tokens the model read on the latest request
         self.summary = None  # the latest own compaction's summary
         self.retry_at = 0  # context size below which own compaction is not tried again
-        self.answer = ""  # the text of the last reply to a prompt; a reflection does not change it
-        self.seed, self.shown, self.ids = seed, {}, iter(())  # a plan to start from; the state as last sent; ids of the calls to come
+        self.answer = ""  # the text of the last reply to a prompt
+        self.shown, self.ids = {}, iter(())  # the state as last sent; ids of the calls to come
         if resume:
             # Reuse the stored prompt byte for byte: history is only ever appended to.
             lines = [json.loads(line) for line in resume.read_text().splitlines()]
             self.path, self.system, self.day = resume, lines[0]["system"], lines[0].get("day", date.today().isoformat())
             self.messages, self.summary = view(lines[1:], resume)
-            if lines[0].get("provider", self.provider.name) != self.provider.name:
-                self.messages = providers.portable(self.messages)  # its opaque blocks mean nothing to this one
             if os.path.isdir(lines[0].get("cwd", "")):
                 self.ctx.cwd = lines[0]["cwd"]  # the prompt names this folder, so keep working in it
             last = self.messages[-1] if self.messages else {}
@@ -128,9 +110,7 @@ class Agent:
         title = tools.summary(name, args).split(" ", 1)[-1]
         self._state(tool_calls={next(self.ids, f"call-{self.calls}"): {
             "kind": state.kind(name, args), "title": title, "status": "in_progress", "at": round(time.time(), 2)}})
-        if self.sink:
-            self.sink({"type": "tool", "name": name, "summary": tools.summary(name, args)})
-        else:
+        if not self.sink:  # a client has it in the state
             self.note(f"  {tools.summary(name, args)}")
 
     def _add(self, message):
@@ -196,31 +176,25 @@ class Agent:
         self.total.update(used)
         with self.path.with_suffix(".usage").open("a") as f:  # one line per request, for cost accounting
             f.write(json.dumps({**used, "secs": round(took, 1)}) + "\n")
-        self.context = used["in"] + used["read"] + used["write"] if reply.context is None else reply.context
+        self.context = used["in"] + used["read"] + used["write"]
         return reply
 
-    def turn(self, text, label=None, images=()):
+    def turn(self, text, images=()):
         """Run one user message, with its pictures (image blocks), to completion. Returns the usage of this turn."""
-        spent = Counter()
-        self.calls = 0
-        if not label:
-            self.answer = ""
-        mine, label = not label, label or " ".join(text.split())[:72] or "session"
+        spent, self.calls, self.answer = Counter(), 0, ""
+        label = " ".join(text.split())[:72] or "session"  # what the commit of this turn is called
         if (today := date.today().isoformat()) != self.day:  # the prompt is frozen, with the date of the first day
             self.day, text = today, f"(The date is now {today}.)\n\n{text}"
-        if self.seed:  # a session that starts from the plan of another
-            self._state(plan=self.seed)
-            text, self.seed = f"(This session goes on from another one. Its plan:\n{self.seed})\n\n{text}", ""
         self.ctx.session, stop, was = str(self.path), "error", state.read(self.path)
-        client = was.get("client") if mine else was.get("seen")
+        client = was.get("client")
         if client != was.get("seen"):  # the state is not in the conversation, so what the client set is said once, here
             text = f"(The client app, not the user, set `client` in the state: {json.dumps(client)[:2000]})\n\n{text}"
         self._state(("seen",), state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, seen=client,
-                    model=self.cfg["model"], tool_calls=None, thought=None, **({"messages": None} if mine else {}))
+                    model=self.cfg["model"], tool_calls=None, thought=None, messages=None)
         self._add({"role": "user", "content": [*images, *([{"type": "text", "text": text}] if text else [])] if images else text})
         try:
             while True:
-                compact = self.cfg["compaction"] == "own" and self.context >= max(self.cfg["compact_at"], self.retry_at)
+                compact = self.context >= max(self.cfg["compact_at"], self.retry_at)
                 if compact:
                     spent.update(self._compact())
                 reply = self._request()
@@ -231,7 +205,7 @@ class Agent:
                     self._add({"role": "assistant", "content": reply.content})
                 calls = [b for b in reply.content if b["type"] == "tool_use"]
                 said = "\n".join(b["text"] for b in reply.content if b["type"] == "text").strip()
-                if said and mine:
+                if said:
                     self._state(messages={f"msg-{len(self.messages)}": {"text": said, "at": round(time.time(), 2)}})
                 if reply.stop == "pause":
                     continue
@@ -241,8 +215,7 @@ class Agent:
                     self.note("  reply hit max_tokens")
                 if not calls:
                     stop = {"end": "end_turn"}.get(reply.stop, reply.stop)
-                    if mine:
-                        self.answer = said
+                    self.answer = said
                     break
                 self.ids = iter([c["id"] for c in calls])
                 results, started = [], time.monotonic()
@@ -252,8 +225,6 @@ class Agent:
                     else:
                         outs = tools.batch([(c["name"], c["input"]) for c in calls], self.ctx, self._started)
                     for call, (out, err) in zip(calls, outs):
-                        if self.sink:
-                            self.sink({"type": "tool_result", "name": call["name"], "error": err, "output": str(out)[:SHOWN]})
                         results.append({"type": "tool_result", "tool_use_id": call["id"],
                                         "content": out, "is_error": err})
                         self._state(tool_calls={call["id"]: {"status": "failed" if err else "completed",
@@ -287,7 +258,4 @@ class Agent:
         return f"model {model:.0f}s · tools {used:.0f}s"
 
     def report(self, u):
-        dollars = cost(self.cfg["model"], u, self.cfg.get("prices"))
-        price = f" · ${dollars:.3f}" if dollars is not None else ""
-        return (f"in {fmt(u['in'] + u['write'])} · cached {fmt(u['read'])} · out {fmt(u['out'])}"
-                f"{price} · context {fmt(self.context)}")
+        return f"in {fmt(u['in'] + u['write'])} · cached {fmt(u['read'])} · out {fmt(u['out'])} · context {fmt(self.context)}"

@@ -9,7 +9,6 @@ import os
 import queue
 import string
 import subprocess
-import sys
 import threading
 import time
 import urllib.request
@@ -152,14 +151,11 @@ class Server:
 
 
 def specs():
-    """Configured servers plus every connector file in the home."""
+    """The servers of mcp.json that are not switched off."""
     try:
         found = dict(json.loads((HOME / "mcp.json").read_text()).get("mcpServers", {}))
     except (FileNotFoundError, ValueError):
         found = {}
-    for path in sorted((HOME / "connectors").glob("*.py")):
-        found.setdefault(path.stem, {"command": sys.executable, "args": [str(path)],
-                                     "mtime": path.stat().st_mtime})
     return {k: v for k, v in found.items() if v.get("enabled", True)}
 
 
