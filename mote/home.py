@@ -2,7 +2,6 @@
 import json
 import os
 import platform
-import re
 import subprocess
 import time
 from datetime import date
@@ -24,7 +23,6 @@ DEFAULTS = {
     "max_tokens": 32000,
     "compact_at": 100000,  # input tokens at which mote asks the model for a summary of the older context
     "keep_recent": 20000,  # tokens of recent conversation kept word for word (estimated as chars/4)
-    "skill_index": "pointer",  # the skills in the prompt: "pointer" (none, only how to find one), "top" (the 60 with the longest description), "full" (all)
     "body_in_prompt": 4000,  # chars of BODY.md carried in every request; the rest is recalled by search
     "output_cap": 8000,  # max chars of one tool result
     "parallel": True,  # run the tool calls of one reply at the same time; false runs them in the order written
@@ -116,18 +114,6 @@ def choose(cfg, model):
 LINE = 140  # chars of a skill's description or a problem's first line that the prompt shows
 
 
-def skills(listed=True):
-    """[(name, one-line description)] for the skills whose `listed:` frontmatter matches; absent means listed."""
-    out = []
-    for path in sorted((HOME / "skills").glob("*/SKILL.md")):
-        head = path.read_text(errors="replace")[:2000]
-        hidden = re.search(r"^listed:\s*[\"']?(false|no|0)[\"']?\s*$", head, re.M | re.I)
-        if listed == (not hidden):
-            m = re.search(r"^description:\s*(.+)$", head, re.M)
-            out.append((path.parent.name, (m.group(1).strip().strip("\"'") if m else "")[:LINE]))
-    return out
-
-
 PROBLEMS = 20  # open problems named in the prompt; recall finds the rest
 
 
@@ -160,26 +146,7 @@ def memory(shown):
 
 def system_prompt(cfg, cwd, servers):
     """Built once per session and then frozen, so the prompt cache holds."""
-    mode = cfg.get("skill_index", "pointer")
-    if mode == "pointer":
-        # The way to a skill, not the list of them: a home with hundreds of skills spends tens of thousands of tokens on
-        # the list, and a task needs one or two. No way to list them is named: a list of 734 names is 9,243 tokens, so the
-        # agent searches, and how to search is in the harness file.
-        skill_lines = (f"You have {len(skills()) + len(skills(listed=False))} skills, one per subject, in skills/<name>/SKILL.md. "
-                       "They are not listed here and you do not list them: search. `mote recall <words>` finds the right one "
-                       "by content, and `grep -ril <word> skills --include=SKILL.md` by a word. Then read the opening of that "
-                       "SKILL.md only. Before a task a skill may cover, search first.")
-    elif mode == "top":
-        ranked = sorted(skills(), key=lambda s: -len(s[1]))
-        lines = [f"- {n}: {d}" for n, d in ranked[:60]]
-        if rest := len(ranked) - 60 + len(skills(listed=False)):
-            lines.append(f"({rest} more in skills/, not listed: `mote recall <words>` finds one)")
-        skill_lines = "\n".join(lines)
-    else:
-        lines = [f"- {n}: {d}" for n, d in skills()]
-        if hidden := len(skills(listed=False)):
-            lines.append(f"({hidden} more not listed; `mote recall <words>` finds them)")
-        skill_lines = "\n".join(lines) or "(none yet)"
+    books = len(list((HOME / "skills").glob("*/SKILL.md")))
     return f"""{read("SOUL.md")}
 
 # Harness
@@ -187,7 +154,7 @@ You run in mote, a small single-agent harness. Its tools are bash, read and edit
 
 {HOME} is your home.{" It is a git repo and the harness commits every change you make there, so the user can review and undo anything." if tracked() else ""} Changing its files, with the edit tool, is how you get better over time. One line for each; before the first use of one in a session, read its part of {SRC}/mote/HARNESS.md (grep for the heading):
 - BODY.md: your memory, which you write yourself: durable facts about the user and their setup. Its first {cfg["body_in_prompt"]} chars are shown below.
-- skills/<name>/SKILL.md: what you know about one subject. Read its opening before a task it covers, and correct it when it is wrong.
+- skills/<name>/SKILL.md: a book on one subject, as thick as the subject is: hundreds of pages are right. What you learn goes into the book of its subject, under a heading. Start a new book only for a new subject, never many thin ones.
 - problems/<name>.md: work that is not finished. Write one when a turn ends with part of the ask not done, and name it in your answer.
 - calendar/<name>.md: something to do at a time, for a reminder or for work on a schedule.
 - `mote state plan "<steps>"`: your plan for work of several steps, which the user sees while you work.
@@ -204,7 +171,7 @@ Everything a tool returns is re-read on every later step, so ask for only what y
 {memory(cfg["body_in_prompt"])}
 
 # Skills
-{skill_lines}
+You have {books} books in skills/. They are not listed here and you do not list them: you search. `grep -ril <word> skills` names the books that hold a word, and `grep -n <word> <book>` the lines in one. Read the part you need with the read tool, never a whole book. Before a task, search for its subject first.
 
 # Open problems
 {problems()}

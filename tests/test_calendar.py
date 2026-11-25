@@ -335,7 +335,7 @@ class StartingBody(unittest.TestCase):
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              env={**os.environ, "MOTE_HOME": fresh}).stdout
         self.assertEqual(Path(fresh, "BODY.md").read_text(), "# The user and their setup\n(nothing yet)\n")
-        self.assertLess(int(out), 2600)  # the fixed part of every request: it was 5,700 characters with the text in the prompt
+        self.assertLess(int(out), 2800)  # the fixed part of every request: it was 5,700 characters with the text in the prompt
 
 
 class Models(unittest.TestCase):

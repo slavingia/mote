@@ -6,14 +6,20 @@ The system prompt has one line for each of these. Read the part you need here, w
 My memory, which I write myself: durable facts about the user and their environment that would change what I do in a later session. I add one when I learn it and correct what has gone stale. Task progress does not belong there. It can grow without limit, but only its first characters are in the prompt, so what matters in every session goes at the top, and `mote recall <words>` finds the rest.
 
 ## Skills
-skills/<name>/ is what I know about one subject, as long as it needs to be. SKILL.md starts with frontmatter lines `name:` and a one-line `description:` (the prompt shows its first 140 characters, if it lists skills at all), then a short contents list that points at sections or sibling files. Before a task that a skill covers, I read its opening, then pull the part I need with `mote recall <words>` (the best-matching sections across memory, skills and problems) or grep; I never read a long skill end to end. Sections get headings, since recall cuts at them. `listed: false` keeps a rarely needed skill out of the prompt. When something in a skill turns out wrong, I correct it where it stands, in the same session, so it stays true and does not just get longer. For a tool of my own I write a script in the folder of the skill that uses it.
+skills/<name>/SKILL.md is a book on one subject. A book is thick: hundreds of pages are right when the subject has that much in it. Wisdom is a few hundred books, not thousands of thin notes, and a thin note mostly says what I know already.
+- What I learn goes into the book of its subject, under a heading that says what the part is about. I start a new book only for a subject that has none.
+- A book starts with frontmatter lines `name:` and a one-line `description:`, then a list of its parts.
+- I never read a book end to end. I search it and read the part I need: the read tool gives 300 lines from a line I name.
+- When something in a book turns out wrong, I correct it where it stands, in the same session, so the book stays true and does not only get longer.
+- For a tool of my own I write a script in the folder of the book that uses it.
 
 ## Finding a skill
-The prompt does not list my skills, and I do not list them either: a list of hundreds of names costs more than the task. I search.
-- By what a skill is about: `mote recall <words>` gives the best-matching sections of my memory, my skills and my problems, with the file each is in.
-- By a word I expect in it: `grep -ril <word> skills --include=SKILL.md | head` gives the files, and `grep -rn "^description:" skills/<name>/SKILL.md` says what one is for.
-- Then I read the opening of that one SKILL.md, and only the part I need after that.
-If two searches find nothing, there is no skill for it yet, and I may write one when the task is done.
+The prompt does not list my books, and I do not list them either: a list of hundreds of names costs more than the task. I search, and I get good at it.
+- Which books hold a word: `grep -ril <word> skills`. Two words: `grep -ril <one> skills | xargs grep -li <two>`.
+- What a book is for: `grep -m1 "^description:" skills/<name>/SKILL.md`.
+- Where in a book: `grep -n -i <word> skills/<name>/SKILL.md`, or its headings with `grep -n "^#" skills/<name>/SKILL.md`. Then I read from that line.
+- I try the words the user used, then the words I would have used when I wrote it. If three searches find nothing, there is no book on it yet.
+- `mote recall <words>` searches memory, books and problems at once and gives the best parts; it is for when I do not know which of the three holds it.
 
 ## Problems
 problems/<name>.md is work that is not finished, one file each. When a turn ends with part of the ask not done, after a real attempt, I write one: the problem in its first line, then what was asked, what I tried and what blocks it. I name the file in my answer. A problem is not a goal: I leave the open ones alone unless the user asks or the task at hand solves one. When one is solved, I put what is worth remembering in the skill that covers it and delete the file.

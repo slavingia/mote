@@ -46,10 +46,10 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 |---|---|---|
 | Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,400 lines in 17 files |
 | Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
-| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 3,600 characters in a new home, 900 tokens at 4 characters each. It was measured as 2.6K real tokens on 2026-11-23, when the prompt was twice as long, and 8.2K with 103 skills listed; `skill_index` takes the list out |
+| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 3,600 characters in a new home, 900 tokens at 4 characters each, and the same with 700 skills: none is listed. It was measured as 2.6K real tokens on 2026-11-23, when the prompt was twice as long, and 8.2K with 103 skills listed |
 | Agents | Subagents and delegation | One agent, one conversation |
 | MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
-| Skills | Loaded whole on every use, however large they have grown | Any length, read in pieces: at most 8,000 chars per read, with `mote recall` to find the section |
+| Skills | Loaded whole on every use, however large they have grown | Books: one on each subject, as thick as it needs. Never listed in the prompt and never read whole: found with `grep`, read in pieces of at most 8,000 chars |
 | Self-improvement | Skill and memory updates | The same, while it works: no extra turn asks it to look back. With `mote git`, every change is also a git commit you can read and revert |
 | State | SQLite database, config and backups spread over the home | Plain files in one folder; transcripts as JSONL. Git if you ask for it |
 | Approvals | Dangerous-command prompts | None. Every command runs. What may reach the agent, and what the machine lets it do, is set outside mote |
@@ -261,8 +261,13 @@ Markdown headings) across memory and skills. It is plain word matching over the 
 no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `BODY.md` is always in mind, the rest
 is searched. Cost follows what is recalled, not what is known.
 
-A skill that is rarely needed can say `listed: false` in its frontmatter. It stays on disk
-and `mote recall` still finds it, but the prompt shows only a count of such skills, not their lines.
+A skill is a book, and books are thick. A few hundred books on a few hundred subjects are what an
+agent knows; thousands of thin notes mostly say what the model knew already. So the prompt tells the
+agent to add what it learns to the book of its subject, and to start a new one only for a new subject.
+
+The prompt lists no skill, and names no way to list them: a list of 734 names is 9,243 tokens. It
+gives the count and says how to search, with `grep`. Searching well is a skill of its own, and
+`mote/HARNESS.md` has a short part on it.
 
 ## For a client
 
@@ -531,10 +536,8 @@ no protocol.
 
 ## Where the tokens go
 
-- Fixed prefix (prompt plus tools) is about 3,600 characters with a new home. A listed skill adds its
-  name and up to 140 chars of its description, about 55 tokens at most, which is why `skill_index` defaults to `pointer`: the prompt carries the
-  count and how to search (`mote recall`, `grep`), about 60 tokens where the list was 24,910 for a home with 734 of them. It names no way to
-  list them: 734 names are 9,243 tokens. `full` lists every skill; `top` lists the 60 with the longest descriptions.
+- Fixed prefix (prompt plus tools) is about 3,600 characters with a new home, and it does not grow with the number of skills:
+  the prompt has their count and how to search them, not their names. With the list, a home with 734 skills paid 24,910 tokens in every request.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
 - Long tool output is cut in the middle; the full text goes to a file the agent can grep.
@@ -569,8 +572,6 @@ no protocol.
 
 `~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `key`, `models`, `request`, `vertex_project`,
 `vertex_region`, `model`, `effort`, `max_tokens`, `compact_at`, `keep_recent`, `body_in_prompt`, `output_cap`,
-`skill_index` (`pointer` keeps the skill list out of the prompt and says how to search for one; `top` lists the
-60 skills with the longest descriptions; `full` lists every skill),
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time),
 `whisper` (the command of whisper.cpp, for `mote listen`),
 `to` (the URL that gets what a calendar event said).
