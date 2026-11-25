@@ -644,6 +644,31 @@ class State(unittest.TestCase):
         self.assertEqual((agent.answer, len(fake.requests) if hasattr(fake, "requests") else 7), ("short", 7))
         self.assertEqual(home.DEFAULTS["learn_after"], 8)
 
+    def test_the_agent_knows_its_chats_and_can_write_to_one_unasked(self):
+        from mote import serve, state
+        from mote.cli import is_command as cli_is_command
+        ok, said, agent = serve.answer("can you look at the invoice?", [], "frodo", provider=FakeProvider([reply(text("I will, tomorrow."))]))
+        self.assertEqual((ok, said, state.read(agent.path)["user"]), (True, "I will, tomorrow.", "frodo"))
+        line = next(row for row in serve.chats().splitlines() if row.startswith("frodo · "))
+        self.assertIn("idle · quiet 0.0h · last word: mine · I will, tomorrow.", line)
+        self.assertEqual(serve.say("frodo", "The invoice is paid."), "sent to frodo")
+        now = state.read(agent.path)
+        self.assertEqual((now["state"], now["stop"], max(now["messages"].values(), key=lambda m: m["at"])["text"]), ("idle", "said", "The invoice is paid."))
+        ok, said, again = serve.answer("thanks", [], "frodo", provider=(fake := FakeProvider([reply(text("Any time."))])))
+        self.assertEqual(again.path, agent.path)  # the same chat, and the model has in its history what it wrote unasked
+        self.assertIn("without being asked: The invoice is paid.)", json.dumps(fake.requests[-1]["messages"]) if hasattr(fake, "requests") else json.dumps(again.messages))
+        self.assertEqual(serve.say("sam", "Second breakfast is at eleven."), "sent to sam")  # a new chat, started by the agent
+        sam = serve.session("sam")
+        self.assertEqual(json.loads(sam.read_text().splitlines()[1])["role"], "user")  # a history starts with a user message
+        self.assertIn("sam · idle", serve.chats())
+        ok, said, _ = serve.answer("what time?", [], "sam", provider=FakeProvider([reply(text("Eleven."))]))
+        self.assertEqual((ok, said), (True, "Eleven."))
+        state.change(sam, {"state": "running"})
+        self.assertEqual(serve.say("sam", "again"), "sam is in a turn now: nothing was sent")
+        state.change(sam, {"state": "idle"})
+        self.assertTrue(cli_is_command(["chats"]) and cli_is_command(["chats", "say", "sam", "hello", "there"]))
+        self.assertFalse(cli_is_command(["chats", "with", "sam"]) or cli_is_command(["say", "hello", "to", "sam"]))
+
     def test_profile_says_which_part_of_a_request_the_tokens_went_to(self):
         from fake import call
         from mote import tools

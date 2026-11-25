@@ -33,6 +33,34 @@ def session(user):
     return home.HOME / "sessions" / f"{name}.jsonl"
 
 
+def chats():
+    """One line for each chat with a person: who, how long it has been quiet, who spoke last and what was said."""
+    rows = []
+    for path in (home.HOME / "sessions").glob("*.state.json"):
+        now = state.read(path.with_suffix(""))  # the state is named after its session
+        said = max((now.get("messages") or {}).values(), key=lambda m: m.get("at", 0), default={})
+        if now.get("user"):
+            mine = now.get("state") == "idle" and said.get("at", 0) >= now.get("asked", 0)
+            rows.append((now.get("at", 0), f"{now['user']} · {now.get('state', 'idle')} · quiet {max(0, time.time() - now.get('at', 0)) / 3600:.1f}h"
+                         f" · last word: {'mine' if mine else 'theirs'} · {' '.join(said.get('text', '').split())[:100]}"))
+    return "\n".join(row for _, row in sorted(rows)) or "no chats"
+
+
+def say(user, text):
+    """The agent writes to a chat without being asked: an old one that went quiet, or a new one. The client of that
+    chat gets it as a message in the state, and the chat has it in its history as a note."""
+    from .agent import Agent
+    path, cfg = session(user), home.config()
+    if state.read(path).get("state") == "running":
+        return f"{user} is in a turn now: nothing was sent"
+    agent = Agent(cfg, resume=path if path.exists() else None, provider=type("", (), {"name": cfg["provider"]}))
+    agent.path = path
+    agent._add({"role": "user", "content": f"(You wrote this to the chat yourself, with `mote chats say`, without being asked: {text})"})
+    at = round(time.time(), 2)
+    agent._state(user=str(user), state="idle", since=at, stop="said", messages={f"said-{int(at)}": {"text": text, "at": at}})
+    return f"sent to {user}"
+
+
 def prompt(body):
     """(text, image blocks) of the last user message of a request."""
     last = next((m for m in reversed(body.get("messages") or []) if isinstance(m, dict) and m.get("role") == "user"), {})
@@ -51,6 +79,8 @@ def answer(text, images, user, provider=None, on_text=None, cfg=None):
         path = session(user)
         agent = Agent(cfg or home.config(), resume=path if path.exists() else None, provider=provider)
         agent.path = path
+        if user:
+            agent._state(user=str(user))  # the name of the chat, so the agent can list its chats and write to one
         agent.sink = lambda e: notes.append(e["text"]) if e["type"] == "note" else on_text and e["type"] == "text" and on_text(e["text"])
         ok = run_turn(agent, text, images) == 0
     return ok, agent.answer if ok else (notes[-1] if notes else "the turn failed"), agent

@@ -198,7 +198,7 @@ class Agent:
             said = said if len(said) <= 2000 else f"{len(said)} characters of JSON, too long to put here: `mote state` prints it"
             text = f"(The client app, not the user, set `client` in the state: {said})\n\n{text}"
         self._state(("seen",), state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, seen=client,
-                    model=self.cfg["model"], tool_calls=None, thought=None, **({} if aside else {"messages": None}))
+                    model=self.cfg["model"], **({} if aside else {"asked": round(time.time(), 2)}), tool_calls=None, thought=None, **({} if aside else {"messages": None}))
         self._add({"role": "user", "content": [*images, *([{"type": "text", "text": text}] if text else [])] if images else text})
         try:
             while True:
