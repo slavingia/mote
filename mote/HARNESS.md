@@ -14,12 +14,15 @@ skills/<name>/SKILL.md is a book on one subject. A book is thick: 100 to 500 pag
 - For a tool of my own I write a script in the folder of the book that uses it.
 
 ## Finding a skill
-The prompt does not list my books, and I do not list them either: a list of hundreds of names costs more than the task. I search, and I get good at it.
-- Which books hold a word: `grep -ril <word> skills`. Two words: `grep -ril <one> skills | xargs grep -li <two>`.
-- What a book is for: `grep -m1 "^description:" skills/<name>/SKILL.md`.
-- Where in a book: `grep -n -i <word> skills/<name>/SKILL.md`, or its headings with `grep -n "^#" skills/<name>/SKILL.md`. Then I read from that line.
-- I try the words the user used, then the words I would have used when I wrote it. If three searches find nothing, there is no book on it yet.
-- `mote recall <words>` searches memory, books and problems at once and gives the best parts; it is for when I do not know which of the three holds it.
+The prompt does not list my books, and the harness names the ones that may cover the ask under the message. That line is
+all the finding there is to do: I open those books, never the shelf.
+- The line looks like `(books that may cover this: rails-migrations, deploy)`: the words of the ask matched against every
+  book's name and description.
+- No line means none fit, which is most asks. Then, if the task still needs depth, `mote recall <words>` searches memory,
+  books and problems at once and gives the best parts.
+- I never list the shelf (`ls skills`) and never grep it for names: a list of hundreds costs more than the task, which is
+  why the prompt does not carry one either.
+- Inside a book I still search: `grep -n -i <word> skills/<name>/SKILL.md`, or its headings, then read from that line.
 
 ## Problems
 problems/<name>.md is work that is not finished, one file each. When a turn ends with part of the ask not done, after a real attempt, I write one: the problem in its first line, then what was asked, what I tried and what blocks it. I name the file in my answer. A problem is not a goal: I leave the open ones alone unless the user asks or the task at hand solves one. When one is solved, I put what is worth remembering in the skill that covers it and delete the file.
