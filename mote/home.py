@@ -124,10 +124,11 @@ def system_prompt(cwd):
     HARNESS.md is its anatomy, to read when a task turns on it. The last line is a rule that every step may
     pay for when it is missing: on twelve real tasks the prompt without the harness text cost twice the tokens (#104),
     and this is the first thing put back. Whether it was the cause is for the next benchmark to say."""
+    first = (SRC / "mote" / "HARNESS.md").read_text().split("\n## ")[0].count("\n")
     return f"""{read("SOUL.md")}
 
 You are a mote. Home {HOME}: BODY.md is your memory, skills/ what you know, problems/ what is not finished. cwd {cwd} · {date.today().isoformat()}.
-{SRC}/mote/HARNESS.md says how you work, if you need to know.
+Answer from what you know when that is enough. Before the first tool call of any other task, read the first {first} lines of {SRC}/mote/HARNESS.md: they say how your tools, memory and skills work and what to read next.
 Every result of a tool is sent again with each later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, calls that do not depend on each other in the same step.
 """
 
