@@ -90,6 +90,7 @@ mote -c                   continue the last session
 mote calendar             past and next events; `mote calendar run` runs the ones that are due
 mote serve [port]         the agent behind the OpenAI chat completions API
 mote state                what the agent does now, and its plan, as one JSON object
+mote usage [days]         what was used: turns, model calls, tokens, and each tool, command and server
 mote git                  put the home under git: from then on every turn is one commit
 mote fetch <url>          a web page as plain text (standard library only)
 mote see <url> [file]     a web page as a picture, made by the Chrome on the machine
@@ -482,6 +483,29 @@ no protocol.
 - At `compact_at` input tokens (default 100k) older context is summarised. mote asks the model for a structured summary as one more request on the cached conversation, then keeps that summary and the last `keep_recent` tokens word for word, cut only before a
   user message, so no tool call loses its result. The session file gets a marker line and stays append-only.
 - Every turn prints what it used, in tokens: `in · cached · out · context`.
+
+## Usage
+
+`mote usage` says what the agent used, and `mote usage 7` the same for the last 7 days:
+
+```json
+{
+  "days": 7, "sessions": 412, "turns": 430, "model_calls": 9120, "seconds_with_the_model": 51800,
+  "tokens": {"in": 310000, "read": 880000000, "write": 41000000, "out": 5200000},
+  "tools": {"bash": 7900, "read": 610, "edit": 380, "mcp": 95},
+  "commands": {"fetch": 140, "recall": 62, "see": 9, "state": 31},
+  "servers": {"browser": 95},
+  "sessions_by_model": {"claude-opus-5-5": 60, "deepseek": 352}
+}
+```
+
+- It is counted from what every session already leaves on disk: the transcript and one line of
+  tokens for each model call. Nothing is written for it, and nothing costs a token.
+- `commands` are the `mote` commands that the agent ran in its shell, so it shows which of them
+  are worth their lines: a command that nobody runs can go.
+- `servers` are the MCP servers the agent called. `turns` are prompts, from a person, a client or
+  the calendar. A calendar event with no model has no session and is not counted.
+- The numbers in the example are made up.
 
 ## Config
 

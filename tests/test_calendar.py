@@ -586,6 +586,28 @@ class State(unittest.TestCase):
         after = fake.requests[1]["messages"]  # and the turn itself reads the summary, not the history
         self.assertEqual((len(after), "## Goal\nship" in after[0]["content"]), (1, True))
 
+    def test_usage_counts_what_the_sessions_left_on_disk(self):
+        from fake import call
+        from mote.agent import Agent
+        from mote.usage import usage
+        from mote.cli import is_command as cli_is_command
+        before = usage()
+        calls = [call("bash", {"cmd": "cd /tmp && mote see example.com; mote recall deploy | head"}), call("read", {"path": "/no/file"}),
+                 call("mcp", {"server": "browser", "tool": "open", "args": {}}), call("bash", {"cmd": "echo remote see nothing"})]
+        agent = Agent(home.config(), provider=FakeProvider([reply(*calls, usage=(100, 7, 40, 3)), reply(text("done"), usage=(200, 9, 0, 0))]))
+        agent.turn("look at the page")
+        now = usage()
+        grew = lambda key: {k: v - before[key].get(k, 0) for k, v in now[key].items() if v != before[key].get(k, 0)}
+        self.assertEqual([now[k] - before[k] for k in ("sessions", "turns", "model_calls")], [1, 1, 2])
+        self.assertEqual(grew("tokens"), {"in": 300, "out": 16, "read": 40, "write": 3})
+        self.assertEqual(grew("tools"), {"bash": 2, "read": 1, "mcp": 1})
+        self.assertEqual(grew("commands"), {"see": 1, "recall": 1})  # the mote commands in the agent's shell, and no other word
+        self.assertEqual(grew("servers"), {"browser": 1})
+        self.assertEqual(usage(1)["sessions"], now["sessions"] - len(list((home.HOME / "sessions").glob("9999*-*.jsonl"))))
+        (home.HOME / "sessions" / "19990101-000000-old1.jsonl").write_text('{"system": "s", "model": "m"}\n{"role": "user", "content": "hi"}\nhalf a li')
+        self.assertEqual((usage()["turns"], usage(30)["turns"]), (now["turns"] + 1, now["turns"]))  # an old session is out of the last days
+        self.assertTrue(cli_is_command(["usage"]) and cli_is_command(["usage", "7"]) and not cli_is_command(["usage", "of", "tokens"]))
+
     def test_a_cut_of_the_conversation_keeps_the_plan(self):
         from mote import state
         from mote.agent import Agent
