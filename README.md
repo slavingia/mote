@@ -11,7 +11,7 @@ About 2,400 lines of Python in 17 files. No dependencies: only the standard libr
 | Tools the model sees | 4: `bash`, `read`, `edit`, `mcp` |
 | Commands | 13 |
 | Settings in `config.json` | 17 |
-| Fixed part of every request | About 7,100 characters in a new home: the system prompt (5,700) and the four tool schemas (1,400). That is about 1,800 tokens at 4 characters each; a real tokenizer counts about a third more |
+| Fixed part of every request | About 3,600 characters in a new home: the system prompt (2,500) and three tool schemas (1,100). The `mcp` tool adds 300 when a server is named. That is about 900 tokens at 4 characters each; a real tokenizer counts more |
 | Tests | 146, with no model call |
 
 Counted on 2026-11-25.
@@ -46,10 +46,10 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 |---|---|---|
 | Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,400 lines in 17 files |
 | Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
-| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 2.4K tokens; about 8K with 103 skills listed (measured as 2.6K and 8.2K on 2026-11-23, before the prompt lost 8%) |
+| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway | About 3,600 characters in a new home, 900 tokens at 4 characters each, and the same with 700 skills: none is listed. It was measured as 2.6K real tokens on 2026-11-23, when the prompt was twice as long, and 8.2K with 103 skills listed |
 | Agents | Subagents and delegation | One agent, one conversation |
 | MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
-| Skills | Loaded whole on every use, however large they have grown | Any length, read in pieces: at most 8,000 chars per read, with `mote recall` to find the section |
+| Skills | Loaded whole on every use, however large they have grown | Books: one on each subject, as thick as it needs. Never listed in the prompt and never read whole: found with `grep`, read in pieces of at most 8,000 chars |
 | Self-improvement | Skill and memory updates | The same, while it works: no extra turn asks it to look back. With `mote git`, every change is also a git commit you can read and revert |
 | State | SQLite database, config and backups spread over the home | Plain files in one folder; transcripts as JSONL. Git if you ask for it |
 | Approvals | Dangerous-command prompts | None. Every command runs. What may reach the agent, and what the machine lets it do, is set outside mote |
@@ -79,8 +79,8 @@ Hermes (issue #81), not from a reading of the Hermes code.
 ## Benchmark against Hermes
 
 These numbers are from the mote of 2026-11-23 (commit `e891be5`) and have not been run again.
-Since then mote changed much: the fixed prefix grew from 1.7K to about 2.4K tokens (problems,
-`mote fetch`, parallel calls, the calendar, the starting body, the state), its own summary became the
+Since then mote changed much: most of the text about the harness left the prompt for a file that the
+agent reads when it needs it, its own summary became the
 only compaction, and the turn of reflection after a long turn is gone, which is one model call less
 after most turns. So mote today would not give these numbers. To run it yourself, on real Gumroad tasks that
 anyone can clone, see [benchmarks/](benchmarks/README.md): it has the commands, and a prompt that
@@ -180,10 +180,11 @@ The reason for the split: after a long turn the agent looks back and rewrites it
 one file, that step could rewrite the agent's voice by accident. With two, the file that the
 agent edits all the time is not the file that says who it is.
 
-A new home does not start with an empty body. It gets a copy of [`mote/BODY.md`](mote/BODY.md)
-from this repo: what every mote knows about itself, such as its own commands. That file changes
-with the code, and a test fails when a command is missing from it. From the first turn on, the
-copy in the home belongs to the agent.
+A new home starts with an empty body. What every mote knows about itself, such as its own
+commands and how its files work, is not memory: it is in [`mote/HARNESS.md`](mote/HARNESS.md), beside
+the code. The prompt has one line for each subject and names that file, and the agent reads the
+part it needs the first time a task touches it. So this text costs tokens when it is used, not in
+every request. The file changes with the code, and a test fails when a command is missing from it.
 
 A rule of thumb: if you would be surprised that the agent changed it by itself, it belongs in
 `SOUL.md`. This is an instruction to the agent and not a lock: nothing stops an edit.
@@ -260,8 +261,13 @@ Markdown headings) across memory and skills. It is plain word matching over the 
 no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `BODY.md` is always in mind, the rest
 is searched. Cost follows what is recalled, not what is known.
 
-A skill that is rarely needed can say `listed: false` in its frontmatter. It stays on disk
-and `mote recall` still finds it, but the prompt shows only a count of such skills, not their lines.
+A skill is a book, and books are thick. A few hundred books on a few hundred subjects are what an
+agent knows; thousands of thin notes mostly say what the model knew already. So the prompt tells the
+agent to add what it learns to the book of its subject, and to start a new one only for a new subject.
+
+The prompt lists no skill, and names no way to list them: a list of 734 names is 9,243 tokens. It
+gives the count and says how to search, with `grep`. Searching well is a skill of its own, and
+`mote/HARNESS.md` has a short part on it.
 
 ## For a client
 
@@ -518,7 +524,8 @@ A home made before this has a `permissions/` folder. Nothing reads it now; delet
 
 ## Connectors
 
-mote speaks MCP (stdio and plain HTTP, tools only). No tool schema is put in the prompt:
+mote speaks MCP (stdio and plain HTTP, tools only). The `mcp` tool itself is sent to the model only
+when `mcp.json` names a server, so a home with none pays for three tools, not four. No tool schema of a server is put in the prompt:
 the model sees server names, asks for a server's one-line tool list when it needs one,
 and gets a full schema only if it calls a tool without its required arguments.
 
@@ -529,10 +536,8 @@ no protocol.
 
 ## Where the tokens go
 
-- Fixed prefix (prompt plus tools) is about 2.4K tokens with a new home; about 400 of them are the starting `BODY.md`. A listed skill adds its
-  name and up to 140 chars of its description, about 55 tokens at most, which is why `skill_index` defaults to `pointer`: the prompt carries the
-  count and the way to one (`ls skills`, `mote recall`), about 40 tokens instead of 24,910 for a home with 734 of them. `full` lists every skill;
-  `top` lists the 60 with the longest descriptions.
+- Fixed prefix (prompt plus tools) is about 3,600 characters with a new home, and it does not grow with the number of skills:
+  the prompt has their count and how to search them, not their names. With the list, a home with 734 skills paid 24,910 tokens in every request.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
 - Long tool output is cut in the middle; the full text goes to a file the agent can grep.
@@ -567,8 +572,6 @@ no protocol.
 
 `~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `key`, `models`, `request`, `vertex_project`,
 `vertex_region`, `model`, `effort`, `max_tokens`, `compact_at`, `keep_recent`, `body_in_prompt`, `output_cap`,
-`skill_index` (`pointer` keeps the skill list out of the prompt and names the way to it; `top` lists the
-`skill_index_top` skills with the longest descriptions, 60 by default; `full` lists every skill),
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time),
 `whisper` (the command of whisper.cpp, for `mote listen`),
 `to` (the URL that gets what a calendar event said).

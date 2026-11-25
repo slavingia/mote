@@ -39,6 +39,12 @@ SCHEMAS = [
             [], server=S, tool=S, args=O),
 ]
 
+def schemas():
+    """The tools of one request. `mcp` is sent only when a server is named in mcp.json: a schema is paid for in every
+    request, used or not. The first request after a server appears has it, at the price of one cache miss."""
+    return SCHEMAS if mcp.specs() else SCHEMAS[:-1]
+
+
 IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
           ".gif": "image/gif", ".webp": "image/webp"}
 

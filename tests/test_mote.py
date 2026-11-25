@@ -16,7 +16,6 @@ from mote import home, mcp, secrets, tools  # noqa: E402
 home.init()
 home.track()
 CFG = home.config()
-FULL = {**CFG, "skill_index": "full"}  # every skill listed in the prompt, the behaviour before `pointer`
 
 
 USE = f"import sys\nsys.path.insert(0, {str(Path(__file__).parent)!r})\nfrom connector import tool, run\n"  # tests/connector.py
@@ -205,44 +204,24 @@ class Recall(unittest.TestCase):
         self.assertIn(f"(3 older ones not listed; `ls {d}`)", prompt)
         self.assertTrue(recall("blocked by a balrog").startswith("## problems/balrog.md:"))
 
-    def test_a_skill_description_is_cut_at_140_chars_in_the_prompt(self):
-        d = home.HOME / "skills/long"
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "SKILL.md").write_text("---\nname: long\ndescription: " + "a" * 139 + "bcd\n---\n")
-        self.addCleanup(lambda: ((d / "SKILL.md").unlink(), d.rmdir()))
-        self.assertIn("- long: " + "a" * 139 + "b\n", home.system_prompt(FULL, "/tmp", []))
-
-    def test_the_prompt_names_the_way_to_a_skill_instead_of_the_list(self):
-        """`skill_index: pointer` (the default) keeps the whole list out: the prompt says how many there are and how
-        to find one, so a home with hundreds of skills does not pay for all of them on every request."""
+    def test_skills_are_books_found_by_search_and_never_listed(self):
         for name in ("bree", "moria"):
             d = home.HOME / "skills" / name
             d.mkdir(parents=True, exist_ok=True)
-            (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {name} lore.\n---\n# Gates\nSpeak.\n")
+            (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {name} lore.\n---\n# Gates\nSpeak friend and enter.\n")
+        self.addCleanup(lambda: [(home.HOME / "skills" / n / "SKILL.md").unlink() for n in ("bree", "moria")])
         prompt = home.system_prompt(CFG, "/tmp", [])
-        self.assertNotIn("bree lore", prompt)
-        self.assertIn("one per subject", prompt)
-        self.assertIn("skills/<name>/SKILL.md", prompt)
-        self.assertIn("`ls skills`", prompt)
-        self.assertIn("`mote recall <words>`", prompt)
-        self.assertNotIn("more not listed", prompt)
-        for name in ("bree", "moria"):
-            (home.HOME / "skills" / name / "SKILL.md").unlink()
-
-    def test_unlisted_skill_stays_out_of_the_prompt_but_is_recalled(self):
-        from mote.recall import recall
-        for name, flag in (("bree", ""), ("moria", "listed: False\n")):
-            d = home.HOME / "skills" / name
-            d.mkdir(parents=True, exist_ok=True)
-            (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {name} lore.\n{flag}---\n# Gates\nSpeak friend and enter.\n")
-        prompt = home.system_prompt(FULL, "/tmp", [])
-        self.assertIn("- bree: bree lore.", prompt)
+        self.assertNotIn("bree lore", prompt)  # no name and no description of a skill is in the prompt
         self.assertNotIn("moria", prompt)
-        self.assertIn("(1 more not listed; `mote recall <words>` finds them)", prompt)
-        self.assertIn("skills/moria/SKILL.md", recall("moria gates"))
-        for name in ("bree", "moria"):
-            (home.HOME / "skills" / name / "SKILL.md").unlink()
-        self.assertNotIn("more not listed", home.system_prompt(FULL, "/tmp", []))
+        self.assertIn(f"You have {len(list((home.HOME / 'skills').glob('*/SKILL.md')))} books in skills/", prompt)
+        self.assertIn("`grep -ril <word> skills`", prompt)
+        for way_to_list in ("ls skills", "mote recall", "skill_index"):
+            self.assertNotIn(way_to_list, prompt.split("# Skills")[1].split("# Open problems")[0])
+        self.assertIn("a book on one subject", prompt)
+        self.assertIn("never many thin ones", prompt)
+        self.assertNotIn("skill_index", home.DEFAULTS)
+        c = tools.Ctx(cwd=str(home.HOME), cfg=CFG)  # and the search that the prompt names finds the book
+        self.assertEqual(tools.run("bash", {"cmd": "grep -ril 'speak friend' skills | sort"}, c)[0], "skills/bree/SKILL.md\nskills/moria/SKILL.md")
 
 
 class AuditRegressions(unittest.TestCase):
@@ -379,10 +358,10 @@ class Home(unittest.TestCase):
         skill.write_text(skill.read_text() + "\n")
         self.assertEqual(home.commit("learned"), ["skills/deploy/SKILL.md"])
         self.assertEqual(home.commit("nothing"), [])
-        prompt = home.system_prompt(FULL, "/tmp", ["servant"])
-        for needle in ("- deploy: Ship the app to testers.", "User prefers tabs.", "servant"):
+        prompt = home.system_prompt(CFG, "/tmp", ["servant"])
+        for needle in ("User prefers tabs.", "servant"):
             self.assertIn(needle, prompt)
-        self.assertEqual(prompt, home.system_prompt(FULL, "/tmp", ["servant"]))  # stable bytes -> cacheable
+        self.assertEqual(prompt, home.system_prompt(CFG, "/tmp", ["servant"]))  # stable bytes -> cacheable
         (home.HOME / "sessions/x.jsonl").write_text("{}")
         self.assertEqual(home.commit("sessions are not versioned"), [])
 
@@ -404,6 +383,24 @@ run()
 
 
 class Mcp(unittest.TestCase):
+    def test_the_mcp_tool_is_sent_only_when_a_server_is_named(self):
+        from fake import FakeProvider, reply, text
+        from mote.agent import Agent
+        config = home.HOME / "mcp.json"
+        kept = config.read_text()
+        self.addCleanup(config.write_text, kept)
+        config.write_text('{"mcpServers": {}}')
+        fake = FakeProvider([reply(text("one")), reply(text("two")), reply(text("three"))])
+        agent = Agent(home.config(), provider=fake)
+        agent.turn("hi")
+        self.assertEqual([t["name"] for t in fake.requests[0]["tools"]], ["bash", "read", "edit"])
+        config.write_text(json.dumps({"mcpServers": {"calc": {"command": "true"}}}))
+        agent.turn("now there is one")  # in the middle of the session: the next request has the tool
+        self.assertEqual([t["name"] for t in fake.requests[1]["tools"]], ["bash", "read", "edit", "mcp"])
+        config.write_text(json.dumps({"mcpServers": {"calc": {"command": "true", "enabled": False}}}))
+        agent.turn("and it is switched off")
+        self.assertEqual(len(fake.requests[2]["tools"]), 3)
+
     def test_connector_roundtrip_over_stdio(self):
         server("calc", CONNECTOR)
         self.assertIn("calc", mcp.use()[0])

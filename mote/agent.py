@@ -171,7 +171,7 @@ class Agent:
                 wrote.append(True)
 
         started = time.monotonic()
-        reply = self.provider.request(self.system, messages or self.messages, tools.SCHEMAS, self.cfg, on_text)
+        reply = self.provider.request(self.system, messages or self.messages, tools.schemas(), self.cfg, on_text)
         think(now=True)
         took = time.monotonic() - started
         self.secs["model"] += took
