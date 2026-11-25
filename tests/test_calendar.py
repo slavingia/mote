@@ -326,7 +326,8 @@ class StartingBody(unittest.TestCase):
         prompt = home.system_prompt("/tmp")
         self.assertIn(f"{home.SRC}/mote/HARNESS.md says how you work, if you need to know.", prompt)
         self.assertNotIn("read the first", prompt)  # nothing makes the agent read the file: it is there when a task turns on it
-        self.assertEqual(prompt, home.read("SOUL.md") + "\n\n" + "\n".join(prompt.splitlines()[-2:]) + "\n")  # the soul and two lines
+        self.assertEqual(prompt, home.read("SOUL.md") + "\n\n" + "\n".join(prompt.splitlines()[-3:]) + "\n")  # the soul and three lines
+        self.assertIn("ask for only what you need", prompt)  # put back after #104: the prompt without the harness text cost twice the tokens
         for subject in ("calendar/", "mote recall", "- bash `{cmd, timeout}`", "- read `{path, offset, limit}`",
                         "- edit `{path, old, new}`", "- mcp `{server, tool, args}`", "deletes, overwrites, sends or spends"):
             self.assertIn(subject, first)  # the first part says what there is and how the tools are used
@@ -345,7 +346,7 @@ class StartingBody(unittest.TestCase):
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              env={**os.environ, "MOTE_HOME": fresh}).stdout
         self.assertEqual(Path(fresh, "BODY.md").read_text(), "# The user and their setup\n(nothing yet)\n")
-        self.assertLess(int(out), 420)  # what every request carries beside the soul: it was 2,700 characters, and 5,700 before
+        self.assertLess(int(out), 620)  # what every request carries beside the soul: it was 2,700 characters, and 5,700 before
 
 
 class Models(unittest.TestCase):

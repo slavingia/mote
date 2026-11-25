@@ -121,11 +121,14 @@ def read(name, cap=None):
 def system_prompt(cwd):
     """The soul, and where the agent is. Built once per session and then frozen, so the prompt cache holds. Nothing
     else is here, and nothing tells the agent to read more: it knows what it is in a line, as a person does, and
-    HARNESS.md is its anatomy, to read when a task turns on it. A session grows from this to what its task needs."""
+    HARNESS.md is its anatomy, to read when a task turns on it. The last line is a rule that every step may
+    pay for when it is missing: on twelve real tasks the prompt without the harness text cost twice the tokens (#104),
+    and this is the first thing put back. Whether it was the cause is for the next benchmark to say."""
     return f"""{read("SOUL.md")}
 
 You are a mote. Home {HOME}: BODY.md is your memory, skills/ what you know, problems/ what is not finished. cwd {cwd} · {date.today().isoformat()}.
 {SRC}/mote/HARNESS.md says how you work, if you need to know.
+Every result of a tool is sent again with each later step, so ask for only what you need: grep, head or jq in place of a whole file, one command in place of three, calls that do not depend on each other in the same step.
 """
 
 

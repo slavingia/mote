@@ -282,6 +282,10 @@ A search or a procedure that it does the same way twice becomes a script, a file
 it belongs to. A script gives the same answer every time and costs no thought. Scripts are not a folder of their own:
 a script sits beside the text that says when to run it.
 
+`skills/` is a tree, not a list: a skill is any folder holding a `SKILL.md`, at any depth, so
+`skills/gumroad/payouts/SKILL.md` is the skill `gumroad/payouts`, and its own parts and scripts sit beside it as
+files. `grep -r` and `mote recall` search all of it.
+
 ## For a client
 
 `mote --json` is one chat for a program instead of a person. It reads JSON lines on stdin and
