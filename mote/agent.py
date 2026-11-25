@@ -188,6 +188,7 @@ class Agent:
         """Run one user message, with its pictures (image blocks), to completion. Returns the usage of this turn."""
         spent, self.calls, self.answer = Counter(), 0, ""
         label = " ".join(text.split())[:72] or "session"  # what the commit of this turn is called
+        covering = home.book_line(text)  # from the ask itself, before the harness adds its own notes
         if (today := date.today().isoformat()) != self.day:  # the prompt is frozen, with the date of the first day
             self.day, text = today, f"(The date is now {today}.)\n\n{text}"
         self.ctx.session, stop, was = str(self.path), "error", state.read(self.path)
@@ -196,9 +197,9 @@ class Agent:
             said = json.dumps(client)  # never a part of it: half a JSON value is worse than none
             said = said if len(said) <= 2000 else f"{len(said)} characters of JSON, too long to put here: `mote state` prints it"
             text = f"(The client app, not the user, set `client` in the state: {said})\n\n{text}"
-        text = home.with_books(text)  # the books that may cover it are named here, not listed or grepped
         self._state(("seen",), state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, seen=client,
                     model=self.cfg["model"], tool_calls=None, thought=None, messages=None)
+        text = f"{text}{covering}"
         self._add({"role": "user", "content": [*images, *([{"type": "text", "text": text}] if text else [])] if images else text})
         try:
             while True:

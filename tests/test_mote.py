@@ -204,6 +204,31 @@ class Recall(unittest.TestCase):
         self.assertIn(f"(3 older ones not listed; `ls {d}`)", prompt)
         self.assertTrue(recall("blocked by a balrog").startswith("## problems/balrog.md:"))
 
+    def test_a_book_can_nest_and_a_symlink_can_stand_in_for_one(self):
+        """skills/ is a filesystem, not a list: a book is any folder with a SKILL.md, at any depth, and a symlink can put
+        a book in the tree from anywhere else."""
+        deep = home.HOME / "skills" / "gumroad" / "payouts"
+        deep.mkdir(parents=True, exist_ok=True)
+        (deep / "SKILL.md").write_text("---\nname: payouts\ndescription: When a payout is held.\n---\n# Hold\nWhy.\n")
+        elsewhere = home.HOME / "elsewhere" / "taxes"
+        elsewhere.mkdir(parents=True, exist_ok=True)
+        (elsewhere / "SKILL.md").write_text("---\nname: taxes\ndescription: Quarterly filings.\n---\n# Filing\nHow.\n")
+        (home.HOME / "skills" / "taxes").symlink_to(elsewhere, target_is_directory=True)
+        self.addCleanup(lambda: [(home.HOME / "skills" / "taxes").unlink(),
+                                 (home.HOME / "skills" / "gumroad/payouts/SKILL.md").unlink()])
+        names = [name for name, _ in home.books()]
+        self.assertIn("gumroad/payouts", names)  # nested, and named by its path
+        self.assertIn("taxes", names)  # through a symlink
+        self.assertEqual(home.match("when is a payout held"), ["gumroad/payouts"])
+        self.assertEqual(home.match("quarterly filings"), ["taxes"])
+
+    def test_the_harness_book_is_linked_into_the_home(self):
+        home.link_harness()
+        link = home.HOME / "skills" / "harness"
+        self.assertTrue((link / "SKILL.md").exists())
+        self.assertIn("harness", [name for name, _ in home.books()])
+        self.assertFalse(home.link_harness())  # the second time, it is already there
+
     def test_the_harness_names_the_book_and_the_prompt_asks_for_no_search(self):
         """The prompt carries no list and no way to search for one: the harness names the books that may cover the ask,
         so a session never lists the shelf or greps it."""

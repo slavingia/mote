@@ -56,14 +56,34 @@ def init():
         (HOME / d).mkdir(parents=True, exist_ok=True)
     defaults = {
         "SOUL.md": SOUL,
-        "BODY.md": (Path(__file__).parent / "BODY.md").read_text(),  # empty: what every mote knows about itself is in HARNESS.md
+        "BODY.md": (Path(__file__).parent / "BODY.md").read_text(),  # empty: what every mote knows about itself is in the book `harness`
         "config.json": json.dumps(DEFAULTS, indent=2) + "\n",
         "mcp.json": json.dumps({"mcpServers": {}}, indent=2) + "\n",
     }
     for name, text in defaults.items():
         if not (HOME / name).exists():
             (HOME / name).write_text(text)
+    link_harness()
     return True
+
+
+BUILT_IN = Path(__file__).parent / "skills"  # the books that ship with mote: one, about mote itself
+
+
+def link_harness():
+    """Put mote's own book in the home as a symlink to the copy the source ships, so it updates with the code and the home
+    is still one tree of books. A real folder the user put there is left alone. Returns whether it made the link."""
+    link, source = HOME / "skills" / "harness", BUILT_IN / "harness"
+    if link.exists() or link.is_symlink() or not source.is_dir():
+        return False
+    try:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(source, target_is_directory=True)
+        return True
+    except OSError:  # a home on a filesystem without symlinks still gets the book, as a copy
+        import shutil
+        shutil.copytree(source, link, dirs_exist_ok=True)
+        return True
 
 
 def tracked():
@@ -128,17 +148,31 @@ def words(text):
     return {w for w in re.findall(r"\w+", text.lower()) if len(w) > 2 and w not in STOP}
 
 
+def book_folders(root=None):
+    """Every folder under skills/ holding a SKILL.md, at any depth: that folder is a book, the folders below it are parts
+    of it or books of their own, and a symlink is followed, so a book can point at another home or at the source tree."""
+    root, seen = Path(root or HOME / "skills"), set()
+    for base, folders, files in os.walk(root, followlinks=True):
+        real = os.path.realpath(base)
+        if real in seen:  # a symlink that leads back to a folder already walked
+            folders[:] = []
+            continue
+        seen.add(real)
+        if "SKILL.md" in files:
+            yield Path(base)
+
+
 def books():
-    """[(folder name, the one-line description)] for every book in skills/, from its frontmatter."""
-    out = []
-    for path in sorted((HOME / "skills").glob("*/SKILL.md")):
+    """[(book, one-line description)] for every book, named by its path under skills/, from its frontmatter."""
+    out, root = [], HOME / "skills"
+    for folder in book_folders(root):
         try:
-            head = path.read_text(errors="replace")[:2000]
+            head = (folder / "SKILL.md").read_text(errors="replace")[:2000]
         except OSError:
             continue
         found = re.search(r"^description:\s*(.+)$", head, re.M)
-        out.append((path.parent.name, (found.group(1).strip().strip("\"'") if found else "")[:140]))
-    return out
+        out.append((folder.relative_to(root).as_posix(), (found.group(1).strip().strip("\"'") if found else "")[:140]))
+    return sorted(out)
 
 
 def match(text, k=3):
@@ -155,18 +189,25 @@ def match(text, k=3):
     weight = {w: log(1 + len(shelf) / (1 + in_name[w] + in_description[w] / 3)) for w in telling}
     scored = []
     for name, description in shelf:
-        hit = 3 * sum(weight[w] for w in telling & words(name)) + sum(weight[w] for w in telling & words(description))
+        hit = 3 * sum(weight[w] for w in telling & words(name.replace("/", " "))) + sum(
+            weight[w] for w in telling & words(description))
         if hit:
             scored.append((hit, name))
     scored.sort(key=lambda s: (-s[0], s[1]))
     return [name for _, name in scored[:k]]
 
 
+def book_line(text):
+    """The line naming the books that may cover this message, or nothing when none do. It is read from the ask alone: the
+    notes the harness adds about a date or a client are not what the person asked about and would draw false names."""
+    names = match(text) if text else []
+    return f"\n\n(books that may cover this: {', '.join(names)})" if names else ""
+
+
 def with_books(text):
     """The message as the model sees it, plus the books that may cover it. Named by the harness because a session that
     had to find them would list the shelf or grep it, which is the index this prompt stopped carrying by another road."""
-    names = match(text) if text else []
-    return f"{text}\n\n(books that may cover this: {', '.join(names)})" if names else text
+    return text + book_line(text)
 
 
 def problems():
@@ -198,13 +239,13 @@ def memory(shown):
 
 def system_prompt(cfg, cwd, servers):
     """Built once per session and then frozen, so the prompt cache holds."""
-    books = len(list((HOME / "skills").glob("*/SKILL.md")))
+    books = sum(1 for _ in book_folders())
     return f"""{read("SOUL.md")}
 
 # Harness
 You run in mote, a small single-agent harness. Its tools are bash, read and edit, and mcp when a connector exists.
 
-{HOME} is your home.{" It is a git repo and the harness commits every change you make there, so the user can review and undo anything." if tracked() else ""} Changing its files, with the edit tool, is how you get better over time. One line for each; before the first use of one in a session, read its part of {SRC}/mote/HARNESS.md (grep for the heading):
+{HOME} is your home.{" It is a git repo and the harness commits every change you make there, so the user can review and undo anything." if tracked() else ""} Changing its files, with the edit tool, is how you get better over time. One line for each; the book `harness` has a part on each, to read before the first use of one in a session:
 - BODY.md: your memory, which you write yourself: durable facts about the user and their setup. Its first {cfg["body_in_prompt"]} chars are shown below.
 - skills/<name>/SKILL.md: a book on one subject, as thick as the subject is: 100,000 to 500,000 characters (a page is 1,000) is right, and 500,000 is the most. What you learn goes into the book of its subject, under a heading. Start a new book only for a new subject, never many thin ones.
 - problems/<name>.md: work that is not finished. Write one when a turn ends with part of the ask not done, and name it in your answer.

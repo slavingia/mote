@@ -314,20 +314,23 @@ class StartingBody(unittest.TestCase):
         source = Path(home.__file__).parent
         self.assertLess(sum(len(p.read_text().splitlines()) for p in source.rglob("*.py")), 2700)
 
-    def test_the_harness_file_names_every_command_and_the_prompt_points_at_it(self):
+    def test_the_harness_book_names_every_command_and_the_prompt_points_at_it(self):
         import re
         from mote import cli
-        harness = (Path(home.__file__).parent / "HARNESS.md").read_text()
+        book = Path(home.__file__).parent / "skills" / "harness"
+        harness = "\n".join(p.read_text() for p in sorted(book.rglob("*.md")))
         commands = set(re.findall(r"^mote ([a-z]+)", cli.__doc__, re.M))
         self.assertGreater(len(commands), 10)
         self.assertEqual([c for c in sorted(commands) if f"`mote {c}" not in harness], [])
         self.assertIn("`mote --json`", harness)
+        index = (book / "SKILL.md").read_text()
+        for part in ("memory.md", "books.md", "finding.md", "problems.md", "calendar.md", "state.md", "secrets.md",
+                     "senses.md", "commands.md", "soul.md"):
+            self.assertIn(f"]({part})", index)  # the index names every part, and each part is a file beside it
         prompt = home.system_prompt(home.config(), "/tmp", [])
-        self.assertIn(f"{home.SRC}/mote/HARNESS.md", prompt)
+        self.assertIn("the book `harness`", prompt)
         for subject in ("BODY.md", "skills/", "problems/", "calendar/", "mote state plan", "Secrets", "SOUL.md", "sessions/"):
             self.assertIn(subject, prompt)  # one line for each, so the agent knows it is there
-        for heading in ("## BODY.md", "## Skills", "## Problems", "## Calendar", "## Plan, display and state", "## Secrets"):
-            self.assertIn(heading, harness)  # and a part to read for each
 
     def test_a_new_home_starts_with_an_empty_memory(self):
         fresh = os.path.join(tempfile.mkdtemp(), "home")
