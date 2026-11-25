@@ -322,20 +322,27 @@ class StartingBody(unittest.TestCase):
         self.assertGreater(len(commands), 10)
         self.assertEqual([c for c in sorted(commands) if f"`mote {c}" not in harness], [])
         self.assertIn("`mote --json`", harness)
-        prompt = home.system_prompt(home.config(), "/tmp", [])
-        self.assertIn(f"{home.SRC}/mote/HARNESS.md", prompt)
-        for subject in ("BODY.md", "skills/", "problems/", "calendar/", "mote state plan", "Secrets", "SOUL.md", "sessions/"):
-            self.assertIn(subject, prompt)  # one line for each, so the agent knows it is there
+        first = harness.split("\n## ")[0]
+        prompt = home.system_prompt("/tmp")
+        self.assertIn(f"read the first {first.count(chr(10))} lines of {home.SRC}/mote/HARNESS.md", prompt)
+        self.assertEqual(prompt, home.read("SOUL.md") + "\n\n" + "\n".join(prompt.splitlines()[-2:]) + "\n")  # the soul and two lines
+        for subject in ("BODY.md", "skills/", "problems/", "calendar/", "mote recall", "- bash `{cmd, timeout}`", "- read `{path, offset, limit}`",
+                        "- edit `{path, old, new}`", "- mcp `{server, tool, args}`", "deletes, overwrites, sends or spends"):
+            self.assertIn(subject, first)  # the first part says what there is and how the tools are used
+            self.assertNotIn(subject, prompt)
+        self.assertLess(len(first), 2400)
+        from mote import tools
+        self.assertLess(len(json.dumps(tools.SCHEMAS)), 820)  # the names of the tools and of what they take, and no more
         for heading in ("## BODY.md", "## Skills", "## Problems", "## Calendar", "## Plan, display and state", "## Secrets"):
             self.assertIn(heading, harness)  # and a part to read for each
 
     def test_a_new_home_starts_with_an_empty_memory(self):
         fresh = os.path.join(tempfile.mkdtemp(), "home")
-        code = "from mote import home; home.init(); print(len(home.system_prompt(home.config(), '/tmp', [])))"
+        code = "from mote import home; home.init(); print(len(home.system_prompt('/tmp')) - len(home.read('SOUL.md')))"
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              env={**os.environ, "MOTE_HOME": fresh}).stdout
         self.assertEqual(Path(fresh, "BODY.md").read_text(), "# The user and their setup\n(nothing yet)\n")
-        self.assertLess(int(out), 2800)  # the fixed part of every request: it was 5,700 characters with the text in the prompt
+        self.assertLess(int(out), 420)  # what every request carries beside the soul: it was 2,700 characters, and 5,700 before
 
 
 class Models(unittest.TestCase):
@@ -626,7 +633,6 @@ class State(unittest.TestCase):
         self.assertIn("1 sampled: 2 requests, 343 tokens sent", out)  # 100 + 40 + 3, then 200
         rows = {line.split("  ")[-1].lstrip("# "): line.split() for line in out.splitlines()[3:]}
         self.assertEqual(rows["tools"][2], "2.0")  # the tools and the prompt went with both requests
-        self.assertEqual(rows["prompt/Skills"][2], "2.0")
         self.assertEqual(rows["user/text"][2], "2.0")
         self.assertEqual(rows["call/bash/mote recall"][2], "1.0")  # the call and its result only with the second
         self.assertEqual(rows["result/bash/mote recall"][2], "1.0")

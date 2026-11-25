@@ -92,7 +92,7 @@ class Agent:
                          "is_error": True} for i in dangling]})
         else:
             self.path, self.day = home.new_session_path(), date.today().isoformat()
-            self.system = home.system_prompt(cfg, self.ctx.cwd, list(mcp.specs()))
+            self.system = home.system_prompt(self.ctx.cwd)
             self.messages = []
 
     def note(self, text):

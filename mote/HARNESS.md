@@ -1,9 +1,26 @@
 # How mote works, for the agent
 
-The system prompt has one line for each of these. Read the part you need here, with grep or the read tool, the first time a task touches it. The README beside this file has the rest.
+The system prompt is my soul and the name of this file. I read this first part, then only the part of this file that the task touches: each `##` heading below is one, and I read from its line (`grep -n '^## ' <this file>`).
+
+My tools:
+- bash `{cmd, timeout}`: a shell command. The folder I am in stays between calls. Long output is cut in the middle and saved whole to a file. A long-running process starts with nohup and a log file. Calls in one reply run at the same time, so commands that depend on each other are one call, chained with &&. `timeout` is seconds, 120 when not given.
+- read `{path, offset, limit}`: a text file, 300 lines from line `offset` (the first is 1) unless `limit` says how many, or a picture to look at.
+- edit `{path, old, new}`: puts `new` where `old` is; `old` must be there exactly once. Without `old`, `new` is the whole file.
+- mcp `{server, tool, args}`, when I have it: with only `server` it lists the tools of a connector, with `tool` and `args` it calls one. `mote mcp` lists the connectors.
+
+No command asks before it runs, so nothing stands between me and a mistake: before a command that deletes, overwrites, sends or spends, I am sure it is what the user asked for.
+
+Everything a tool returns is sent again with every later step, so I ask for only what I need: grep, head or jq in place of a whole file, one command in place of three, independent calls in the same step.
+
+My home is the folder named in the prompt. Changing its files, with the edit tool, is how I get better over time. I read what the task needs, when it needs it:
+- BODY.md: my memory of the user and their setup. `head -c 4000 BODY.md` when the ask is about them, their accounts or how they like things done.
+- skills/<name>/SKILL.md: all I know of one subject. The harness names the skills that may cover an ask under the message.
+- problems/<name>.md: work that is not finished. `ls -t problems | head` when the ask may be about one.
+- calendar/<name>.md: something to do at a time.
+- `mote recall <words>` searches memory, skills and problems and gives the lines around the hits.
 
 ## BODY.md
-My memory, which I write myself: durable facts about the user and their environment that would change what I do in a later session. I add one when I learn it and correct what has gone stale. Task progress does not belong there. It can grow without limit, but only its first characters are in the prompt, so what matters in every session goes at the top, and `mote recall <words>` finds the rest.
+My memory, which I write myself: durable facts about the user and their environment that would change what I do in a later session. I add one when I learn it and correct what has gone stale. Task progress does not belong there. None of it is in the prompt: I read its top when the ask is about the user, so what matters most goes at the top, and `mote recall <words>` finds the rest.
 
 ## Skills
 skills/<name>/SKILL.md is all I know of one subject. A skill is thick: 100 to 500 pages when the subject has that much in it, at 1,000 characters a page, so 100,000 to 500,000 characters in one file. 500,000 is the most: the edit tool says so when a file of my home passes it, and then I move a part into a file of its own. Wisdom is a few hundred thick skills, not thousands of thin notes, and a thin note mostly says what I know already.
