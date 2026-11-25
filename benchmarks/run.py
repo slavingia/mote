@@ -145,20 +145,43 @@ def hermes_usage(session_id):
     # The answer is the last thing the agent said with no tool call, not the console output.
     final = db.execute("select content from messages where session_id=? and role='assistant' and content != '' "
                        "and tool_calls is null order by id desc limit 1", (session_id,)).fetchone()
+    try:  # what Hermes sends with every request beside the conversation. The tool schemas are not in its store.
+        fixed = db.execute("select system_prompt from sessions where id=?", (session_id,)).fetchone()
+        overhead = len(fixed[0] or "") // 4 * (calls or 0) if fixed else None
+    except sqlite3.Error:  # a store with no such column: the report then shows no overhead for Hermes
+        overhead = None
     return ({"requests": calls or 0, "in": inp or 0, "read": read or 0, "write": write or 0, "out": out or 0,
-             "tool_calls": tools or 0, "sessions": len(ids)}, final[0] if final else "")
+             "tool_calls": tools or 0, "sessions": len(ids), "overhead": overhead}, final[0] if final else "")
 
 
 def mote_usage(before):
     """Usage from the session files this run made. The reflection turn is counted, and also shown on its own."""
     new = [p for p in (MOTE_HOME / "sessions").glob("*.usage") if p.name not in before]
     u = {"requests": 0, "in": 0, "read": 0, "write": 0, "out": 0, "tool_calls": 0, "sessions": len(new),
-         "model_seconds": 0, "reflection": {"requests": 0, "in": 0, "read": 0, "write": 0, "out": 0}}
+         "model_seconds": 0, "overhead": 0, "reflection": {"requests": 0, "in": 0, "read": 0, "write": 0, "out": 0}}
     final = ""
+    sys.path.insert(0, str(SRC))
+    from mote.tools import SCHEMAS
+    try:
+        servers = json.loads((MOTE_HOME / "mcp.json").read_text()).get("mcpServers")
+    except (OSError, ValueError):
+        servers = None
+    schemas = len(json.dumps(SCHEMAS if servers else SCHEMAS[:-1]))  # mcp is sent only when a server is named
     for p in new:
         replies, reflecting = [], False
-        for line in p.with_suffix(".jsonl").read_text().splitlines()[1:]:
+        lines = p.with_suffix(".jsonl").read_text().splitlines()
+        # Overhead, in tokens of 4 characters: the system prompt and the tool schemas, once for each request, and what
+        # the agent read of its own home (memory, skills, the harness file). The request and the job are not in it.
+        fixed, loaded = (len(json.loads(lines[0]).get("system", "")) + schemas) // 4, {}
+        u["overhead"] += fixed * len(p.read_text().splitlines())
+        for line in lines[1:]:
             m = json.loads(line)
+            for b in m["content"] if isinstance(m.get("content"), list) else []:
+                path = str((b.get("input") or {}).get("path", ""))
+                if b.get("type") == "tool_use" and b["name"] == "read" and (str(MOTE_HOME) in path or "HARNESS.md" in path):
+                    loaded[b["id"]] = True
+                if b.get("type") == "tool_result" and loaded.get(b.get("tool_use_id")):
+                    u["overhead"] += len(str(b.get("content"))) // 4
             if m.get("role") == "user" and isinstance(m["content"], str):
                 reflecting = REFLECTION in m["content"]
             if m.get("role") == "assistant":
@@ -219,7 +242,7 @@ def run(name, task, agent, n, files):
         diff = sh("git", "diff", sha, "--", ".", ":(exclude)**/node_modules", ":(exclude)*.lock",
                   ":(exclude)*.png", cwd=work).stdout
         commits = sh("git", "log", "--oneline", f"{sha}..HEAD", cwd=work).stdout
-    res = dict(task=name, agent=agent, run=n, ask=task["ask"], effort=effort or "default", model=model or "default",
+    res = dict(task=name, agent=agent, run=n, ask=task["ask"], asked=len(task["ask"]) // 4, effort=effort or "default", model=model or "default",
                reference=reference(task, work, sha), seconds=round(seconds), exit=code,
                usage=usage, answer=answer, base=sha, commits=commits, stat=stat)
     stem = B / "results" / f"{name}-{agent}-{n}"
