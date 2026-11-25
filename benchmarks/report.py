@@ -11,7 +11,8 @@ from pathlib import Path
 
 B = Path(__file__).resolve().parent
 # $ per million tokens: input, output, cache read. Cache writes cost 1.25x input. mote itself counts tokens only.
-PRICES = {"claude-opus-5-5": (4, 20, 0.2), "claude-sonnet-5-5": (2, 10, 0.1), "claude-fable-5-2": (8, 40, 0.2)}
+PRICES = {"claude-haiku-5-5": (0.1, 0.5, 0.01), "claude-sonnet-5-5": (2, 10, 0.1), "claude-opus-5-5": (4, 20, 0.2),
+          "claude-fable-5-2": (8, 40, 0.2)}
 
 CFG = json.loads((B / "mote-home" / "config.json").read_text()) if (B / "mote-home").exists() else {}
 MODEL = CFG.get("model", "")

@@ -120,7 +120,7 @@ def prepare(name, task, agent, n, files):
     sh("git", "remote", "remove", "origin", cwd=work)
     for found in (src.glob("node_modules"), src.glob("*/node_modules")):
         for d in found:  # a copy-on-write clone of the installed dependencies, the same for both agents
-            sh("cp", "-Rc", str(d), str(work / d.relative_to(src)))
+            sh("cp", *(["-Rc"] if sys.platform == "darwin" else ["-R"]), str(d), str(work / d.relative_to(src)))
     return work, sha
 
 
@@ -201,7 +201,8 @@ def run(name, task, agent, n, files):
     before = {p.name for p in (MOTE_HOME / "sessions").glob("*.usage")}
     start = time.time()
     try:
-        r = subprocess.run(["sandbox-exec", "-p", profile, *cmd], cwd=work, env=ENV, stdin=subprocess.DEVNULL,
+        guard = ["sandbox-exec", "-p", profile] if shutil.which("sandbox-exec") else []  # a Mac has the seatbelt; CI does not
+        r = subprocess.run([*guard, *cmd], cwd=work, env=ENV, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=TIMEOUT)
         stdout, stderr, code = r.stdout, r.stderr, r.returncode
     except subprocess.TimeoutExpired as e:
@@ -250,8 +251,18 @@ def main():
         path = MOTE_HOME / "config.json"
         model = {"model": os.environ["MODEL"]} if os.environ.get("MODEL") else {}  # -m takes only a name the config knows
         path.write_text(json.dumps({**json.loads(path.read_text()), "provider": os.environ["PROVIDER"], **model}, indent=2) + "\n")
+    arms = [x.split("=", 1) for x in os.environ.get("ARMS", "").split(",") if "=" in x]  # ARMS=haiku=... ,fable=...
     for name in a.tasks or module.TASKS:
         for n in range(1, a.runs + 1):  # the two agents work at the same time; runs and tasks go one after another
+            if arms:  # one arm after another: each is this harness on another model, and the file name says which
+                for label, model in arms:  # -m only takes a name the config knows, so the config moves with the arm
+                    os.environ["LABEL"], os.environ["MODEL"] = label.strip(), model.strip()
+                    if os.environ.get("PROVIDER"):
+                        path = MOTE_HOME / "config.json"
+                        path.write_text(json.dumps({**json.loads(path.read_text()), "provider": os.environ["PROVIDER"],
+                                                    "model": model.strip()}, indent=2) + "\n")
+                    run(name, module.TASKS[name], "mote", n, getattr(module, "FIXTURE", {}))
+                continue
             threads = [threading.Thread(target=run, args=(name, module.TASKS[name], agent, n, getattr(module, "FIXTURE", {})))
                        for agent in os.environ.get("AGENTS", "hermes mote").split()]
             for t in threads:
