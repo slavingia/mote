@@ -24,6 +24,7 @@ DEFAULTS = {
     "max_tokens": 32000,
     "compact_at": 100000,  # input tokens at which mote asks the model for a summary of the older context
     "keep_recent": 20000,  # tokens of recent conversation kept word for word (estimated as chars/4)
+    "skill_index": "full",  # the skills in the prompt: "full" (one line each), "top" (the 60 with the most to say), "pointer" (none)
     "body_in_prompt": 4000,  # chars of BODY.md carried in every request; the rest is recalled by search
     "output_cap": 8000,  # max chars of one tool result
     "parallel": True,  # run the tool calls of one reply at the same time; false runs them in the order written
@@ -159,9 +160,12 @@ def memory(shown):
 
 def system_prompt(cfg, cwd, servers):
     """Built once per session and then frozen, so the prompt cache holds."""
-    lines = [f"- {n}: {d}" for n, d in skills()]
-    if hidden := len(skills(listed=False)):
-        lines.append(f"({hidden} more not listed; `mote recall <words>` finds them)")
+    listed, index = skills(), cfg.get("skill_index", "full")
+    shown = [] if index == "pointer" else sorted(listed, key=lambda s: -len(s[1]))[:60] if index == "top" else listed
+    lines = [f"- {n}: {d}" for n, d in sorted(shown)]
+    if hidden := len(listed) - len(shown) + len(skills(listed=False)):  # a list of names costs more than a search: say so
+        lines.append(f"({hidden} more in {HOME}/skills, not listed. `mote recall <words>` finds the one for a task; "
+                     f"do not `ls` them. Then read the opening of its SKILL.md.)")
     skill_lines = "\n".join(lines) or "(none yet)"
     return f"""{read("SOUL.md")}
 

@@ -566,6 +566,7 @@ no protocol.
 `~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `key`, `models`, `request`, `vertex_project`,
 `vertex_region`, `model`, `effort`, `max_tokens`, `compact_at`, `keep_recent`, `body_in_prompt`, `output_cap`,
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time),
+`skill_index` (`full` lists every skill in the prompt, `top` the 60 with the longest description, `pointer` none: the agent finds one with `mote recall`),
 `whisper` (the command of whisper.cpp, for `mote listen`),
 `to` (the URL that gets what a calendar event said).
 

@@ -211,6 +211,26 @@ class Recall(unittest.TestCase):
         self.addCleanup(lambda: ((d / "SKILL.md").unlink(), d.rmdir()))
         self.assertIn("- long: " + "a" * 139 + "b\n", home.system_prompt(CFG, "/tmp", []))
 
+    def test_the_skill_list_can_be_a_pointer_or_only_the_top(self):
+        made = []
+        for i in range(70):
+            d = home.HOME / f"skills/many{i:02d}"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "SKILL.md").write_text(f"---\nname: many{i:02d}\ndescription: {'word ' * (i + 1)}\n---\n")
+            made.append(d)
+        self.addCleanup(lambda: [((d / "SKILL.md").unlink(), d.rmdir()) for d in made])
+        count = lambda cfg: home.system_prompt(cfg, "/tmp", []).count("\n- many")
+        self.assertEqual(count(CFG), 70)
+        pointer = home.system_prompt({**CFG, "skill_index": "pointer"}, "/tmp", [])
+        self.assertEqual(pointer.count("\n- many"), 0)
+        self.assertIn("more in", pointer)
+        self.assertIn("`mote recall <words>` finds the one for a task; do not `ls` them", pointer)
+        top = home.system_prompt({**CFG, "skill_index": "top"}, "/tmp", [])
+        self.assertIn("- many69:", top)       # the longest descriptions stay
+        self.assertNotIn("- many00:", top)    # the shortest go behind the pointer
+        self.assertLess(len(pointer), len(top))
+        self.assertLess(len(top), len(home.system_prompt(CFG, "/tmp", [])))
+
     def test_unlisted_skill_stays_out_of_the_prompt_but_is_recalled(self):
         from mote.recall import recall
         for name, flag in (("bree", ""), ("moria", "listed: False\n")):
@@ -220,7 +240,7 @@ class Recall(unittest.TestCase):
         prompt = home.system_prompt(CFG, "/tmp", [])
         self.assertIn("- bree: bree lore.", prompt)
         self.assertNotIn("moria", prompt)
-        self.assertIn("(1 more not listed; `mote recall <words>` finds them)", prompt)
+        self.assertIn("(1 more in ", prompt)
         self.assertIn("skills/moria/SKILL.md", recall("moria gates"))
         for name in ("bree", "moria"):
             (home.HOME / "skills" / name / "SKILL.md").unlink()
