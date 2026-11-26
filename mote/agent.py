@@ -43,12 +43,20 @@ def is_prompt(m):
                                         and any(b.get("type") == "tool_result" for b in m["content"]))
 
 
+def thought(m):
+    """A reply of the model with a thinking block. The server checks the block's signature against everything before
+    it, so the block is refused once a summary stands there: "The block is bound to a different conversation"."""
+    return m["role"] == "assistant" and isinstance(m["content"], list) and any(
+        b.get("type") in ("thinking", "redacted_thinking") for b in m["content"])
+
+
 def tail(messages, budget, start=0):
-    """How many of the last messages to keep word for word: within budget tokens (chars/4), from a clean cut."""
+    """How many of the last messages to keep word for word: within budget tokens (chars/4), from a clean cut. The cut
+    keeps no thought: a kept one made every later request of the session fail."""
     keep, size = 0, 0
     for i in range(len(messages) - 1, start - 1, -1):
         size += len(json.dumps(messages[i]["content"])) // 4
-        if size > budget:
+        if size > budget or thought(messages[i]):
             break
         if is_prompt(messages[i]):
             keep = len(messages) - i
