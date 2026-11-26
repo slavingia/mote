@@ -357,6 +357,25 @@ class Replay(unittest.TestCase):
         self.assertEqual(len(after), 6)
         self.assert_pairs_intact(after)
 
+    def test_compaction_never_keeps_a_thought(self):
+        # Bedrock refused a kept thinking block after a summary, and with it every later request of the session.
+        thought = {"type": "thinking", "thinking": "check first", "signature": "sig"}
+        script = [reply(thought, call("bash", {"cmd": "true"})),
+                  reply(thought, call("bash", {"cmd": "true"}), usage=(1000, 5, 0, 0)),
+                  reply(text("SUMMARY")), reply(thought, text("done"))]
+        a = self.agent([reply(thought, text("hi"))], cfg={**self.OWN, "keep_recent": 500})
+        self.turn(a, "old " + self.BIG)
+        self.fake.script = script
+        self.turn(a, "go")
+        self.assertEqual(self.fake.requests[4]["messages"],
+                         [{"role": "user", "content": SUMMARY.format(path=a.path) + "SUMMARY"}])
+        a.context = 1000  # at the start of a turn, the new prompt is kept and the thought before it is not
+        self.fake.script = [reply(text("SUMMARY-2")), reply(text("next"))]
+        self.turn(a, "again")
+        self.assertEqual(self.fake.requests[-1]["messages"],
+                         [{"role": "user", "content": SUMMARY.format(path=a.path) + "SUMMARY-2"},
+                          {"role": "user", "content": "again"}])
+
     def test_a_summary_reply_that_calls_a_tool_is_not_run(self):
         a = self.agent([reply(text("one"), usage=(1000, 5, 0, 0))], cfg=self.OWN)
         self.turn(a, "first")
