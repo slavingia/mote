@@ -1,0 +1,62 @@
+name: CI
+
+# The two checks that keep the harness ownable: it stays under 2,700 lines, and its tests pass.
+# The budget is the one that matters over time — a harness nobody can read is a harness nobody owns.
+#
+#   python3 scripts/loc.py     # the table, the total, the headroom; exits 1 over budget
+#
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  budget:
+    name: Budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: mote stays under 2,700 lines
+        id: budget
+        run: |
+          set -o pipefail
+          python3 scripts/loc.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Every test file
+        id: tests
+        run: |
+          failed=""
+          for f in tests/test_*.py; do
+            echo "::group::$f"
+            if python3 "$f"; then
+              echo "ok: $f"
+            else
+              echo "::error file=$f::failed"
+              failed="$failed $f"
+            fi
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::these test files failed:$failed"
+            exit 1
+          fi
+          echo "every test file passed"
