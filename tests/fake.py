@@ -35,6 +35,8 @@ class FakeProvider:
         if not self.script:
             raise AssertionError(f"the script ran out: request {len(self.requests)} has no reply")
         r = self.script.pop(0)
+        if isinstance(r, Exception):  # what the server answers instead of a reply
+            raise r
         for b in r.content:
             if b["type"] == "text":
                 on_text(b["text"])

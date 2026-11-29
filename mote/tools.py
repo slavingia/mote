@@ -42,7 +42,8 @@ SCHEMAS = [
 
 def schemas():
     """The tools of one request. `mcp` is sent only when a server is named in mcp.json: a schema is paid for in every
-    request, used or not. The first request after a server appears has it, at the price of one cache miss."""
+    request, used or not. The first request after a server appears has it, at the price of one cache miss and of the
+    thoughts before it: the server refuses them now, and the agent sends them no more."""
     return SCHEMAS if mcp.specs() else SCHEMAS[:-1]
 
 

@@ -43,11 +43,27 @@ def is_prompt(m):
                                         and any(b.get("type") == "tool_result" for b in m["content"]))
 
 
+THOUGHTS = ("thinking", "redacted_thinking")
+
+
 def thought(m):
     """A reply of the model with a thinking block. The server checks the block's signature against everything before
-    it, so the block is refused once a summary stands there: "The block is bound to a different conversation"."""
+    it, the tools too, so the block is refused once a summary stands there or the tools changed: "The block is bound
+    to a different conversation"."""
     return m["role"] == "assistant" and isinstance(m["content"], list) and any(
-        b.get("type") in ("thinking", "redacted_thinking") for b in m["content"])
+        b.get("type") in THOUGHTS for b in m["content"])
+
+
+def refused_thought(e, messages):
+    """The server refused a thinking block of the history, and with it every later request of the session."""
+    return e.status == 400 and "signature" in str(e) and any(map(thought, messages))
+
+
+def drop_thoughts(messages):
+    """The history without its thinking blocks, and without a reply that was only one."""
+    kept = [{**m, "content": [b for b in m["content"] if b.get("type") not in THOUGHTS]} if thought(m) else m
+            for m in messages]
+    return [m for m in kept if m["content"]]
 
 
 def tail(messages, budget, start=0):
@@ -64,12 +80,15 @@ def tail(messages, budget, start=0):
 
 
 def view(lines, path):
-    """The history the model sees, from a session file's lines: a marker swaps older messages for a summary."""
+    """The history the model sees, from a session file's lines: a marker swaps older messages for a summary, or drops
+    the thoughts the server refused."""
     messages, summary = [], None
     for line in lines:
         if "compacted" in line:
             summary = line["compacted"]
             messages = [summary_message(summary, path)] + (messages[-line["keep"]:] if line["keep"] else [])
+        elif "refused" in line:
+            messages = drop_thoughts(messages)
         else:
             messages.append(line)
     return messages, summary
@@ -148,7 +167,7 @@ class Agent:
     def _compact(self):
         """Ask for a summary on the cached conversation, then keep it and the recent tail. Returns the usage."""
         ask = SUMMARISE.format(update=UPDATE if self.summary else "")
-        reply = self._request(self.messages + [{"role": "user", "content": ask}], quiet=True)
+        reply = self._request([{"role": "user", "content": ask}], quiet=True)
         summary = "\n".join(b["text"] for b in reply.content if b["type"] == "text").strip()
         # A cut-off or refused reply is no summary, and the calls of a summary reply are never run.
         if reply.stop != "end" or not summary or any(b["type"] == "tool_use" for b in reply.content):
@@ -165,7 +184,8 @@ class Agent:
         self.note(f"  compacted {dropped} messages at {fmt(self.context)} context; kept {keep}")
         return reply.usage
 
-    def _request(self, messages=None, quiet=False):
+    def _request(self, more=(), quiet=False):
+        """One request: the history, and more messages after it that it does not keep."""
         wrote, thought = [], ["", "", 0]  # the thought so far, what the state has of it, and when it may be written next
 
         def think(now=False):  # a server that sends a thought word by word must not write the state for each word
@@ -186,7 +206,19 @@ class Agent:
                 wrote.append(True)
 
         started = time.monotonic()
-        reply = self.provider.request(self.system, messages or self.messages, tools.schemas(), self.cfg, on_text)
+        try:
+            reply = self.provider.request(self.system, self.messages + list(more), tools.schemas(), self.cfg, on_text)
+        except providers.StatusError as e:
+            if not refused_thought(e, self.messages):
+                raise
+            # The server binds a thought to all that came before it, the tools too: after a server was added to
+            # mcp.json, or with a newer mote, it refuses each earlier one, and the session could take no more turns.
+            # They leave what is sent, with any reply that was only a thought. The session file keeps them before a
+            # marker that says so, and a resumed session drops them there too, so the thoughts made since still fit.
+            self.note("  the server refused the earlier thoughts; sent again without them")
+            self.messages = drop_thoughts(self.messages)
+            self._write({"refused": str(e)})
+            reply = self.provider.request(self.system, self.messages + list(more), tools.schemas(), self.cfg, on_text)
         think(now=True)
         took = time.monotonic() - started
         self.secs["model"] += took
