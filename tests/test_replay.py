@@ -15,6 +15,7 @@ from mote import home, secrets  # noqa: E402
 from mote.agent import SUMMARY, UPDATE, Agent  # noqa: E402
 from fake import FakeProvider, call, reply, text  # noqa: E402
 from mote import tools  # noqa: E402
+from mote.providers import StatusError  # noqa: E402
 
 home.init()
 home.track()
@@ -375,6 +376,40 @@ class Replay(unittest.TestCase):
         self.assertEqual(self.fake.requests[-1]["messages"],
                          [{"role": "user", "content": SUMMARY.format(path=a.path) + "SUMMARY-2"},
                           {"role": "user", "content": "again"}])
+
+    def test_thoughts_the_server_refuses_are_sent_no_more(self):
+        # A Coconut chat added a server to mcp.json, which added `mcp` to the tools, and Bedrock refused every earlier
+        # thought, and with it every later request: the chat could not take another turn.
+        refused = StatusError(400, "Bedrock: messages.1.content.0: Invalid `signature` in `thinking` block. The block "
+                                   "is bound to a different conversation. The `tools` list differs from the one")
+        old, new = ({"type": "thinking", "thinking": word, "signature": "sig"} for word in ("old", "new"))
+        use = call("bash", {"cmd": "true"})
+        a = self.agent([reply(old, use), reply(old, stop="max_tokens")])
+        self.turn(a, "first")
+        result = self.fake.requests[1]["messages"][-1]
+        self.fake.script = [refused, reply(new, text("two"))]
+        self.turn(a, "second")
+        self.assertEqual(self.fake.requests[2]["messages"][1]["content"][0], old)  # the request the server refused
+        self.assertEqual(self.fake.requests[3]["messages"], [  # sent again without them; a reply that was only a thought leaves with it
+            {"role": "user", "content": "first"}, {"role": "assistant", "content": [use]}, result,
+            {"role": "user", "content": "second"}])
+        self.fake.script = [reply(text("three"))]
+        self.turn(a, "third")  # no second refusal: a thought made since is still sent, the old ones are not
+        self.assertEqual(self.fake.requests[4]["messages"], self.fake.requests[3]["messages"] + [
+            {"role": "assistant", "content": [new, text("two")]}, {"role": "user", "content": "third"}])
+        self.assertEqual(a.path.read_text().count('"signature"'), 3)  # the session file keeps every one
+        resumed = self.agent([reply(text("four"))], resume=a.path)
+        self.turn(resumed, "fourth")  # and a resumed session drops them at the marker: no refusal, the new one kept
+        self.assertEqual(self.fake.requests[0]["messages"], a.messages + [{"role": "user", "content": "fourth"}])
+        self.assertEqual(self.fake.requests[0]["messages"][4]["content"][0], new)
+
+    def test_a_refusal_with_no_thought_to_drop_is_an_error(self):
+        a = self.agent([reply(text("one"))])
+        self.turn(a, "first")
+        self.fake.script = [StatusError(400, "Invalid `signature` in `thinking` block")]
+        with self.assertRaises(StatusError), contextlib.redirect_stderr(io.StringIO()):
+            a.turn("second")
+        self.assertEqual(len(self.fake.requests), 2)
 
     def test_a_summary_reply_that_calls_a_tool_is_not_run(self):
         a = self.agent([reply(text("one"), usage=(1000, 5, 0, 0))], cfg=self.OWN)
