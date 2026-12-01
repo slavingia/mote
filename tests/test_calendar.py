@@ -873,7 +873,7 @@ class State(unittest.TestCase):
         self.assertEqual(self.fake.requests[0]["messages"][0]["content"],
                          '(The client app, not the user, set `client` in the state: {"tapped": "yes"})\n\ngo')
         self.assertEqual([e["message"] for e in events if e["type"] == "error"],
-                         ["expected a JSON line with type prompt, stop or state"] * 2)
+                         ["expected a JSON line with type prompt, message, stop or state"] * 2)
         self.assertEqual(events[1]["patch"]["client"], {"tapped": "yes"})  # the write comes back at once, before any turn
         printed = json.loads(self.fake.requests[1]["messages"][-1]["content"][0]["content"])
         self.assertEqual((printed["client"], printed["session"]), ({"tapped": "yes"}, agent.path.stem))  # its own, not the newest

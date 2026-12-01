@@ -109,6 +109,7 @@ class Agent:
         self.answer = ""  # the text of the last reply to a prompt
         self.shown, self.ids = {}, iter(())  # the state as last sent; ids of the calls to come
         self.telling = threading.Lock()
+        self.waiting, self.taking = [], False  # --json: messages for the running turn, and whether one runs
         if resume:
             # Reuse the stored prompt byte for byte: history is only ever appended to.
             lines = [json.loads(line) for line in resume.read_text().splitlines()]
@@ -150,6 +151,23 @@ class Agent:
             "kind": state.kind(name, args), "title": title, "status": "in_progress", "at": round(time.time(), 2)}})
         if not self.sink:  # a client has it in the state
             self.note(f"  {tools.summary(name, args)}")
+
+    def message(self, id, text):
+        """A message of the client for the running turn: the turn takes it after its next tool calls. With no turn
+        running it is left at once, and the client sends it again as a prompt."""
+        with self.telling:
+            if self.taking:
+                return self.waiting.append((id, text))
+            self.sink({"type": "left", "id": id})
+
+    def _inbox(self, kind):
+        """The messages that came for this turn, each said once to the client: `taken` now, or `left` at its end."""
+        with self.telling:
+            got, self.waiting = self.waiting, []
+            self.taking = kind == "taken"
+            for id, _ in got:
+                self.sink({"type": kind, "id": id})
+        return [{"type": "text", "text": f"(The user sent this while you worked.)\n\n{text}"} for _, text in got]
 
     def _add(self, message):
         self.messages.append(message)
@@ -251,6 +269,7 @@ class Agent:
                 text = f"(The client app, not the user, set `client` in the state: {said})\n\n{text}"
             self._state(("seen",), state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, seen=client,
                         model=self.cfg["model"], asked=round(time.time(), 2), tool_calls=None, thought=None, messages=None)
+            self.taking = True
         self._add({"role": "user", "content": [*images, *([{"type": "text", "text": text}] if text else [])] if images else text})
         try:
             while True:
@@ -278,7 +297,7 @@ class Agent:
                     self.answer = self.answer if aside else said
                     break
                 self.ids = iter([c["id"] for c in calls])
-                results, started = [], time.monotonic()
+                results, heard, started = [], [], time.monotonic()
                 try:
                     if reply.stop != "tool_use":  # cut off mid-call: the input can't be trusted
                         outs = [("Not run: the reply was cut off before this call was complete.", True)] * len(calls)
@@ -289,13 +308,15 @@ class Agent:
                                         "content": out, "is_error": err})
                         self._state(tool_calls={call["id"]: {"status": "failed" if err else "completed",
                                                              "ended": round(time.time(), 2)}})
+                    if not aside and reply.stop != "refusal":  # after the tool results, which must come first
+                        heard = self._inbox("taken")
                 finally:  # every call gets an answer, even on Ctrl-C, or the history is invalid
                     self.secs["tools"] += time.monotonic() - started  # batch() hands the results out as they are read
                     for call in calls[len(results):]:
                         results.append({"type": "tool_result", "tool_use_id": call["id"],
                                         "content": "Interrupted by the user.", "is_error": True})
                         self._state(tool_calls={call["id"]: {"status": "cancelled", "ended": round(time.time(), 2)}})
-                    self._add({"role": "user", "content": results})
+                    self._add({"role": "user", "content": results + heard})
                 if reply.stop == "refusal":
                     stop = "refusal"
                     break
@@ -310,6 +331,7 @@ class Agent:
             raise
         finally:
             if not aside:
+                self._inbox("left")  # before idle, so a client that stops reading there has it
                 self._state(state="idle", since=round(time.time(), 2), stop=stop, usage=dict(self.total), context=self.context)
                 changed = home.commit(label)
                 if changed:

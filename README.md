@@ -306,6 +306,7 @@ writes one event per line on stdout. Start one process per chat; `--session <id>
 ```
 in   {"type": "prompt", "text": "fix the failing test"}
 in   {"type": "prompt", "text": "what is wrong here?", "images": ["data:image/png;base64,..."]}
+in   {"type": "message", "id": "m1", "text": "is it raining?"}   for the turn that runs, which goes on
 in   {"type": "stop"}                      ends the turn that is running; the next prompt steers
 in   {"type": "state", "patch": {"client": {...}}}   what the client sets in the state (see "State")
 
@@ -313,7 +314,14 @@ out  {"type": "session", "id": "20261124-101500-a1b2", "model": "claude-opus-5-5
 out  {"type": "text", "text": "..."}       the reply, as it streams
 out  {"type": "note", "text": "..."}       what the terminal shows in grey
 out  {"type": "state", "patch": {...}}     what changed in the state of the session (see "State")
+out  {"type": "taken", "id": "m1"}         the turn took the message
+out  {"type": "left", "id": "m1"}          no turn took it: send it again as a prompt
 ```
+
+A `message` waits until the tool calls of the current step end, then goes to the model after their results, in
+the same turn; the model can answer it and go on, change course, or stop. It cannot cut into a running tool call
+or model call. Each message gets one `taken` or one `left`, with the `id` the client gave. A turn says `left`
+before its idle state, and a message that comes when no turn runs is `left` at once.
 
 Nothing waits for an answer. Each thing is sent once: what the agent does is in the state and has no
 event of its own. A turn is over when a `state` patch says `"state": "idle"`. That patch has `stop`
