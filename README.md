@@ -3,16 +3,16 @@
 A small single agent that is careful with tokens. One model, one loop, four tools,
 and a home directory of plain files that holds everything it knows about itself.
 
-About 2,200 lines of Python in 17 files. No dependencies: only the standard library.
+About 2,300 lines of Python in 17 files. No dependencies: only the standard library.
 
 | | |
 |---|---|
-| Code | 2,233 lines of Python, without blank lines and comments (`python3 scripts/loc.py`; a test and CI fail past 2,700) |
+| Code | 2,286 lines of Python, without blank lines and comments (`python3 scripts/loc.py`; a test and CI fail past 2,700) |
 | Tools the model sees | 4: `bash`, `read`, `edit`, `mcp` |
 | Commands | 15 |
-| Settings in `config.json` | 18 |
+| Settings in `config.json` | 19 |
 | Fixed part of every request | About 3,800 characters in a new home: the system prompt (2,700) and three tool schemas (1,100). The `mcp` tool adds 300 when a server is named. That is about 950 tokens at 4 characters each; a real tokenizer counts more, and a provider adds its own text when tools are sent. On a real home, with 4,000 characters of memory in the prompt, the smallest ask was 3,791 tokens (#104) |
-| Tests | 170, with no model call |
+| Tests | 175, with no model call |
 
 Counted on 2026-12-01.
 
@@ -45,7 +45,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 
 | | Hermes | mote |
 |---|---|---|
-| Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,200 lines in 17 files |
+| Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,300 lines in 17 files |
 | Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
 | Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway. 36,794 for the smallest ask, "what is 1+1", on 2026-11-25 (#104) | 3,791 tokens for the same ask on the same home, with 4,000 characters of memory in the prompt. About 3,800 characters in a new home, and the same with 700 skills: none is listed |
 | Agents | Subagents and delegation | One agent, one conversation |
@@ -315,8 +315,8 @@ out  {"type": "left", "id": "m1"}          no turn took it: send it again as a p
 A `message` stops nothing. It waits until the tool calls of the current step end, then goes to the model after
 their results, in the same turn, with all others that wait, in order. The model is asked to answer it in a line or
 two, as text that streams at once, and then to go on with the work, unless the message says to stop or to change
-course. So a message waits for at most one tool call and one model call: a shell command that blocks for minutes
-holds it that long. Each message gets one `taken` or one `left`, with the `id` the client gave. A turn says `left`
+course. So a message waits for at most one tool call and one model call, and a shell command holds it for at most
+`background_after` seconds (see "Config"). Each message gets one `taken` or one `left`, with the `id` the client gave. A turn says `left`
 before its idle state, and a message that comes when no turn runs is `left` at once.
 
 Nothing waits for an answer. Each thing is sent once: what the agent does is in the state and has no
@@ -715,6 +715,10 @@ profile 50` picks 50 sessions at random, replays them, and lists each part with 
 
 `~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `key`, `models`, `request`, `vertex_project`,
 `vertex_region`, `model`, `effort`, `max_tokens`, `compact_at`, `keep_recent`, `body_in_prompt`, `learn_after`, `output_cap`,
+`background_after` (120: a shell command that runs longer goes on in the background, and is not stopped. The tool call
+returns its output so far and its pid. When it ends, its output and exit code go to the model in the same turn, after the
+results of the current tool calls, as a message does. A reply with no tool call waits for it, with no model call. A turn
+that is stopped kills it),
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time),
 `whisper` (the command of whisper.cpp, for `mote listen`),
 `to` (the URL that gets what a calendar event said).
@@ -774,4 +778,4 @@ metadata server of a Google Cloud machine. A user login works; other credential 
 event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
 written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, the senses and a home with no git.
 `tests/test_adapter.py` runs the example in `examples/adapter/`, and `tests/test_budget.py` checks the count of lines.
-170 tests, about 50 seconds. One of them fails when mote grows past 2,700 lines, and so does `python3 scripts/loc.py` in CI.
+175 tests, about 55 seconds. One of them fails when mote grows past 2,700 lines, and so does `python3 scripts/loc.py` in CI.

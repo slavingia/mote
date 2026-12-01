@@ -1,6 +1,8 @@
 """The loop: one model, one conversation, append-only."""
+import contextlib
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -35,6 +37,7 @@ LEARN = ("Before moving on, look back over the work above. If you worked out a p
 
 HEARD = ("(The user sent this while you work. Nothing was stopped. Answer it in a line or two now, then go on with the "
          "work, unless it asks you to stop or to change course.)\n\n")
+ENDED = "(A command that you left in the background ended. This is its result, not a message of the user.)\n\n"
 
 
 def summary_message(text, path):
@@ -102,7 +105,7 @@ class Agent:
     def __init__(self, cfg, resume=None, provider=None):
         self.cfg = cfg
         self.provider = provider or providers.get(cfg)  # tests pass a scripted fake
-        self.ctx = tools.Ctx(cwd=os.getcwd(), cfg=cfg)
+        self.ctx = tools.Ctx(cwd=os.getcwd(), cfg=cfg, later=self._later)
         self.total = Counter()
         self.sink = None  # --json: a function that takes each event, in place of printing
         self.secs = Counter()  # where the time went since the last report: waiting for the model, running tools
@@ -112,8 +115,9 @@ class Agent:
         self.retry_at = 0  # context size below which own compaction is not tried again
         self.answer = ""  # the text of the last reply to a prompt
         self.shown, self.ids = {}, iter(())  # the state as last sent; ids of the calls to come
-        self.telling = threading.Lock()
+        self.telling = threading.Condition()  # notified when a message comes or a command in the background ends
         self.waiting, self.taking = [], False  # --json: messages for the running turn, and whether one runs
+        self.running, self.ended = set(), []  # commands of this turn in the background, and the results of those that ended
         if resume:
             # Reuse the stored prompt byte for byte: history is only ever appended to.
             lines = [json.loads(line) for line in resume.read_text().splitlines()]
@@ -161,8 +165,35 @@ class Agent:
         running it is left at once, and the client sends it again as a prompt."""
         with self.telling:
             if self.taking:
-                return self.waiting.append((id, text))
+                self.waiting.append((id, text))
+                return self.telling.notify_all()
             self.sink({"type": "left", "id": id})
+
+    def _later(self, proc, finish):
+        """A shell command went on in the background: its result goes to the turn when it ends, as a message does."""
+        def wait():
+            text = finish()
+            with self.telling:
+                if proc in self.running:  # not of a turn that ended
+                    self.running.discard(proc)
+                    self.ended.append({"type": "text", "text": ENDED + text})
+                    self.telling.notify_all()
+        with self.telling:
+            self.running.add(proc)
+        threading.Thread(target=wait, daemon=True).start()
+
+    def _results(self):
+        with self.telling:
+            got, self.ended = self.ended, []
+        return got
+
+    def _wait(self, aside):
+        """The model stopped while a command runs in the background: wait, with no model call, for its end or a message."""
+        self.note("  waiting for a command in the background")
+        with self.telling:
+            while self.running and not self.ended and (aside or not self.waiting):
+                self.telling.wait(1)
+        return ([] if aside else self._inbox("taken")) + self._results()
 
     def _inbox(self, kind):
         """The messages that came for this turn, each said once to the client: `taken` now, or `left` at its end."""
@@ -296,6 +327,9 @@ class Agent:
                     self.note("  the model declined this request")
                 if reply.stop == "max_tokens":
                     self.note("  reply hit max_tokens")
+                if not calls and reply.stop == "end" and (self.running or self.ended):
+                    self._add({"role": "user", "content": self._wait(aside)})
+                    continue
                 if not calls:
                     stop = {"end": "end_turn"}.get(reply.stop, reply.stop)
                     self.answer = self.answer if aside else said
@@ -314,6 +348,7 @@ class Agent:
                                                              "ended": round(time.time(), 2)}})
                     if not aside and reply.stop != "refusal":  # after the tool results, which must come first
                         heard = self._inbox("taken")
+                    heard += self._results()
                 finally:  # every call gets an answer, even on Ctrl-C, or the history is invalid
                     self.secs["tools"] += time.monotonic() - started  # batch() hands the results out as they are read
                     for call in calls[len(results):]:
@@ -335,6 +370,11 @@ class Agent:
             raise
         finally:
             if not aside:
+                with self.telling:  # a turn that was stopped leaves no command behind, as with one that runs in front
+                    gone, self.running, self.ended = self.running, set(), []
+                for proc in gone:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(proc.pid, signal.SIGKILL)
                 self._inbox("left")  # before idle, so a client that stops reading there has it
                 self._state(state="idle", since=round(time.time(), 2), stop=stop, usage=dict(self.total), context=self.context)
                 changed = home.commit(label)

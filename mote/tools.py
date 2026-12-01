@@ -29,7 +29,7 @@ SCHEMAS = [
             "Long output is cut in the middle and saved in full to a file. "
             "Start long-running processes with nohup and a log file. "
             "Calls in one reply run at the same time: chain dependent commands with &&.",
-            ["cmd"], cmd=S, timeout={**I, "description": "seconds, default 120"}),
+            ["cmd"], cmd=S),
     _schema("read", "Read a text file (300 lines from `offset` unless `limit` is given) or view an image.",
             ["path"], path=S, offset={**I, "description": "first line, 1-based"}, limit=I),
     _schema("edit", "Replace `old`, which must occur exactly once, with `new`. "
@@ -69,6 +69,7 @@ class Ctx:
     cfg: dict
     vault: object = field(default_factory=secrets.Secrets)
     session: str = ""  # the session file; shell commands get it as MOTE_SESSION, for `mote state`
+    later: object = None  # the agent's: takes a command that went on in the background, and a function that waits for its result
 
 
 def clip(text, ctx):
@@ -89,11 +90,20 @@ def _path(p, ctx):
     return (Path(ctx.cwd) / os.path.expanduser(p)).resolve()
 
 
-def bash(ctx, cmd, timeout=120):
+LATER = ("[{secs}s and it still runs, in the background now, as pid {pid}. When it ends, its output and exit code come to "
+         "you as a message in this turn. Tell the user what you wait for, then go on with other work. Do not poll or sleep "
+         "for it: when nothing else is left, end your reply with no tool call, and the turn waits for the result. "
+         "To stop it: kill -- -{pid}]")
+
+
+# With an agent that takes it (`ctx.later`), a command goes on in the background after `background_after` seconds, and
+# its result comes to the turn when it ends: a `timeout` from a model that knew the old schema changes nothing. With no
+# agent (the calendar) the command is killed at `timeout`.
+def bash(ctx, cmd, timeout=None):
     moved = ""
     while not os.path.isdir(ctx.cwd):  # the folder we were in was deleted
         ctx.cwd, moved = os.path.dirname(ctx.cwd), "\n[the working directory no longer exists; now in its parent]"
-    marker = HOME / "spill" / f"cwd-{os.getpid()}-{threading.get_ident()}"
+    marker = HOME / "spill" / f"cwd-{os.getpid()}-{next(_spills)}"  # one per command: one in the background still writes its own
     marker.parent.mkdir(parents=True, exist_ok=True)
     # The command travels in a variable and is eval'd, so nothing in it (an unclosed heredoc, say)
     # can swallow the lines that record where the shell ended up.
@@ -109,10 +119,21 @@ def bash(ctx, cmd, timeout=120):
         _procs.add(proc)
     note = ""
     try:
-        out, _ = proc.communicate(timeout=timeout)
+        out, _ = proc.communicate(timeout=(ctx.later and ctx.cfg["background_after"]) or timeout or None)
         if proc.returncode:
             note = f"\n[exit {proc.returncode}]"
     except (subprocess.TimeoutExpired, KeyboardInterrupt) as e:
+        if isinstance(e, subprocess.TimeoutExpired) and ctx.later:
+            early = (e.stdout or b"").decode(errors="replace").replace("\r\n", "\n").replace("\r", "\n")  # as text=True reads
+
+            def finish():  # in a thread of the agent, until the command ends
+                rest = proc.communicate()[0][len(early):].rstrip()
+                marker.unlink(missing_ok=True)
+                return clip(f"[`{cmd[:200]}` (pid {proc.pid}) ended with exit {proc.returncode}. Its output after what "
+                            f"you saw:]\n{rest or '(none)'}", ctx)
+            ctx.later(proc, finish)
+            said = [early.rstrip(), LATER.format(secs=ctx.cfg["background_after"], pid=proc.pid)]
+            return clip("\n".join(filter(None, said)), ctx), False
         os.killpg(proc.pid, signal.SIGKILL)
         out, _ = proc.communicate()
         if isinstance(e, KeyboardInterrupt):
@@ -223,7 +244,7 @@ def _run(name, args, ctx):
         if name not in ("bash", "read", "edit", "mcp") or not isinstance(args, dict):
             return f"Unknown tool or malformed call: {name}.", True
         if name == "bash":
-            return bash(ctx, str(args["cmd"]), int(args.get("timeout") or 120))
+            return bash(ctx, str(args["cmd"]), int(args.get("timeout") or 0))
         if name == "read":
             return read(ctx, str(args["path"]), int(args.get("offset") or 1), int(args.get("limit") or 300))
         if name == "edit":
