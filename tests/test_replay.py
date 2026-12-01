@@ -4,7 +4,10 @@ import io
 import json
 import os
 import re
+import signal
+import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -12,7 +15,7 @@ from pathlib import Path
 os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
 
 from mote import home, secrets  # noqa: E402
-from mote.agent import HEARD, SUMMARY, UPDATE, Agent  # noqa: E402
+from mote.agent import ENDED, HEARD, SUMMARY, UPDATE, Agent  # noqa: E402
 from fake import FakeProvider, call, reply, text  # noqa: E402
 from mote import tools  # noqa: E402
 from mote.providers import StatusError  # noqa: E402
@@ -164,6 +167,75 @@ class Replay(unittest.TestCase):
                          [{"type": "taken", "id": "m-1"}, {"type": "taken", "id": 2}])
         lines = [json.loads(line) for line in a.path.read_text().splitlines()]
         self.assertEqual(json.dumps(lines).count("is it raining?"), 1)  # kept once, where the model saw it
+
+    def test_a_long_command_returns_at_the_limit_and_the_turn_waits_for_its_result(self):
+        a = self.agent([reply(call("bash", {"cmd": "echo early; sleep 2; echo late; exit 3"}, id="toolu_l")),
+                        reply(text("I wait for the build.")), reply(text("It printed late."))], cfg={**CFG, "background_after": 1})
+        started, real, asked = time.monotonic(), self.fake.request, []
+        self.fake.request = lambda *args: asked.append(time.monotonic() - started) or real(*args)
+        self.turn(a, "build it")
+        self.assertGreater(time.monotonic() - started, 1.9)  # the turn did not end while the command ran
+        self.assertLess(asked[1], 1.5)  # the tool returned at the limit
+        r = self.result(self.fake.requests[1])
+        self.assertTrue(r["content"].startswith("early\n[1s and it still runs, in the background now, as pid "), r)
+        self.assertFalse(r["is_error"])
+        self.assertEqual(self.fake.requests[2]["messages"][-2:], [
+            {"role": "assistant", "content": [text("I wait for the build.")]},
+            {"role": "user", "content": [text(ENDED + f"[`echo early; sleep 2; echo late; exit 3` (pid {r['content'].split('pid ')[1].split('.')[0]}) "
+                                                   "ended with exit 3. Its output after what you saw:]\nlate")]}])
+        self.assertEqual((a.running, a.ended, a.answer), (set(), [], "It printed late."))
+
+    def test_a_result_that_ends_during_a_step_comes_after_its_tool_results(self):
+        a = self.agent([reply(call("bash", {"cmd": "sleep 1.5; echo built"})), reply(call("bash", {"cmd": "true"}, id="toolu_t")),
+                        reply(text("built"))], cfg={**CFG, "background_after": 1})
+        real = self.fake.request
+
+        def request(*args):
+            while len(self.fake.requests) == 1 and not a.ended:  # the model thinks until the command ended
+                time.sleep(0.05)
+            return real(*args)
+        self.fake.request = request
+        self.turn(a, "build")
+        result, ended = self.fake.requests[2]["messages"][-1]["content"]
+        self.assertEqual(result["tool_use_id"], "toolu_t")
+        self.assertTrue(ended["text"].startswith(ENDED) and ended["text"].endswith("ended with exit 0. Its output after what you saw:]\nbuilt"))
+
+    def test_a_message_wakes_a_turn_that_waits_for_a_command(self):
+        a = self.agent([reply(call("bash", {"cmd": "sleep 2"})), reply(text("waiting")), reply(text("yes")), reply(text("done"))],
+                       cfg={**CFG, "background_after": 1})
+        events = []
+        a.sink = events.append
+        real = self.fake.request
+
+        def request(*args):
+            if len(self.fake.requests) == 1:
+                a.message("m-1", "is it raining?")
+            return real(*args)
+        self.fake.request = request
+        self.turn(a, "go")
+        self.assertEqual(self.fake.requests[2]["messages"][-1]["content"], [text(HEARD + "is it raining?")])
+        self.assertTrue(self.fake.requests[3]["messages"][-1]["content"][0]["text"].startswith(ENDED))
+        self.assertIn({"type": "taken", "id": "m-1"}, events)
+
+    def test_a_stopped_turn_kills_its_commands_in_the_background(self):
+        a = self.agent([reply(call("bash", {"cmd": "sleep 30"})), reply(text("waiting"))], cfg={**CFG, "background_after": 1})
+        real = self.fake.request
+
+        def request(*args):
+            if len(self.fake.requests) == 1:  # the user stops the turn while it waits
+                threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGINT)).start()
+            return real(*args)
+        self.fake.request = request
+        with self.assertRaises(KeyboardInterrupt):
+            self.turn(a, "go")
+        pid = int(self.result(self.fake.requests[1])["content"].split("as pid ")[1].split(".")[0])
+        for _ in range(40):
+            if subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("the command still runs")
+        self.assertEqual(a.running, set())
 
     def test_a_message_no_turn_took_is_left_and_never_kept(self):
         a = self.agent([reply(call("bash", {"cmd": "true"})), reply(text("done"))])

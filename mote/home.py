@@ -27,6 +27,7 @@ DEFAULTS = {
     "keep_recent": 20000,  # tokens of recent conversation kept word for word (estimated as chars/4)
     "body_in_prompt": 4000,  # chars of BODY.md carried in every request; the rest is recalled by search
     "output_cap": 8000,  # max chars of one tool result
+    "background_after": 120,  # seconds after which a shell command goes on in the background; the turn gets its result when it ends
     "parallel": True,  # run the tool calls of one reply at the same time; false runs them in the order written
     "whisper": "",  # the command of whisper.cpp with its model, for `mote listen`: "whisper-cli -m ~/models/ggml-base.en.bin"
     "to": "",  # the URL that gets what a calendar event said; an event's own `to:` wins

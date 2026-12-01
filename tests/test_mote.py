@@ -51,7 +51,18 @@ class Tools(unittest.TestCase):
         spill = Path(out.split("Full output: ")[1].split(" ...]")[0])
         self.assertEqual(len(spill.read_text().splitlines()), 5000)
 
-    def test_timeout_kills(self):
+    def test_a_long_command_goes_on_in_the_background_and_a_quick_one_does_not(self):
+        c, later = ctx(background_after=1), []
+        c.later = lambda proc, finish: later.append(finish)
+        self.assertEqual(tools.run("bash", {"cmd": "echo quick"}, c), ("quick", False))
+        self.assertEqual(later, [])
+        out, err = tools.run("bash", {"cmd": "echo early; sleep 2; echo late; exit 3"}, c)
+        self.assertFalse(err)
+        self.assertRegex(out, r"^early\n\[1s and it still runs, in the background now, as pid \d+\.")
+        (finish,) = later
+        self.assertTrue(finish().endswith("ended with exit 3. Its output after what you saw:]\nlate"))
+
+    def test_timeout_kills(self):  # the calendar's: a `run:` command never goes on in the background
         out, err = tools.run("bash", {"cmd": "echo hi; sleep 30", "timeout": 1}, ctx())
         self.assertIn("hi", out)
         self.assertIn("timed out", out)
