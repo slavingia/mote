@@ -1,7 +1,8 @@
 """mote            chat
 mote "do this"  run one prompt and exit (stdin is appended if piped)
 mote -c         continue the last session
-mote --json     for a client: prompts in and events out, as JSON lines (see README)
+mote --json     for a client: prompts in and events out, as JSON lines (see README);
+                {"type": "message", "id": ..., "text": ...} reaches the turn that runs, after its next tool calls
 
 mote calendar        past and next events of the calendar (files in calendar/)
 mote calendar run     run the events that are due, then exit; cron or a client calls this each minute
@@ -169,8 +170,8 @@ def run_turn(agent, text, images=()):
 
 
 def stream(agent, lines=None, out=None):
-    """--json: one chat for a client. Each line on stdin is {"type": "prompt", "text": ...}, {"type": "stop"} or
-    {"type": "state", "patch": {"client": ...}} (what the client sets in the state);
+    """--json: one chat for a client. Each line on stdin is {"type": "prompt", "text": ...}, {"type": "stop"},
+    {"type": "message", "id": ..., "text": ...} (for the running turn) or {"type": "state", "patch": {"client": ...}};
     each line on stdout is one event: a piece of text, a note, or a patch of the state. Nothing ever waits for an answer,
     and a turn is over when the state is "idle": its patch has why it stopped and the usage."""
     out = out or (lambda event: print(json.dumps(event), flush=True))
@@ -186,13 +187,15 @@ def stream(agent, lines=None, out=None):
                 kind = None
             if kind == "prompt":
                 prompts.put((str(m.get("text", "")), pictures))
+            elif kind == "message":
+                agent.message(m.get("id"), str(m.get("text", "")))  # taken, or left, in an event with the same id
             elif kind == "stop":
                 if busy.is_set():
                     os.kill(os.getpid(), signal.SIGINT)  # a real Ctrl-C: it also wakes a wait on a shell command
             elif kind == "state" and state.owned(m.get("patch")):
                 agent._state(**m["patch"])  # the client's own part; the model is told with the next prompt
             elif line.strip():
-                out({"type": "error", "message": "expected a JSON line with type prompt, stop or state"})
+                out({"type": "error", "message": "expected a JSON line with type prompt, message, stop or state"})
         prompts.put(None)
 
     agent.sink = out

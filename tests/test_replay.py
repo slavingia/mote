@@ -12,7 +12,7 @@ from pathlib import Path
 os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
 
 from mote import home, secrets  # noqa: E402
-from mote.agent import SUMMARY, UPDATE, Agent  # noqa: E402
+from mote.agent import HEARD, SUMMARY, UPDATE, Agent  # noqa: E402
 from fake import FakeProvider, call, reply, text  # noqa: E402
 from mote import tools  # noqa: E402
 from mote.providers import StatusError  # noqa: E402
@@ -118,7 +118,7 @@ class Replay(unittest.TestCase):
         self.assertEqual([(c.get("title"), c["status"]) for c in steps], [("touch never.txt", "in_progress"), (None, "completed")])
         self.assertEqual(ends[0]["stop"], "end_turn")
         self.assertNotIn("problems", ends[0])  # what is not finished is the home's own matter, not a key of the state
-        self.assertIn({"type": "error", "message": "expected a JSON line with type prompt, stop or state"}, events)
+        self.assertIn({"type": "error", "message": "expected a JSON line with type prompt, message, stop or state"}, events)
         self.assertEqual(ends[-1]["usage"]["in"], 30)
         self.assertTrue(Path(self.cwd, "never.txt").exists())
 
@@ -140,6 +140,50 @@ class Replay(unittest.TestCase):
         self.assertEqual(stops, ["cancelled", "end_turn"])
         self.assertIn({"type": "text", "text": "steered"}, events)
         self.assertEqual(self.fake.requests[1]["messages"][-1], {"role": "user", "content": "do this instead"})
+
+    def test_json_message_reaches_the_running_turn_after_its_tool_calls(self):
+        from mote import cli
+        a = self.agent([reply(call("bash", {"cmd": "sleep 1"}, id="toolu_s1")), reply(call("bash", {"cmd": "sleep 1"})),
+                        reply(text("done, and yes"))])
+        events = []
+
+        def lines():
+            yield '{"type": "prompt", "text": "wait twice"}\n'
+            time.sleep(0.4)
+            yield '{"type": "message", "id": "m-1", "text": "is it raining?"}\n'
+            yield '{"type": "message", "id": 2, "text": "and the time?"}\n'
+        cli.stream(a, lines(), events.append)
+        self.assertEqual(len(self.fake.requests), 3)  # one turn: the message started none
+        self.assertEqual(self.fake.requests[1]["messages"][-1]["content"], [
+            {"type": "tool_result", "tool_use_id": "toolu_s1", "content": "(no output)", "is_error": False},
+            {"type": "text", "text": HEARD + "is it raining?"}, {"type": "text", "text": HEARD + "and the time?"}])
+        taken = events.index({"type": "taken", "id": "m-1"})
+        idle = next(i for i, e in enumerate(events) if e["type"] == "state" and e["patch"].get("state") == "idle")
+        self.assertLess(taken, idle)
+        self.assertEqual([e for e in events if e["type"] in ("taken", "left")],  # all at one step, in order
+                         [{"type": "taken", "id": "m-1"}, {"type": "taken", "id": 2}])
+        lines = [json.loads(line) for line in a.path.read_text().splitlines()]
+        self.assertEqual(json.dumps(lines).count("is it raining?"), 1)  # kept once, where the model saw it
+
+    def test_a_message_no_turn_took_is_left_and_never_kept(self):
+        a = self.agent([reply(call("bash", {"cmd": "true"})), reply(text("done"))])
+        events = []
+        a.sink = events.append
+        a.message(7, "no turn runs")
+        real = self.fake.request
+
+        def request(*args):
+            if len(self.fake.requests) == 1:  # after the last tool calls: no step is left to take it
+                a.message("m-2", "too late")
+            return real(*args)
+        self.fake.request = request
+        self.turn(a, "go")
+        self.assertEqual([e for e in events if e["type"] in ("taken", "left")],
+                         [{"type": "left", "id": 7}, {"type": "left", "id": "m-2"}])
+        self.assertLess(events.index({"type": "left", "id": "m-2"}),
+                        next(i for i, e in enumerate(events) if e["type"] == "state" and e["patch"].get("state") == "idle"))
+        self.assertNotIn("too late", a.path.read_text())
+        self.assertEqual((a.waiting, a.taking), ([], False))
 
     def test_secret_is_usable_and_masked_everywhere(self):
         value = "s3cr3t-replay-value-42"
