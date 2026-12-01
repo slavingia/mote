@@ -3,25 +3,26 @@
 A small single agent that is careful with tokens. One model, one loop, four tools,
 and a home directory of plain files that holds everything it knows about itself.
 
-About 2,400 lines of Python in 17 files. No dependencies: only the standard library.
+About 2,200 lines of Python in 17 files. No dependencies: only the standard library.
 
 | | |
 |---|---|
-| Code | 2,530 lines of Python (a test fails past 2,700) |
+| Code | 2,233 lines of Python, without blank lines and comments (`python3 scripts/loc.py`; a test and CI fail past 2,700) |
 | Tools the model sees | 4: `bash`, `read`, `edit`, `mcp` |
 | Commands | 15 |
 | Settings in `config.json` | 18 |
 | Fixed part of every request | About 3,800 characters in a new home: the system prompt (2,700) and three tool schemas (1,100). The `mcp` tool adds 300 when a server is named. That is about 950 tokens at 4 characters each; a real tokenizer counts more, and a provider adds its own text when tools are sent. On a real home, with 4,000 characters of memory in the prompt, the smallest ask was 3,791 tokens (#104) |
-| Tests | 152, with no model call |
+| Tests | 170, with no model call |
 
-Counted on 2026-11-25.
+Counted on 2026-12-01.
 
 ## What it has
 
 - **One loop, four tools.** The model runs shell commands, reads files and pictures, edits files, and
   calls MCP servers. The calls of one reply run at the same time.
 - **A home of plain files.** `SOUL.md` (who it is), `BODY.md` (its memory, which it writes itself),
-  `skills/` (what it knows, any length, read in pieces), `problems/` (work it could not finish).
+  `skills/` (what it knows, any length, read in pieces). Nothing else is made by default: no folder of
+  problems, no list of them. Where work that is not finished goes is a line of the prompt. See "Problems".
 - **A prompt that never changes inside a session,** so the cache of the provider holds from the
   first request to the last. A long conversation is cut down to a summary at 100,000 tokens.
 - **A calendar.** One file for each event; a script with no output calls no model.
@@ -44,7 +45,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 
 | | Hermes | mote |
 |---|---|---|
-| Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,400 lines in 17 files |
+| Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,200 lines in 17 files |
 | Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
 | Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway. 36,794 for the smallest ask, "what is 1+1", on 2026-11-25 (#104) | 3,791 tokens for the same ask on the same home, with 4,000 characters of memory in the prompt. About 3,800 characters in a new home, and the same with 700 skills: none is listed. It was 8.2K tokens with 103 skills listed |
 | Agents | Subagents and delegation | One agent, one conversation |
@@ -56,7 +57,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 | Secrets | `.env` and external vaults | A `.env` beside the skill that uses it; values never shown to the model |
 | Context growth | Its own compressor with a helper model | Its own summary, asked for on the cached conversation |
 | Models | Many providers | Claude through the Anthropic API or Vertex, or any server with the OpenAI chat completions API |
-| Unfinished work | Kanban | One file for each thing it could not finish, in `problems/`. That is a line of the prompt and not code, so a home can keep it as issues or in another way |
+| Unfinished work | Kanban | Nothing in the code, and no folder in a new home. A line of the prompt tells the agent to write one file in `problems/` for each thing it could not finish, and a home can keep it as issues or in another way |
 | Work at a time | A cron tool, with a scheduler that is always up | A calendar: one file for each event. `mote calendar run` runs what is due and exits |
 | Clients | A gateway for many platforms | `mote --json`: prompts in and events out, as JSON lines. `mote serve`: the OpenAI chat completions API, with the agent behind it |
 | What a client sees of the work | One draft of text, edited in place as the answer grows, with lines of tool progress | A state object, read whole at any time: each step with its kind and its times, the newest thought, a plan |
@@ -142,7 +143,7 @@ mote fetch <url>          a web page as plain text (standard library only)
 mote see <url> [file]     a web page as a picture, made by the Chrome on the machine
 mote listen <file|url>    the words in a sound or a video, by the whisper.cpp on the machine
 mote watch <file|url> [n] a video as n pictures and the words of its sound, by ffmpeg
-mote recall <words>       the lines around the best matches in the Markdown of the home: memory, skills, problems
+mote recall <words>       the lines around the best matches in the Markdown of the home: memory, skills, all else it keeps
 mote secret [folder NAME] list secrets by folder, or store one without the model seeing it
 mote mcp [server [tool [json]]]   list or call connectors without the model
 ```
@@ -156,13 +157,14 @@ SOUL.md                 who it is and how it talks
 BODY.md                 its memory: durable facts, any length; the top 4,000 chars ride in every request
 skills/<name>/          what it knows about one subject, any length; SKILL.md is the way in
 skills/<name>/.env      the secrets for that subject (never in git, never shown to the model)
-problems/<name>.md      work it could not finish, one file each; the agent makes the folder with the first
 calendar/<name>.md      what it does at a time, one file each
 mcp.json                the MCP servers it can call (same shape as Claude Desktop's file)
 connectors/<name>.env   the secrets of one of those servers
 config.json
 sessions/               transcripts, one JSONL per session, and the state of each (never in git)
 ```
+
+A new home has no `problems/` folder, and the code knows none. See "Problems".
 
 ### `SOUL.md` and `BODY.md`
 
@@ -273,7 +275,7 @@ yet.
 Knowledge has no size limit. A skill can be 500,000 characters. What is limited is how much is
 recalled at once: any single read returns at most 8,000 chars and says how much more
 there is, and the agent fetches the part it needs with `mote recall <words>`. Recall
-greps the Markdown of the home (memory, skills, problems, and any folder the home keeps beside them), and returns the few lines around the best matches,
+greps the Markdown of the home (memory, skills, and any folder the home keeps beside them), and returns the few lines around the best matches,
 never a file whole. With a part of a file comes the head of that file, the text before
 its first empty line, so the part says what it is a part of. It is plain word matching:
 no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `BODY.md` is always in mind, the rest
@@ -555,9 +557,10 @@ Not in mote, and in some of these: a state of the agent as one word beside `runn
 
 ## Problems
 
-Skills hold what was solved. `problems/` holds what was not. When a turn ends with part of
-the ask not done (a missing credential, a dead end),
-the agent writes one file there and names it in its answer, so the work is not forgotten. A problem
+Problems are no part of the code any more, and nothing of them is there by default: a new home has no such folder, the prompt lists none, and the state has no such
+key. What is left is text. Skills hold what was solved, and a line of the prompt says where the rest goes: when a
+turn ends with part of the ask not done (a missing credential, a dead end), the agent writes one file in `problems/`
+and names it in its answer, so the work is not forgotten. A problem
 is not a goal: the agent leaves it alone until you ask, or until a task solves it. Then it
 moves what it learned into a skill and deletes the file. With `mote git`, the log shows both steps.
 
@@ -781,4 +784,5 @@ metadata server of a Google Cloud machine. A user login works; other credential 
 `tests/test_anthropic.py` checks that provider's request, stream reading and retries against recorded
 event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
 written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, the senses and a home with no git.
-146 tests, about 27 seconds. One of them fails when mote grows past 2,700 lines.
+`tests/test_adapter.py` runs the example in `examples/adapter/`, and `tests/test_budget.py` checks the count of lines.
+170 tests, about 50 seconds. One of them fails when mote grows past 2,700 lines, and so does `python3 scripts/loc.py` in CI.
