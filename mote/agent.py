@@ -33,6 +33,10 @@ LEARN = ("Before moving on, look back over the work above. If you worked out a p
          "with one line saying what you changed, or `nothing to keep`.")
 
 
+HEARD = ("(The user sent this while you work. Nothing was stopped. Answer it in a line or two now, then go on with the "
+         "work, unless it asks you to stop or to change course.)\n\n")
+
+
 def summary_message(text, path):
     return {"role": "user", "content": SUMMARY.format(path=path) + text}
 
@@ -167,7 +171,7 @@ class Agent:
             self.taking = kind == "taken"
             for id, _ in got:
                 self.sink({"type": kind, "id": id})
-        return [{"type": "text", "text": f"(The user sent this while you worked.)\n\n{text}"} for _, text in got]
+        return [{"type": "text", "text": HEARD + text} for _, text in got]
 
     def _add(self, message):
         self.messages.append(message)

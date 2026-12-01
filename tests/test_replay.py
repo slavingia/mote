@@ -12,7 +12,7 @@ from pathlib import Path
 os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
 
 from mote import home, secrets  # noqa: E402
-from mote.agent import SUMMARY, UPDATE, Agent  # noqa: E402
+from mote.agent import HEARD, SUMMARY, UPDATE, Agent  # noqa: E402
 from fake import FakeProvider, call, reply, text  # noqa: E402
 from mote import tools  # noqa: E402
 from mote.providers import StatusError  # noqa: E402
@@ -151,15 +151,17 @@ class Replay(unittest.TestCase):
             yield '{"type": "prompt", "text": "wait twice"}\n'
             time.sleep(0.4)
             yield '{"type": "message", "id": "m-1", "text": "is it raining?"}\n'
+            yield '{"type": "message", "id": 2, "text": "and the time?"}\n'
         cli.stream(a, lines(), events.append)
         self.assertEqual(len(self.fake.requests), 3)  # one turn: the message started none
         self.assertEqual(self.fake.requests[1]["messages"][-1]["content"], [
             {"type": "tool_result", "tool_use_id": "toolu_s1", "content": "(no output)", "is_error": False},
-            {"type": "text", "text": "(The user sent this while you worked.)\n\nis it raining?"}])
+            {"type": "text", "text": HEARD + "is it raining?"}, {"type": "text", "text": HEARD + "and the time?"}])
         taken = events.index({"type": "taken", "id": "m-1"})
         idle = next(i for i, e in enumerate(events) if e["type"] == "state" and e["patch"].get("state") == "idle")
         self.assertLess(taken, idle)
-        self.assertEqual([e for e in events if e["type"] in ("taken", "left")], [{"type": "taken", "id": "m-1"}])
+        self.assertEqual([e for e in events if e["type"] in ("taken", "left")],  # all at one step, in order
+                         [{"type": "taken", "id": "m-1"}, {"type": "taken", "id": 2}])
         lines = [json.loads(line) for line in a.path.read_text().splitlines()]
         self.assertEqual(json.dumps(lines).count("is it raining?"), 1)  # kept once, where the model saw it
 

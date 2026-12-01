@@ -318,9 +318,11 @@ out  {"type": "taken", "id": "m1"}         the turn took the message
 out  {"type": "left", "id": "m1"}          no turn took it: send it again as a prompt
 ```
 
-A `message` waits until the tool calls of the current step end, then goes to the model after their results, in
-the same turn; the model can answer it and go on, change course, or stop. It cannot cut into a running tool call
-or model call. Each message gets one `taken` or one `left`, with the `id` the client gave. A turn says `left`
+A `message` stops nothing. It waits until the tool calls of the current step end, then goes to the model after
+their results, in the same turn, with all others that wait, in order. The model is asked to answer it in a line or
+two, as text that streams at once, and then to go on with the work, unless the message says to stop or to change
+course. So a message waits for at most one tool call and one model call: a shell command that blocks for minutes
+holds it that long. Each message gets one `taken` or one `left`, with the `id` the client gave. A turn says `left`
 before its idle state, and a message that comes when no turn runs is `left` at once.
 
 Nothing waits for an answer. Each thing is sent once: what the agent does is in the state and has no
