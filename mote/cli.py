@@ -2,6 +2,7 @@
 mote "do this"  run one prompt and exit (stdin is appended if piped)
 mote -c         continue the last session
 mote --json     for a client: prompts in and events out, as JSON lines (see README)
+mote acp        for a client of the Agent Client Protocol (Zed and others): JSON-RPC on stdin and stdout
 
 mote calendar        past and next events of the calendar (files in calendar/)
 mote calendar run     run the events that are due, then exit; cron or a client calls this each minute
@@ -52,7 +53,7 @@ def is_media(word):
 def is_command(argv):
     """`mote git` is a command; `mote git push fails, why?` is a prompt."""
     n = len(argv) - 1
-    return {"home": n == 0,
+    return {"home": n == 0, "acp": n == 0,
             "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1, "see": n in (1, 2), "git": n == 0, "state": n == 0 or argv[1] in (*state.OWN, "diff"),
             "listen": n == 1 and is_media(argv[1]), "watch": n in (1, 2) and is_media(argv[1]) and (n == 1 or argv[2].isdigit()),
             "calendar": n == 0 or argv[1:] == ["run"], "usage": n == 0 or n == 1 and argv[1].isdigit(), "profile": n == 0 or n == 1 and argv[1].isdigit(), "sessions": n == 0 or n >= 3 and argv[1] == "say",
@@ -123,6 +124,12 @@ def manage(cmd, rest):
             return 0
         try:
             return calendar.run_due()
+        finally:
+            mcp.close_all()
+    elif cmd == "acp":
+        from . import acp
+        try:
+            acp.serve(home.config())
         finally:
             mcp.close_all()
     elif cmd == "serve":

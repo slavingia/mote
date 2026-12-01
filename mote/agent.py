@@ -95,10 +95,10 @@ def view(lines, path):
 
 
 class Agent:
-    def __init__(self, cfg, resume=None, provider=None):
+    def __init__(self, cfg, resume=None, provider=None, cwd=None):
         self.cfg = cfg
         self.provider = provider or providers.get(cfg)  # tests pass a scripted fake
-        self.ctx = tools.Ctx(cwd=os.getcwd(), cfg=cfg)
+        self.ctx = tools.Ctx(cwd=cwd or os.getcwd(), cfg=cfg)
         self.total = Counter()
         self.sink = None  # --json: a function that takes each event, in place of printing
         self.secs = Counter()  # where the time went since the last report: waiting for the model, running tools

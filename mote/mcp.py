@@ -159,12 +159,16 @@ class Server:
         return "\n".join(parts), bool(result.get("isError"))
 
 
+session = {}  # the servers that a client of `mote acp` names, beside those of mcp.json
+
+
 def specs():
-    """The servers of mcp.json that are not switched off."""
+    """The servers of mcp.json that are not switched off, and those of the client."""
     try:
         found = dict(json.loads((HOME / "mcp.json").read_text()).get("mcpServers", {}))
     except (FileNotFoundError, ValueError):
         found = {}
+    found.update(session)
     return {k: v for k, v in found.items() if v.get("enabled", True)}
 
 

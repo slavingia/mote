@@ -133,6 +133,7 @@ mote "do this"            one prompt, then exit (piped stdin is appended)
 mote -c                   continue the last session
 mote calendar             past and next events; `mote calendar run` runs the ones that are due
 mote serve [port]         the agent behind the OpenAI chat completions API
+mote acp                  the agent for a client of the Agent Client Protocol (Zed and others), on stdin and stdout
 mote state                what the agent does now, and its plan, as one JSON object
 mote usage [days]         what was used: turns, model calls, tokens, and each tool, command and server
 mote sessions             the sessions with people, and `mote sessions say <who> <text>` to write to one unasked
