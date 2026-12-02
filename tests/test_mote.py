@@ -385,6 +385,24 @@ class AuditRegressions(unittest.TestCase):
         self.assertFalse(is_command(["log", "me", "in", "to", "github"]))
         self.assertFalse(is_command(["fix", "the", "bug"]))
 
+    def test_cli_answers_a_command_typed_wrong_with_its_help_and_no_model(self):
+        import subprocess
+        offline = {**{k: v for k, v in os.environ.items() if k != "MOTE_SESSION"}, "MOTE_HOME": str(home.HOME), "ANTHROPIC_API_KEY": "", "ANTHROPIC_AUTH_TOKEN": ""}
+        mote = lambda *args, **env: subprocess.run([sys.executable, "-m", "mote.cli", *args], capture_output=True, text=True, env={**offline, **env}, stdin=subprocess.DEVNULL)
+        sessions = lambda: set((home.HOME / "sessions").glob("*-*.jsonl"))  # a model call starts one, even when it fails
+        before = sessions()
+        asked = mote("recall", "--help")  # not a search for "--help"
+        self.assertEqual((asked.returncode, asked.stdout.split()[:3]), (0, ["mote", "recall", "<words>"]))
+        lines = mote("state", "-h").stdout.splitlines()  # every entry of the command, with the lines indented under it
+        self.assertEqual((lines[0].split()[:2], lines[1].split()[:3], len(lines)), (["mote", "state"], ["mote", "state", "plan"], 3))
+        for wrong, env in ((["fetch"], {}), (["state", "plna"], {"MOTE_SESSION": "x"}), (["usage", "abc"], {"MOTE_SESSION": ""})):  # a name alone; words it does not take, in a shell of the agent (empty in the calendar's)
+            done = mote(*wrong, **env)
+            self.assertEqual((done.returncode, done.stderr.split()[:2]), (1, ["mote", wrong[0]]))
+        self.assertEqual(sessions(), before)
+        mote("listen", "carefully")  # from a person, a prompt that starts with the name of a command is still a prompt
+        mote("listen carefully", MOTE_SESSION="x")  # and so is a task for another mote, quoted in the agent's shell
+        self.assertEqual(len(sessions() - before), 2)
+
     def test_http_stream_with_non_json_events(self):
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
