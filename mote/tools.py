@@ -40,11 +40,11 @@ SCHEMAS = [
             [], server=S, tool=S, args=O),
 ]
 
-def schemas():
+def schemas(cfg):
     """The tools of one request. `mcp` is sent only when a server is named in mcp.json: a schema is paid for in every
     request, used or not. The first request after a server appears has it, at the price of one cache miss and of the
     thoughts before it: the server refuses them now, and the agent sends them no more."""
-    return SCHEMAS if mcp.specs() else SCHEMAS[:-1]
+    return [s for s in SCHEMAS if s["name"] in cfg["tools"] and (s["name"] != "mcp" or mcp.specs())]
 
 
 MOST = 500_000  # the most characters of one Markdown file of the home: 500 pages of 1,000
@@ -241,7 +241,7 @@ def batch(calls, ctx, before):
 
 def _run(name, args, ctx):
     try:
-        if name not in ("bash", "read", "edit", "mcp") or not isinstance(args, dict):
+        if name not in ctx.cfg.get("tools", ("bash", "read", "edit", "mcp")) or not isinstance(args, dict):  # a tool the home does not give is not run, whatever the model writes
             return f"Unknown tool or malformed call: {name}.", True
         if name == "bash":
             return bash(ctx, str(args["cmd"]), int(args.get("timeout") or 0))
