@@ -253,6 +253,7 @@ class Agent:
                 thought[0] += text
                 think()
             elif self.sink:
+                think(now=True)  # a client has the whole thought before the words that follow it
                 self.sink({"type": "text", "text": text})
             else:
                 print(text, end="", flush=True)

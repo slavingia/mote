@@ -152,6 +152,15 @@ class Replay(unittest.TestCase):
         self.assertEqual(ends[-1]["usage"]["in"], 30)
         self.assertTrue(Path(self.cwd, "never.txt").exists())
 
+    def test_json_stream_gives_the_whole_thought_before_the_words_that_follow_it(self):
+        from mote import cli
+        a = self.agent([reply({"type": "thinking", "thinking": "check the folder first", "signature": "sig"}, text("it is empty"))])
+        events = []
+        cli.stream(a, ['{"type": "prompt", "text": "look"}\n'], events.append)
+        said = events.index({"type": "text", "text": "it is empty"})
+        thoughts = [e["patch"]["thought"]["text"] for e in events[:said] if e["type"] == "state" and e["patch"].get("thought")]
+        self.assertEqual(thoughts[-1], "check the folder first")  # not the first word or two, as the 250 ms limit left it
+
     def test_json_stream_stop_ends_the_turn_and_the_next_prompt_runs(self):
         from mote import cli
         a = self.agent([reply(call("bash", {"cmd": "sleep 20"})), reply(text("steered"))])

@@ -781,4 +781,4 @@ metadata server of a Google Cloud machine. A user login works; other credential 
 event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
 written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, the senses and a home with no git.
 `tests/test_adapter.py` runs the example in `examples/adapter/`, and `tests/test_budget.py` checks the count of lines.
-175 tests, about 55 seconds. One of them fails when mote grows past 2,700 lines, and so does `python3 scripts/loc.py` in CI.
+181 tests, about 55 seconds. One of them fails when mote grows past 2,700 lines, and so does `python3 scripts/loc.py` in CI.
