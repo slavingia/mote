@@ -143,7 +143,13 @@ def manage(cmd, rest):
                 print(f"{f.relative_to(home.HOME)}: {', '.join(secrets.parse(f)) or '(empty)'}")
     elif cmd == "mcp":
         name, tool = (rest + [None, None])[:2]
-        args = json.loads(rest[2]) if len(rest) > 2 else ({} if tool else None)
+        try:
+            args = json.loads(rest[2]) if len(rest) > 2 else {}  # read only for a call: a listing returns first
+        except ValueError as e:
+            args = e
+        if not isinstance(args, dict):
+            print(f"mote mcp: the arguments are not one JSON object ({args if isinstance(args, ValueError) else type(args).__name__}). Put them in quotes: mote mcp <server> <tool> '{{\"key\": 1}}'", file=sys.stderr)
+            return 1
         text, err = mcp.use(name, tool, args)
         print(text)
         mcp.close_all()

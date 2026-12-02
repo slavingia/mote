@@ -495,6 +495,16 @@ class Mcp(unittest.TestCase):
         self.assertEqual(tools.run("mcp", {"server": "calc", "tool": "add", "args": {"a": 1, "b": 4}}, ctx()), ("5", False))
         mcp.close_all()
 
+    def test_cli_says_in_one_line_that_the_arguments_of_a_tool_are_one_json_object(self):
+        import subprocess
+        server("calc", CONNECTOR)
+        add = lambda args: subprocess.run([sys.executable, "-m", "mote.cli", "mcp", "calc", "add", args], capture_output=True,
+                                          text=True, env={**os.environ, "MOTE_HOME": str(home.HOME)})
+        self.assertEqual(add('{"a": 2, "b": 3}').stdout, "5\n")
+        for bad in ('{"a": 2', "5"):  # not JSON, and JSON that is not an object: each was a traceback
+            done = add(bad)
+            self.assertEqual((done.returncode, done.stderr.count("\n"), "one JSON object" in done.stderr, done.stdout), (1, 1, True, ""))
+
     def test_http_server_json_and_sse(self):
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
