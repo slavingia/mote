@@ -51,13 +51,13 @@ def is_media(word):
 
 
 def is_command(argv):
-    """`mote git` is a command; `mote git push fails, why?` is a prompt."""
+    """`mote git` is a command; `mote git push fails, why?` is a prompt. None: no command has that name."""
     n = len(argv) - 1
     return {"home": n == 0,
             "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1, "see": n in (1, 2), "git": n == 0, "state": n == 0 or argv[1] in (*state.OWN, "diff"),
             "listen": n == 1 and is_media(argv[1]), "watch": n in (1, 2) and is_media(argv[1]) and (n == 1 or argv[2].isdigit()),
             "calendar": n == 0 or argv[1:] == ["run"], "usage": n == 0 or n == 1 and argv[1].isdigit(), "profile": n == 0 or n == 1 and argv[1].isdigit(), "sessions": n == 0 or n >= 3 and argv[1] == "say",
-            "serve": n == 0 or n == 1 and argv[1].rpartition(":")[2].isdigit()}.get(argv[0], False)
+            "serve": n == 0 or n == 1 and argv[1].rpartition(":")[2].isdigit()}.get(argv[0])
 
 
 def manage(cmd, rest):
@@ -248,7 +248,12 @@ def repl(agent):
 def main():
     argv = sys.argv[1:]
     created = home.init()
-    if argv and is_command(argv):
+    fits, helped = is_command(argv) if argv else None, argv[1:2] in (["-h"], ["--help"])
+    if fits is not None and helped or fits is False and (len(argv) == 1 or "MOTE_SESSION" in os.environ):  # typed wrong, asks no model: a name alone, or in the agent's shell, where a task is quoted
+        text = "\n".join(("mote " + e).rstrip() for e in (__doc__ or "").split("\nmote ") if e.split()[:1] == argv[:1])  # the command's lines of the help
+        print(text if helped else f"{text}\na prompt that starts with the name of a command goes after --: mote -- <prompt>", file=sys.stdout if helped else sys.stderr)
+        sys.exit(0 if helped else 1)
+    if fits:
         sys.exit(manage(argv[0], argv[1:]))
 
     p = argparse.ArgumentParser(prog="mote", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
