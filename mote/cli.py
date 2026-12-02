@@ -3,6 +3,7 @@ mote "do this"  run one prompt and exit (stdin is appended if piped)
 mote -c         continue the last session
 mote --json     for a client: prompts in and events out, as JSON lines (see README);
                 {"type": "message", "id": ..., "text": ...} reaches the turn that runs, after its next tool calls
+mote --tools bash,mcp  this run with fewer of the home's tools ("" for none); it takes tools away and never adds one
 
 mote calendar        past and next events of the calendar (files in calendar/)
 mote calendar run     run the events that are due, then exit; cron or a client calls this each minute
@@ -263,11 +264,13 @@ def main():
     p.add_argument("-e", "--effort")
     p.add_argument("--json", action="store_true", help="talk to a client: JSON lines in on stdin, events out on stdout")
     p.add_argument("--session", help="continue the session with this id")
+    p.add_argument("--tools", help='fewer tools for this run, of the ones the home gives: "bash,mcp", or "" for none')
     a = p.parse_args(argv)
 
     from .agent import Agent  # the commands above never need the loop
     try:
         cfg = {**home.choose(home.config(), a.model), **({"effort": a.effort} if a.effort else {})}
+        cfg["tools"] = [t for t in cfg["tools"] if a.tools is None or t in a.tools.split(",")]
     except LookupError as e:
         sys.exit(f"mote: {e.args[0]}")
     home.sweep_spill()

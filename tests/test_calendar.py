@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -590,6 +591,21 @@ class State(unittest.TestCase):
         newest = home.last_session().stem
         first = json.loads(run("--json", "-c", input="").stdout.splitlines()[0])  # was ignored with --json
         self.assertEqual((first["type"], first["id"]), ("session", newest))
+
+    def test_a_run_can_be_given_fewer_of_the_homes_tools_and_never_more(self):
+        from mote import cli
+        config = home.HOME / "config.json"
+        self.addCleanup(config.write_text, config.read_text())
+        def tools(given, *flag):
+            (home.HOME / "config.json").write_text(json.dumps({"tools": given}))
+            with mock.patch.object(sys, "argv", ["mote", *flag, "hi"]), mock.patch("mote.agent.Agent", side_effect=lambda cfg, **more: sys.exit(cfg["tools"])):
+                with self.assertRaises(SystemExit) as stopped:
+                    cli.main()
+            return stopped.exception.code
+        self.assertEqual(tools(["bash", "read", "edit", "mcp"], "--tools", "bash,mcp"), ["bash", "mcp"])  # no file tools: every file goes through the shell
+        self.assertEqual(tools(["mcp"], "--tools", "bash,mcp"), ["mcp"])  # a home without a shell is not given one
+        self.assertEqual(tools(["bash", "read"], "--tools", ""), [])
+        self.assertEqual(tools(["bash", "read"]), ["bash", "read"])
 
     def test_a_continued_session_over_the_limit_is_cut_down_before_its_first_call(self):
         from mote.agent import Agent

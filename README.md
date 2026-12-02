@@ -721,7 +721,9 @@ results of the current tool calls, as a message does. A reply with no tool call 
 that is stopped kills it),
 `tools` (the tools the model gets, all four by default. A shorter list takes tools away: `["bash", "mcp"]` has no file
 tools, and `[]` is a model that can only answer, with `SOUL.md` as its whole prompt. A client uses a home with `[]` for
-text it does not trust, and for a person who gets no shell),
+text it does not trust, and for a person who gets no shell. `mote --tools bash,mcp` gives one run fewer of the home's
+tools, and never more: a client whose checks stand in the shell uses it, so that every file the agent touches goes
+through a command),
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time),
 `whisper` (the command of whisper.cpp, for `mote listen`),
 `to` (the URL that gets what a calendar event said).
@@ -781,4 +783,4 @@ metadata server of a Google Cloud machine. A user login works; other credential 
 event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
 written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, the senses and a home with no git.
 `tests/test_adapter.py` runs the example in `examples/adapter/`, and `tests/test_budget.py` checks the count of lines.
-175 tests, about 55 seconds. One of them fails when mote grows past 2,700 lines, and so does `python3 scripts/loc.py` in CI.
+181 tests, about 55 seconds. One of them fails when mote grows past 2,700 lines, and so does `python3 scripts/loc.py` in CI.
