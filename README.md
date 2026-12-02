@@ -1,124 +1,47 @@
 # mote
 
-A small single agent that is careful with tokens. One model, one loop, four tools,
-and a home directory of plain files that holds everything it knows about itself.
+A small agent that is careful with tokens: one model, one loop, four tools, and a home folder of plain files that
+holds everything it knows.
 
-About 2,300 lines of Python in 17 files. No dependencies: only the standard library.
+- **Small.** About 2,300 lines of Python in 17 files, standard library only. Nothing else is installed.
+- **Cheap to ask.** The fixed part of every request is about 1,000 tokens in a new home. Skills are searched, never
+  listed, so the cost does not grow with what the agent knows.
+- **It improves itself.** It keeps its memory and its skills as Markdown files and rewrites them as it works.
+- **Easy to put behind an app.** `mote --json` speaks JSON lines; `mote serve` speaks the OpenAI chat completions API.
 
-| | |
-|---|---|
-| Code | 2,286 lines of Python, without blank lines and comments (`python3 scripts/loc.py`; a test and CI fail past 2,700) |
-| Tools the model sees | 4: `bash`, `read`, `edit`, `mcp` |
-| Commands | 15 |
-| Settings in `config.json` | 20 |
-| Fixed part of every request | About 3,800 characters in a new home: the system prompt (2,700) and three tool schemas (1,100). The `mcp` tool adds 300 when a server is named. That is about 950 tokens at 4 characters each; a real tokenizer counts more, and a provider adds its own text when tools are sent. On a real home, with 4,000 characters of memory in the prompt, the smallest ask was 3,791 tokens (#104) |
-| Tests | 180, with no model call |
+## Quick start
 
-Counted on 2026-12-02.
+mote needs Python 3.10 or newer and a model. With Claude through the Anthropic API:
 
-## What it has
+```
+uv tool install git+https://github.com/slavingia/mote     # or: pipx install git+https://github.com/slavingia/mote
+export ANTHROPIC_API_KEY=...
+mote "what is in this folder?"                             # one prompt, then exit
+mote                                                       # chat
+```
 
-- **One loop, four tools.** The model runs shell commands, reads files and pictures, edits files, and
-  calls MCP servers. The calls of one reply run at the same time.
-- **A home of plain files.** `SOUL.md` (who it is), `BODY.md` (its memory, which it writes itself),
-  `skills/` (what it knows, any length, read in pieces). Nothing else is made by default: no folder of
-  problems, no list of them. Where work that is not finished goes is a line of the prompt. See "Problems".
-- **A prompt that never changes inside a session,** so the cache of the provider holds from the
-  first request to the last. A long conversation is cut down to a summary at 100,000 tokens.
-- **A calendar.** One file for each event; a script with no output calls no model.
-- **A state for each session:** one JSON object that says what the agent does now. It has the steps of
-  the turn with their times, the newest thought, a plan, a display that the agent sets (a page or a
-  picture), and a part that the client writes. See "State".
-- **Two ways in for a client:** `mote --json` (lines in, events out) and `mote serve` (the OpenAI
-  chat completions API, with the state on its own URL).
-- **Senses:** `mote fetch`, `mote see`, `mote listen`, `mote watch`. Each is a shell command, so it
-  costs no tokens until it is used.
-- **Secrets the model never sees,** in `.env` files beside what uses them.
-- **Its own count of what was used:** `mote usage`, from the files every session leaves.
-- **Several providers:** Claude through the Anthropic API or Vertex, and any server with the OpenAI
-  chat completions API. A calendar event can name its own model.
+The first run makes the home, `~/.mote`. Two files there are yours to edit:
 
-## How it differs from Hermes
+- `SOUL.md`: who the agent is and how it talks.
+- `config.json`: the model and the provider. For Vertex or another server, see [Config](#config).
 
-mote keeps the idea that makes [Hermes Agent](https://github.com/NousResearch/hermes-agent)
-good, an agent that improves itself by rewriting its own skills, and drops most of the rest.
+Everything else in the home the agent writes itself: its memory (`BODY.md`) and its skills (`skills/`).
+`MOTE_HOME=/tmp/scratch mote "hello"` tries it in a throwaway home.
 
-| | Hermes | mote |
-|---|---|---|
-| Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,300 lines in 17 files |
-| Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
-| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway. 36,794 for the smallest ask, "what is 1+1", on 2026-11-25 (#104) | 3,791 tokens for the same ask on the same home, with 4,000 characters of memory in the prompt. About 3,800 characters in a new home, and the same with 700 skills: none is listed |
-| Agents | Subagents and delegation | One agent, one conversation |
-| MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
-| Skills | Loaded whole on every use, however large they have grown | One on each subject, as thick as it needs. Never listed in the prompt and never read whole: found with `grep`, read in pieces of at most 8,000 chars |
-| Self-improvement | Skill and memory updates | The same, while it works: no extra turn asks it to look back. With `mote git`, every change is also a git commit you can read and revert |
-| State | SQLite database, config and backups spread over the home | Plain files in one folder; transcripts as JSONL. Git if you ask for it |
-| Approvals | Dangerous-command prompts | None. Every command runs. What may reach the agent, and what the machine lets it do, is set outside mote |
-| Secrets | `.env` and external vaults | A `.env` beside the skill that uses it; values never shown to the model |
-| Context growth | Its own compressor with a helper model | Its own summary, asked for on the cached conversation |
-| Models | Many providers | Claude through the Anthropic API or Vertex, or any server with the OpenAI chat completions API |
-| Unfinished work | Kanban | Nothing in the code, and no folder in a new home. A line of the prompt tells the agent to write one file in `problems/` for each thing it could not finish, and a home can keep it as issues or in another way |
-| Work at a time | A cron tool, with a scheduler that is always up | A calendar: one file for each event. `mote calendar run` runs what is due and exits |
-| Clients | A gateway for many platforms | `mote --json`: prompts in and events out, as JSON lines. `mote serve`: the OpenAI chat completions API, with the agent behind it |
-| What a client sees of the work | One draft of text, edited in place as the answer grows, with lines of tool progress | A state object, read whole at any time: each step with its kind and its times, the newest thought, a plan |
-| What the agent can show | Text, and pictures or files attached to a reply | A display that stays: a page or a picture, changed with a diff of a few keys |
-| What a client can tell the agent | A message | A message, or its own part of the state, which starts no turn |
-| What was used | A session store in SQLite, asked with SQL | `mote usage`: one JSON object, counted from the transcripts |
+## How it works
 
-What mote does not have: a messaging gateway (Telegram, Slack and so on), a scheduler that is
-always up, subagents, a browser that clicks, a voice of its own or image generation.
-For anything of that kind it expects a connector or a shell command.
+- **One loop.** The model answers or calls tools; mote runs the calls (those of one reply at the same time) and
+  sends the results back, until the model answers with no call.
+- **Four tools.** `bash` runs a shell command, `read` reads a file or a picture, `edit` changes a file, and `mcp`
+  calls a connector. Everything else is a shell command, so it costs no tokens until it is used.
+- **A home of plain files.** `SOUL.md` and the top of `BODY.md` are in every request. Skills are found with
+  `mote recall` and `grep`, and read in pieces.
+- **A prompt that never changes inside a session,** so the provider's cache holds from the first request to the
+  last. A long conversation is cut down to a summary at 100,000 tokens.
+- **No permissions.** Every command runs. Who may talk to the agent and what the machine lets it touch are set
+  outside mote: see [No permissions](#no-permissions).
 
-The token figures are measurements from one real Hermes install running Claude Opus 5.5,
-not general claims. The rows about what a client sees are from the notes of an agent that runs on
-Hermes (issue #81), not from a reading of the Hermes code.
-
-## Benchmark against Hermes
-
-These numbers are one measurement: mote at commit `e891be5`, on 2026-11-23, with the 103 skills listed in its
-prompt. A run of twelve tasks is under [Where the tokens go](#where-the-tokens-go). To run it yourself, on real Gumroad tasks that
-anyone can clone, see [benchmarks/](benchmarks/README.md): it has the commands, and a prompt that
-makes a coding agent run them and report.
-
-Six real requests taken from one team's Hermes history, each run once on Hermes and once
-on mote (2026-11-23).
-
-- **Same inputs.** Same model (Claude Opus 5.5, medium effort), same soul, same memory,
-  and all 103 of the Hermes install's skills copied over unchanged.
-- **Same starting point.** Each agent worked in its own throwaway clone of the repo as it
-  stood just before the original request, with dependencies installed.
-- **Nothing left the machine.** Pushing, GitHub, team-chat posting and writes outside the
-  benchmark folder were blocked for both.
-- **Graded without names.** A separate model scored each pair of reports and diffs from
-  1 to 5 without being told which agent produced which.
-
-| Request | Tokens sent: Hermes | mote | Cost: Hermes | mote | Time: Hermes | mote | Grade: Hermes | mote |
-|---|---:|---:|---:|---:|---:|---:|:---:|:---:|
-| Short Q&A from account data, no tools | 28K | 8K | $0.15 | $0.05 | 9s | 7s | 5 | 5 |
-| "How do I share the app with a teammate?" (answer from the repo) | 187K | 71K | $0.46 | $0.17 | 23s | 20s | 4 | 3 |
-| Image viewer: pinch to zoom by default | 797K | 278K | $1.21 | $0.45 | 199s | 97s | 3 | 4 |
-| Profile: replace two links with an edit icon | 789K | 282K | $0.92 | $0.36 | 97s | 111s | 4 | 4 |
-| Bug: Send takes two taps after dictating | 1,228K | 408K | $1.06 | $0.54 | 301s | 603s | 4 | 5 |
-| Large Expo app: scroll to the first form error | 6,305K | 1,903K | $19.43 | $1.25 | 44 min | 6 min | 3 | 4 |
-| **Total** | **9,333K** | **2,950K** | **$23.23** | **$2.81** | **54 min** | **20 min** | **3.8** | **4.2** |
-
-Without the last request, where Hermes re-compacted its context many times, the totals
-are $3.80 against $1.57 and 3,028K tokens against 1,047K.
-
-Read these with care:
-
-- **One run per request.** Differences of a grade point or a few seconds are noise.
-- **The grades understate Hermes' reports.** Its console output was captured with diffs
-  mixed in, and the grader marked that down. On the code itself the two were close: the
-  dictation fix was the same change in both, and on the last request mote covered every
-  form variant where Hermes covered two.
-- **Hermes' tokens are undercounted, if anything.** Calls it makes to a helper model for
-  compression are not in its session totals.
-- **The grade of mote's "share" answer is low by a fault of the run.** A search in it was blocked, and the
-  grader faulted the answer for that.
-- **Where mote's tokens went.** The list of 103 skills is 6.5K of the 8.2K tokens of fixed cost per
-  request, and after that it is accumulated shell output.
-- Cost is at list prices: $4 in, $20 out, $0.20 cache read, $5 cache write per million.
+## Commands
 
 ```
 mote                      chat
@@ -141,6 +64,34 @@ mote mcp [server [tool [json]]]   list or call connectors without the model
 ```
 
 Flags: `-m model`, `-e effort`, `--session <id>`. In chat: `/new /cost /exit`.
+
+`--tools bash,mcp` gives one run fewer of the home's tools. `mote --help` lists every flag, and `mote <command> --help` prints the lines of one command.
+
+## Contents
+
+Using it
+
+- [The home](#the-home-mote): the files, and what `SOUL.md` and `BODY.md` are for
+- [Self-improvement](#self-improvement): skills, recall, and the look back after a long turn
+- [Calendar](#calendar): work at a time
+- [Senses](#senses): web pages, pictures, sound and video
+- [Secrets](#secrets) and [Connectors](#connectors)
+- [No permissions](#no-permissions): what mote leaves to the app and the machine
+- [Problems](#problems): where unfinished work goes
+- [Config](#config): settings, other models, several providers
+
+Building on it
+
+- [For a client](#for-a-client): `mote --json` and `mote serve`
+- [State](#state): what the agent does now, as one object
+
+Numbers
+
+- [Usage](#usage): what was used, and where the tokens went in your own sessions
+- [Where the tokens go](#where-the-tokens-go): why a long task costs what it does
+- [How it differs from Hermes](#how-it-differs-from-hermes) and the [benchmark](#benchmark-against-hermes)
+- [At a glance](#at-a-glance): the counts
+- [Development](#development)
 
 ## The home: `~/.mote`
 
@@ -202,6 +153,54 @@ The cost that matters is another one: a commit takes every change in the home. W
 overlap, one run's commit holds the files of the others, so the log names the wrong run and
 a revert takes back the work of several. Use git for a home with one run at a time.
 
+## Self-improvement
+
+Skills are the mechanism. The agent searches them with `grep` and `mote recall`, reads the part it needs
+before the task and fixes it when it turns out wrong.
+
+**The look back.** After the answer of a turn with `learn_after` tool calls or more (8; 0 is never), the harness asks
+once more. The agent looks back over the work and puts what it would want next time in the skill of its subject, and
+durable facts about you in `BODY.md`, or answers `nothing to keep`.
+
+- It is not shown: your answer is the one from before it.
+- It is inside the same turn. The answer is in `messages` of the state before it starts, its steps are in `tool_calls`
+  like the others, and the state goes to `idle` once, after it.
+- So a client that closes or kills at `idle` ends nothing early, and a stop during the look back ends the look back
+  and not the turn.
+- There is none after an answer that was cut off or refused.
+- It is not free: at least one more request with the whole conversation in it, and more when it writes. What it costs
+  on real tasks, and whether what it writes is worth that, is not measured yet.
+
+**Knowledge has no size limit; recall does.** Cost follows what is recalled, not what is known.
+
+- A skill can be 500,000 characters. Any single read returns at most 8,000 and says how much more there is.
+- `mote recall <words>` greps the Markdown of the home (memory, skills, and any folder the home keeps beside them) and
+  returns the few lines around the best matches, never a file whole.
+- With a part of a file comes the head of that file, the text before its first empty line, so the part says what it
+  is a part of.
+- It is plain word matching: no embeddings, no index to rebuild when a skill changes.
+- Memory works the same way: the top of `BODY.md` is always in mind, the rest is searched.
+
+**A skill is thick.** 100 to 500 pages, at 1,000 characters a page, in one Markdown file.
+
+- A few hundred skills on a few hundred subjects are what an agent knows; thousands of thin notes mostly say what the
+  model knew already. So the prompt tells the agent to add what it learns to the skill of its subject, and to start a
+  new one only for a new subject.
+- 500,000 characters is the most. Nothing stops a larger file, but the edit tool tells the agent when a file of its
+  home passes it, and to move a part into a file of its own.
+
+Nothing lists the skills and nothing finds one for the agent: a list of 734 names is 9,243 tokens in every request.
+The prompt has their count and how to search: `mote recall <words>` gives the lines around the best hits in one step,
+`grep` gives more of one skill, and the agent chains searches as it learns what to look for.
+
+A search or a procedure that it does the same way twice becomes a script, a file that runs, in the folder of the skill
+it belongs to. A script gives the same answer every time and costs no thought. Scripts are not a folder of their own:
+a script sits beside the text that says when to run it.
+
+`skills/` is a tree, not a list: a skill is any folder holding a `SKILL.md`, at any depth, so
+`skills/gumroad/payouts/SKILL.md` is the skill `gumroad/payouts`, and its own parts and scripts sit beside it as
+files. `grep -r` and `mote recall` search all of it.
+
 ## Calendar
 
 What the agent does at a time is an event: one file in `calendar/`. The agent writes these files
@@ -249,48 +248,199 @@ the receiver can be anything that reads one, and `mote serve` is one. If `calend
 
 An event can run any command, so whoever may write a file in `calendar/` can do what the agent can.
 
-## Self-improvement
+## Senses
 
-Skills are the mechanism. The agent searches them with `grep` and `mote recall`, reads the part it needs
-before the task and fixes it when it turns out wrong.
+What the agent takes in besides text. Each sense is a shell command and not a tool, so it costs
+no tokens until it is used. Each runs a program that is already on the machine, so nothing goes
+to another service and mote still installs nothing.
 
-After the answer of a turn with `learn_after` tool calls or more (8; 0 is never), the harness asks once more, the
-reflection: the agent looks back over the work and puts what it would want next time in the skill of its subject, and
-durable facts about you in `BODY.md`, or answers `nothing to keep`. It is not shown: your answer is the one from before
-it. It is inside the same turn: the answer is in `messages` of the state before it starts, its steps are in
-`tool_calls` like the others, and the state goes to `idle` once, after it. So a client that closes or kills at `idle`
-ends nothing early, and a stop during the reflection ends the reflection and not the turn. There is none after an
-answer that was cut off or refused. It is not free: it is at least one more request with the whole conversation in
-it, and more when it writes. What it costs on real tasks, and whether what it writes is worth that, is not measured
-yet.
+```
+mote fetch <url>              read    a web page as plain text
+mote see <url> [file]         see     a web page as a picture
+mote listen <file|url>        listen  the words in a sound or a video
+mote watch <file|url> [n]     watch   a video as n pictures with their times, and the words of its sound
+```
 
-Knowledge has no size limit. A skill can be 500,000 characters. What is limited is how much is
-recalled at once: any single read returns at most 8,000 chars and says how much more
-there is, and the agent fetches the part it needs with `mote recall <words>`. Recall
-greps the Markdown of the home (memory, skills, and any folder the home keeps beside them), and returns the few lines around the best matches,
-never a file whole. With a part of a file comes the head of that file, the text before
-its first empty line, so the part says what it is a part of. It is plain word matching:
-no embeddings, no index to rebuild when a skill changes. Memory works the same way: the top of `BODY.md` is always in mind, the rest
-is searched. Cost follows what is recalled, not what is known.
+- **See** runs the Chrome or Chromium on the machine, once, with no window (`MOTE_CHROME` names
+  another command). The picture is 1280 pixels wide, the first 2000 down. It prints the path, and
+  the `read` tool shows the picture to the model. A picture that is already a file needs no
+  command: the `read` tool shows it.
+- **Listen** needs [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and ffmpeg. Set
+  `whisper` in `config.json` to the command with its model:
+  `"whisper": "whisper-cli -m ~/models/ggml-base.en.bin"`. ffmpeg first makes the 16 kHz sound
+  that whisper.cpp reads, so any format that ffmpeg knows works, and so does the sound of a video.
+- **Watch** needs ffmpeg. It writes n pictures (8 if you give no number, 60 at most, 1024 pixels
+  wide at most) spread over the length of the video, and prints each path with its time. Then it
+  prints the words of the sound, if `whisper` is set. The model reads only the pictures it needs.
+- A source is a file that exists or a web address. Nothing else reaches ffmpeg.
 
-A skill is thick: 100 to 500 pages, at 1,000 characters a page, so 100,000 to
-500,000 characters in one Markdown file. 500,000 is the most. Nothing stops a larger file, but the
-edit tool tells the agent when a file of its home passes it, and to move a part into a file of its
-own. A few hundred skills on a few hundred subjects are what an
-agent knows; thousands of thin notes mostly say what the model knew already. So the prompt tells the
-agent to add what it learns to the skill of its subject, and to start a new one only for a new subject.
+There is no tool that clicks or types in a page: that belongs to a connector or to the client.
 
-Nothing lists the skills and nothing finds one for the agent: a list of 734 names is 9,243 tokens in every request.
-The prompt has their count and how to search: `mote recall <words>` gives the lines around the best hits in one step,
-`grep` gives more of one skill, and the agent chains searches as it learns what to look for.
+## Secrets
 
-A search or a procedure that it does the same way twice becomes a script, a file that runs, in the folder of the skill
-it belongs to. A script gives the same answer every time and costs no thought. Scripts are not a folder of their own:
-a script sits beside the text that says when to run it.
+A secret lives in the folder of the knowledge that uses it. There is no separate vault.
 
-`skills/` is a tree, not a list: a skill is any folder holding a `SKILL.md`, at any depth, so
-`skills/gumroad/payouts/SKILL.md` is the skill `gumroad/payouts`, and its own parts and scripts sit beside it as
-files. `grep -r` and `mote recall` search all of it.
+```
+~/.mote/.env                      for every task
+~/.mote/skills/github/.env        beside the skill that uses it; a deeper folder wins over one above it
+~/.mote/connectors/github.env     handed to the server `github` when it starts, and to nothing else
+```
+
+- `mote secret skills/github GH_TOKEN` prompts you and saves it (mode 600). `mote secret`
+  lists names by folder.
+- Every secret in a `.env` of the home is an environment variable in the agent's shell commands. The model
+  writes `$GH_TOKEN`; it never sees the value. Values are masked in every tool result
+  before the model or the transcript gets it, and `.env` files are ignored by git.
+- For a server in `mcp.json`, put the credential in `connectors/<name>.env` and write
+  `$NAME` in the server's `env`, `args` or `headers`. `mcp.json` is committed; the
+  `.env` is not, whatever `.gitignore` says.
+- The harness's own model-provider key is never passed to shell commands or servers, and
+  anything in your environment whose name looks like a key or token is masked in output.
+
+Masking is by exact value, for values of four characters or more. A command that
+transforms a secret (base64, reversing it) can still reveal it, so this guards against
+accidents, not against a hostile prompt. Because every value in a `.env` is masked
+wherever it appears, keep only real secrets there: a plain URL stored as a secret would
+be masked in every file the agent reads.
+
+## Connectors
+
+mote speaks MCP (stdio and plain HTTP, tools only). The `mcp` tool itself is sent to the model only
+when `mcp.json` names a server, so a home with none pays for three tools, not four. No tool schema of a server is put in the prompt:
+the model sees server names, asks for a server's one-line tool list when it needs one,
+and gets a full schema only if it calls a tool without its required arguments.
+
+Servers are named in `~/.mote/mcp.json`, in the shape of Claude Desktop's file, and
+`mote mcp <server> <tool> '<json>'` tries one with no model. mote has no helper for writing a
+server: when the agent needs a tool of its own, a script in a skill's folder does the job with
+no protocol.
+
+## No permissions
+
+mote asks nothing and refuses nothing. Every shell command, edit and connector call of the agent
+runs, in chat, in `mote calendar run`, in `mote --json` and in `mote serve`. There are no rule
+files, no roles and no approvals.
+
+Rules that read the text of each command (`allow`, `ask`, `deny`) are much code, a command can hide
+from them, and a machine with nobody there runs with `default allow` in any case. So the lines that
+matter are outside mote:
+
+- **Who may talk to the agent** is for the app in front of it (Coconut, Servant, your own client):
+  it decides which user and which prompt reach `mote serve` or `mote --json`. `mote serve` itself
+  has one key, `MOTE_KEY`.
+- **What the agent can touch** is for the machine: run mote as its own user, in a container or a
+  VM, or in a sandbox, and give that the files, network and credentials the agent should have.
+- **What the agent holds** is what you put in its home and its environment. A secret in a `.env`
+  of the home is available to every run.
+
+What mote does itself: secret values are masked in everything the model reads, the keys of
+the model providers and `MOTE_KEY` never reach a shell command, and with `mote git` each change of
+the home can be undone. A page that the agent reads can hold text that tells it what to do, and
+nothing in mote stops a command that follows from it. Do not run mote where that would be costly.
+
+## Problems
+
+Problems are text, not code, and nothing of them is there by default: a new home has no such folder, the prompt
+lists none, and the state has no such key. Skills hold what was solved, and a line of the prompt says where the rest goes: when a
+turn ends with part of the ask not done (a missing credential, a dead end), the agent writes one file in `problems/`
+and names it in its answer, so the work is not forgotten. A problem
+is not a goal: the agent leaves it alone until you ask, or until a task solves it. Then it
+moves what it learned into a skill and deletes the file. With `mote git`, the log shows both steps.
+
+This is one line of the prompt and a part of `HARNESS.md`, and nothing in the code:
+
+- The code makes no such folder, lists no problems in the prompt and keeps none in the state. A list in the prompt
+  grows with the home and is paid for in every request; the agent looks (`ls -t problems`, `mote recall`) when an ask
+  may be about one.
+- So the frame is the home's to choose. A line in `SOUL.md` or in the memory that says "work that is not finished is
+  an issue in our tracker" is enough, and `mote recall` searches a folder such as `issues/` like any other.
+- The state has no key for them. What the person should see of one, the agent puts in `display`.
+
+## Config
+
+`~/.mote/config.json`. Every setting has a default, and a new home's file lists them all.
+
+The model:
+
+| Setting | What it is |
+|---|---|
+| `provider` | `anthropic`, `vertex` or `openai` (any server with the chat completions API) |
+| `model`, `effort`, `max_tokens` | The main model and how hard it thinks |
+| `base_url`, `key`, `request` | For an `openai` server: its address, the variable that holds its key, and fields added to each request |
+| `vertex_project`, `vertex_region` | For Vertex |
+| `models` | Other models by a name of your choice: see [Several providers](#several-providers) |
+
+The conversation:
+
+| Setting | What it is |
+|---|---|
+| `compact_at`, `keep_recent` | When older context is summarised (100,000 input tokens), and how much of the end is kept word for word |
+| `body_in_prompt` | How much of `BODY.md` is in every request (4,000 characters; 0 is none) |
+| `learn_after` | The tool calls in a turn after which the agent looks back (8; 0 is never) |
+| `output_cap` | The most characters of one tool result (8,000); the full text goes to a file |
+
+The tools:
+
+| Setting | What it is |
+|---|---|
+| `tools` | The tools the model gets: all four by default |
+| `parallel` | `false` runs the tool calls of one reply in the order written, not at the same time |
+| `background_after` | Seconds after which a shell command goes on in the background (120) |
+| `whisper` | The command of whisper.cpp, for `mote listen` |
+| `to` | The URL that gets what a calendar event said |
+
+Fewer tools. A shorter `tools` list takes tools away:
+
+- `["bash", "mcp"]` has no file tools.
+- `[]` is a model that can only answer, with `SOUL.md` as its whole prompt. A client uses a home with `[]` for text it
+  does not trust, and for a person who gets no shell.
+- `mote --tools bash,mcp` does the same for one run. It gives fewer of the home's tools and never more. A client whose
+  checks stand in the shell uses it, so that every file the agent touches goes through a command.
+
+A command that runs long. After `background_after` seconds a shell command is not stopped: it goes on in the background.
+
+- The tool call returns the output so far and the pid.
+- When the command ends, its output and exit code go to the model in the same turn, after the results of the current
+  tool calls, as a message does.
+- A reply with no tool call waits for it, with no model call.
+- A turn that is stopped kills it.
+
+### Other models
+
+`"provider": "openai"` talks to any server with the OpenAI chat completions API: OpenAI itself
+(`OPENAI_API_KEY`), or a local or hosted server named in `base_url`, such as
+`http://localhost:11434/v1`. Set `model` to a name that server knows. mote sends no `max_tokens` and no effort to these servers by
+default; `request` adds fields to each request, such as `{"reasoning_effort": "medium"}`.
+
+### Several providers
+
+`models` in `config.json` gives a name to each other model, with the settings that differ from
+the main ones. A name can be on another provider, at another address, with another key:
+
+```json
+{
+  "provider": "vertex", "vertex_project": "my-project", "model": "claude-opus-5-5",
+  "models": {
+    "deepseek": {"provider": "openai", "base_url": "https://api.fireworks.ai/inference/v1",
+                 "model": "accounts/fireworks/models/deepseek-v4", "key": "FIREWORKS_API_KEY"},
+    "gpt": {"provider": "openai", "base_url": "https://openrouter.ai/api/v1",
+            "model": "openai/gpt-5", "key": "OPENROUTER_API_KEY"}
+  }
+}
+```
+
+- `mote -m deepseek "..."` uses that entry for one run. So does `model: deepseek` in a calendar
+  event, and `"model": "deepseek"` in a request to `mote serve`.
+- A name that mote does not know is an error, in all three places: `mote -m` stops, the calendar
+  event fails, and `mote serve` answers 404. The names it knows are the main `model`, the names in
+  `models`, and `auto`. mote never runs another model than the one asked for without a word.
+- `auto`, or no name, is the main model. A client of `mote serve` that must send a model and does
+  not care which sends `auto`.
+- For one more model of the main provider, add an entry with only its name:
+  `"sonnet": {"model": "claude-sonnet-5-5"}`.
+- `key` is the name of the environment variable that holds the API key of that server. Without
+  it, the key is `OPENAI_API_KEY`. No shell command of the agent gets these variables.
+- An entry can hold any setting: `request`, `effort`.
 
 ## For a client
 
@@ -312,12 +462,16 @@ out  {"type": "taken", "id": "m1"}         the turn took the message
 out  {"type": "left", "id": "m1"}          no turn took it: send it again as a prompt
 ```
 
-A `message` stops nothing. It waits until the tool calls of the current step end, then goes to the model after
-their results, in the same turn, with all others that wait, in order. The model is asked to answer it in a line or
-two, as text that streams at once, and then to go on with the work, unless the message says to stop or to change
-course. So a message waits for at most one tool call and one model call, and a shell command holds it for at most
-`background_after` seconds (see "Config"). Each message gets one `taken` or one `left`, with the `id` the client gave. A turn says `left`
-before its idle state, and a message that comes when no turn runs is `left` at once.
+A `message` stops nothing:
+
+- It waits until the tool calls of the current step end, then goes to the model after their results, in the same
+  turn, with all others that wait, in order.
+- The model is asked to answer it in a line or two, as text that streams at once, and then to go on with the work,
+  unless the message says to stop or to change course.
+- So a message waits for at most one tool call and one model call, and a shell command holds it for at most
+  `background_after` seconds (see "Config").
+- Each message gets one `taken` or one `left`, with the `id` the client gave. A turn says `left` before its idle
+  state, and a message that comes when no turn runs is `left` at once.
 
 Nothing waits for an answer. Each thing is sent once: what the agent does is in the state and has no
 event of its own. A turn is over when a `state` patch says `"state": "idle"`. That patch has `stop`
@@ -399,34 +553,6 @@ and that one can do the same, as deep as the work needs.
 - A mote on another machine is a request to its `mote serve`, with its key in a `.env` file.
 - The harness file tells the agent to give away a part and never the whole task, and to do short parts itself.
   Nothing else limits how deep this goes or what it costs: `mote usage` and `mote profile` count every session.
-
-## Senses
-
-What the agent takes in besides text. Each sense is a shell command and not a tool, so it costs
-no tokens until it is used. Each runs a program that is already on the machine, so nothing goes
-to another service and mote still installs nothing.
-
-```
-mote fetch <url>              read    a web page as plain text
-mote see <url> [file]         see     a web page as a picture
-mote listen <file|url>        listen  the words in a sound or a video
-mote watch <file|url> [n]     watch   a video as n pictures with their times, and the words of its sound
-```
-
-- **See** runs the Chrome or Chromium on the machine, once, with no window (`MOTE_CHROME` names
-  another command). The picture is 1280 pixels wide, the first 2000 down. It prints the path, and
-  the `read` tool shows the picture to the model. A picture that is already a file needs no
-  command: the `read` tool shows it.
-- **Listen** needs [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and ffmpeg. Set
-  `whisper` in `config.json` to the command with its model:
-  `"whisper": "whisper-cli -m ~/models/ggml-base.en.bin"`. ffmpeg first makes the 16 kHz sound
-  that whisper.cpp reads, so any format that ffmpeg knows works, and so does the sound of a video.
-- **Watch** needs ffmpeg. It writes n pictures (8 if you give no number, 60 at most, 1024 pixels
-  wide at most) spread over the length of the video, and prints each path with its time. Then it
-  prints the words of the sound, if `whisper` is set. The model reads only the pictures it needs.
-- A source is a file that exists or a web address. Nothing else reaches ffmpeg.
-
-There is no tool that clicks or types in a page: that belongs to a connector or to the client.
 
 ## State
 
@@ -547,123 +673,6 @@ What the others do, as read in their specs and code in November 2026:
 Not in mote, and in some of these: a state of the agent as one word beside `running` and `idle`
 (LiveKit), and a way for a page to call a tool (MCP Apps).
 
-## Problems
-
-Problems are text, not code, and nothing of them is there by default: a new home has no such folder, the prompt
-lists none, and the state has no such key. Skills hold what was solved, and a line of the prompt says where the rest goes: when a
-turn ends with part of the ask not done (a missing credential, a dead end), the agent writes one file in `problems/`
-and names it in its answer, so the work is not forgotten. A problem
-is not a goal: the agent leaves it alone until you ask, or until a task solves it. Then it
-moves what it learned into a skill and deletes the file. With `mote git`, the log shows both steps.
-
-This is one line of the prompt and a part of `HARNESS.md`, and nothing in the code:
-
-- The code makes no such folder, lists no problems in the prompt and keeps none in the state. A list in the prompt
-  grows with the home and is paid for in every request; the agent looks (`ls -t problems`, `mote recall`) when an ask
-  may be about one.
-- So the frame is the home's to choose. A line in `SOUL.md` or in the memory that says "work that is not finished is
-  an issue in our tracker" is enough, and `mote recall` searches a folder such as `issues/` like any other.
-- The state has no key for them. What the person should see of one, the agent puts in `display`.
-
-## Secrets
-
-A secret lives in the folder of the knowledge that uses it. There is no separate vault.
-
-```
-~/.mote/.env                      for every task
-~/.mote/skills/github/.env        beside the skill that uses it; a deeper folder wins over one above it
-~/.mote/connectors/github.env     handed to the server `github` when it starts, and to nothing else
-```
-
-- `mote secret skills/github GH_TOKEN` prompts you and saves it (mode 600). `mote secret`
-  lists names by folder.
-- Every secret in a `.env` of the home is an environment variable in the agent's shell commands. The model
-  writes `$GH_TOKEN`; it never sees the value. Values are masked in every tool result
-  before the model or the transcript gets it, and `.env` files are ignored by git.
-- For a server in `mcp.json`, put the credential in `connectors/<name>.env` and write
-  `$NAME` in the server's `env`, `args` or `headers`. `mcp.json` is committed; the
-  `.env` is not, whatever `.gitignore` says.
-- The harness's own model-provider key is never passed to shell commands or servers, and
-  anything in your environment whose name looks like a key or token is masked in output.
-
-Masking is by exact value, for values of four characters or more. A command that
-transforms a secret (base64, reversing it) can still reveal it, so this guards against
-accidents, not against a hostile prompt. Because every value in a `.env` is masked
-wherever it appears, keep only real secrets there: a plain URL stored as a secret would
-be masked in every file the agent reads.
-
-## No permissions
-
-mote asks nothing and refuses nothing. Every shell command, edit and connector call of the agent
-runs, in chat, in `mote calendar run`, in `mote --json` and in `mote serve`. There are no rule
-files, no roles and no approvals.
-
-Rules that read the text of each command (`allow`, `ask`, `deny`) are much code, a command can hide
-from them, and a machine with nobody there runs with `default allow` in any case. So the lines that
-matter are outside mote:
-
-- **Who may talk to the agent** is for the app in front of it (Coconut, Servant, your own client):
-  it decides which user and which prompt reach `mote serve` or `mote --json`. `mote serve` itself
-  has one key, `MOTE_KEY`.
-- **What the agent can touch** is for the machine: run mote as its own user, in a container or a
-  VM, or in a sandbox, and give that the files, network and credentials the agent should have.
-- **What the agent holds** is what you put in its home and its environment. A secret in a `.env`
-  of the home is available to every run.
-
-What mote does itself: secret values are masked in everything the model reads, the keys of
-the model providers and `MOTE_KEY` never reach a shell command, and with `mote git` each change of
-the home can be undone. A page that the agent reads can hold text that tells it what to do, and
-nothing in mote stops a command that follows from it. Do not run mote where that would be costly.
-
-## Connectors
-
-mote speaks MCP (stdio and plain HTTP, tools only). The `mcp` tool itself is sent to the model only
-when `mcp.json` names a server, so a home with none pays for three tools, not four. No tool schema of a server is put in the prompt:
-the model sees server names, asks for a server's one-line tool list when it needs one,
-and gets a full schema only if it calls a tool without its required arguments.
-
-Servers are named in `~/.mote/mcp.json`, in the shape of Claude Desktop's file, and
-`mote mcp <server> <tool> '<json>'` tries one with no model. mote has no helper for writing a
-server: when the agent needs a tool of its own, a script in a skill's folder does the job with
-no protocol.
-
-## Where the tokens go
-
-A request sends the prompt, the tools and all of the conversation before it. So a task of many steps pays for its
-prompt once for each step, and for the result of each step once for every step after it. The second part is the
-large one in any long task: it grows with the square of the number of steps. A token is saved by a step that is not
-taken, and by a result that is small.
-
-This was measured the hard way (#104, 2026-11-25). Twelve real tasks, Claude Opus 5.5 at medium effort, one run of
-each, the tokens sent in all requests, and the answers graded by a model from 1 to 5:
-
-| | Tokens | Requests | The smallest ask | Grade |
-|---|---|---|---|---|
-| mote with the prompt of this README, and a line under each message that named the skills which may cover it | 2.87M | 142 | 3,791 | 3.92 |
-| mote with a prompt of the soul and two lines, the rest for the agent to read when it wants, and a reflection after long turns | 5.88M | 208 | 989 | 4.33 |
-| Hermes | 9.13M | 147 | 36,794 | 4.50 |
-
-- The short prompt made the smallest ask cost a quarter, and the six short tasks together 4% less. The six long tasks
-  cost twice as much, and they are 97% of the tokens: their requests grew by a half, from 124 to 185, and the results
-  in them grew too.
-- So the prompt has the lines that keep the steps few and their results small, and the tools say how they are used. A
-  test fails when one of those lines leaves, and a line leaves only when a run of whole tasks says it costs nothing.
-- The grades went the other way, by less than is sure: one point on one task is noise, and the means differ by half a
-  point. More steps may also be more checking.
-- Neither row is mote as it is, which has not been run on these tasks. It has the prompt of the first row without
-  the line that names the skills and without a list of open problems, and it has the reflection.
-
-What else keeps the tokens down:
-
-- Fixed prefix (prompt plus tools) is about 3,800 characters with a new home, and it does not grow with the number of skills:
-  none is listed, and the agent searches. A list for a home with 734 skills measured 24,910 tokens in every request.
-- The system prompt is frozen for the session and history is append-only, so the prompt
-  cache holds from the first request to the last.
-- Long tool output is cut in the middle; the full text goes to a file the agent can grep.
-- At `compact_at` input tokens (default 100k) older context is summarised. mote asks the model for a structured summary as one more request on the cached conversation, then keeps that summary and the last `keep_recent` tokens word for word, cut only before a
-  user message, so no tool call loses its result. The session file gets a marker line and stays append-only.
-- Every turn prints what it used, in tokens: `in · cached · out · context`.
-
 ## Usage
 
 `mote usage` says what the agent used, and `mote usage 7` the same for the last 7 days:
@@ -711,59 +720,144 @@ profile 50` picks 50 sessions at random, replays them, and lists each part with 
   part are its share of the tokens the model counted.
 - The numbers in the example are made up.
 
-## Config
+## Where the tokens go
 
-`~/.mote/config.json`: `provider` (`anthropic`, `vertex` or `openai`), `base_url`, `key`, `models`, `request`, `vertex_project`,
-`vertex_region`, `model`, `effort`, `max_tokens`, `compact_at`, `keep_recent`, `body_in_prompt`, `learn_after`, `output_cap`,
-`background_after` (120: a shell command that runs longer goes on in the background, and is not stopped. The tool call
-returns its output so far and its pid. When it ends, its output and exit code go to the model in the same turn, after the
-results of the current tool calls, as a message does. A reply with no tool call waits for it, with no model call. A turn
-that is stopped kills it),
-`tools` (the tools the model gets, all four by default. A shorter list takes tools away: `["bash", "mcp"]` has no file
-tools, and `[]` is a model that can only answer, with `SOUL.md` as its whole prompt. A client uses a home with `[]` for
-text it does not trust, and for a person who gets no shell. `mote --tools bash,mcp` gives one run fewer of the home's
-tools, and never more: a client whose checks stand in the shell uses it, so that every file the agent touches goes
-through a command),
-`parallel` (`false` runs the tool calls of one reply in the order written, not at the same time),
-`whisper` (the command of whisper.cpp, for `mote listen`),
-`to` (the URL that gets what a calendar event said).
+A request sends the prompt, the tools and all of the conversation before it. So a task of many steps pays for its
+prompt once for each step, and for the result of each step once for every step after it. The second part is the
+large one in any long task: it grows with the square of the number of steps. A token is saved by a step that is not
+taken, and by a result that is small.
 
-### Other models
+This was measured the hard way (#104, 2026-11-25). Twelve real tasks, Claude Opus 5.5 at medium effort, one run of
+each, the tokens sent in all requests, and the answers graded by a model from 1 to 5:
 
-`"provider": "openai"` talks to any server with the OpenAI chat completions API: OpenAI itself
-(`OPENAI_API_KEY`), or a local or hosted server named in `base_url`, such as
-`http://localhost:11434/v1`. Set `model` to a name that server knows. mote sends no `max_tokens` and no effort to these servers by
-default; `request` adds fields to each request, such as `{"reasoning_effort": "medium"}`.
+| | Tokens | Requests | The smallest ask | Grade |
+|---|---|---|---|---|
+| mote with the prompt of this README, and a line under each message that named the skills which may cover it | 2.87M | 142 | 3,791 | 3.92 |
+| mote with a prompt of the soul and two lines, the rest for the agent to read when it wants, and a reflection after long turns | 5.88M | 208 | 989 | 4.33 |
+| Hermes | 9.13M | 147 | 36,794 | 4.50 |
 
-### Several providers
+- The short prompt made the smallest ask cost a quarter, and the six short tasks together 4% less. The six long tasks
+  cost twice as much, and they are 97% of the tokens: their requests grew by a half, from 124 to 185, and the results
+  in them grew too.
+- So the prompt has the lines that keep the steps few and their results small, and the tools say how they are used. A
+  test fails when one of those lines leaves, and a line leaves only when a run of whole tasks says it costs nothing.
+- The grades went the other way, by less than is sure: one point on one task is noise, and the means differ by half a
+  point. More steps may also be more checking.
+- Neither row is mote as it is, which has not been run on these tasks. It has the prompt of the first row without
+  the line that names the skills and without a list of open problems, and it has the reflection.
 
-`models` in `config.json` gives a name to each other model, with the settings that differ from
-the main ones. A name can be on another provider, at another address, with another key:
+What else keeps the tokens down:
 
-```json
-{
-  "provider": "vertex", "vertex_project": "my-project", "model": "claude-opus-5-5",
-  "models": {
-    "deepseek": {"provider": "openai", "base_url": "https://api.fireworks.ai/inference/v1",
-                 "model": "accounts/fireworks/models/deepseek-v4", "key": "FIREWORKS_API_KEY"},
-    "gpt": {"provider": "openai", "base_url": "https://openrouter.ai/api/v1",
-            "model": "openai/gpt-5", "key": "OPENROUTER_API_KEY"}
-  }
-}
-```
+- Fixed prefix (prompt plus tools) is about 3,800 characters with a new home, and it does not grow with the number of skills:
+  none is listed, and the agent searches. A list for a home with 734 skills measured 24,910 tokens in every request.
+- The system prompt is frozen for the session and history is append-only, so the prompt
+  cache holds from the first request to the last.
+- Long tool output is cut in the middle; the full text goes to a file the agent can grep.
+- At `compact_at` input tokens (default 100k) older context is summarised. mote asks the model for a structured summary as one more request on the cached conversation, then keeps that summary and the last `keep_recent` tokens word for word, cut only before a
+  user message, so no tool call loses its result. The session file gets a marker line and stays append-only.
+- Every turn prints what it used, in tokens: `in · cached · out · context`.
 
-- `mote -m deepseek "..."` uses that entry for one run. So does `model: deepseek` in a calendar
-  event, and `"model": "deepseek"` in a request to `mote serve`.
-- A name that mote does not know is an error, in all three places: `mote -m` stops, the calendar
-  event fails, and `mote serve` answers 404. The names it knows are the main `model`, the names in
-  `models`, and `auto`. mote never runs another model than the one asked for without a word.
-- `auto`, or no name, is the main model. A client of `mote serve` that must send a model and does
-  not care which sends `auto`.
-- For one more model of the main provider, add an entry with only its name:
-  `"sonnet": {"model": "claude-sonnet-5-5"}`.
-- `key` is the name of the environment variable that holds the API key of that server. Without
-  it, the key is `OPENAI_API_KEY`. No shell command of the agent gets these variables.
-- An entry can hold any setting: `request`, `effort`.
+## How it differs from Hermes
+
+mote keeps the idea that makes [Hermes Agent](https://github.com/NousResearch/hermes-agent)
+good, an agent that improves itself by rewriting its own skills, and drops most of the rest.
+
+| | Hermes | mote |
+|---|---|---|
+| Size | Hundreds of files; the CLI alone is 16,000 lines | About 2,300 lines in 17 files |
+| Tools in every request | Dozens of schemas (terminal, files, browser, vision, kanban, cron, delegation, ...) | Four: `bash`, `read`, `edit`, `mcp` |
+| Fixed cost per request | About 28K tokens from the CLI, about 40K through the gateway. 36,794 for the smallest ask, "what is 1+1", on 2026-11-25 (#104) | 3,791 tokens for the same ask on the same home, with 4,000 characters of memory in the prompt. About 3,800 characters in a new home, and the same with 700 skills: none is listed |
+| Agents | Subagents and delegation | One agent, one conversation |
+| MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
+| Skills | Loaded whole on every use, however large they have grown | One on each subject, as thick as it needs. Never listed in the prompt and never read whole: found with `grep`, read in pieces of at most 8,000 chars |
+| Self-improvement | Skill and memory updates | The same, while it works: no extra turn asks it to look back. With `mote git`, every change is also a git commit you can read and revert |
+| State | SQLite database, config and backups spread over the home | Plain files in one folder; transcripts as JSONL. Git if you ask for it |
+| Approvals | Dangerous-command prompts | None. Every command runs. What may reach the agent, and what the machine lets it do, is set outside mote |
+| Secrets | `.env` and external vaults | A `.env` beside the skill that uses it; values never shown to the model |
+| Context growth | Its own compressor with a helper model | Its own summary, asked for on the cached conversation |
+| Models | Many providers | Claude through the Anthropic API or Vertex, or any server with the OpenAI chat completions API |
+| Unfinished work | Kanban | Nothing in the code, and no folder in a new home. A line of the prompt tells the agent to write one file in `problems/` for each thing it could not finish, and a home can keep it as issues or in another way |
+| Work at a time | A cron tool, with a scheduler that is always up | A calendar: one file for each event. `mote calendar run` runs what is due and exits |
+| Clients | A gateway for many platforms | `mote --json`: prompts in and events out, as JSON lines. `mote serve`: the OpenAI chat completions API, with the agent behind it |
+| What a client sees of the work | One draft of text, edited in place as the answer grows, with lines of tool progress | A state object, read whole at any time: each step with its kind and its times, the newest thought, a plan |
+| What the agent can show | Text, and pictures or files attached to a reply | A display that stays: a page or a picture, changed with a diff of a few keys |
+| What a client can tell the agent | A message | A message, or its own part of the state, which starts no turn |
+| What was used | A session store in SQLite, asked with SQL | `mote usage`: one JSON object, counted from the transcripts |
+
+What mote does not have: a messaging gateway (Telegram, Slack and so on), a scheduler that is
+always up, subagents, a browser that clicks, a voice of its own or image generation.
+For anything of that kind it expects a connector or a shell command.
+
+The token figures are measurements from one real Hermes install running Claude Opus 5.5,
+not general claims. The rows about what a client sees are from the notes of an agent that runs on
+Hermes (issue #81), not from a reading of the Hermes code.
+
+## Benchmark against Hermes
+
+These numbers are one measurement: mote at commit `e891be5`, on 2026-11-23, with the 103 skills listed in its
+prompt. A run of twelve tasks is under [Where the tokens go](#where-the-tokens-go). To run it yourself, on real Gumroad tasks that
+anyone can clone, see [benchmarks/](benchmarks/README.md): it has the commands, and a prompt that
+makes a coding agent run them and report.
+
+Six real requests taken from one team's Hermes history, each run once on Hermes and once
+on mote (2026-11-23).
+
+- **Same inputs.** Same model (Claude Opus 5.5, medium effort), same soul, same memory,
+  and all 103 of the Hermes install's skills copied over unchanged.
+- **Same starting point.** Each agent worked in its own throwaway clone of the repo as it
+  stood just before the original request, with dependencies installed.
+- **Nothing left the machine.** Pushing, GitHub, team-chat posting and writes outside the
+  benchmark folder were blocked for both.
+- **Graded without names.** A separate model scored each pair of reports and diffs from
+  1 to 5 without being told which agent produced which.
+
+| Request | Tokens sent: Hermes | mote | Cost: Hermes | mote | Time: Hermes | mote | Grade: Hermes | mote |
+|---|---:|---:|---:|---:|---:|---:|:---:|:---:|
+| Short Q&A from account data, no tools | 28K | 8K | $0.15 | $0.05 | 9s | 7s | 5 | 5 |
+| "How do I share the app with a teammate?" (answer from the repo) | 187K | 71K | $0.46 | $0.17 | 23s | 20s | 4 | 3 |
+| Image viewer: pinch to zoom by default | 797K | 278K | $1.21 | $0.45 | 199s | 97s | 3 | 4 |
+| Profile: replace two links with an edit icon | 789K | 282K | $0.92 | $0.36 | 97s | 111s | 4 | 4 |
+| Bug: Send takes two taps after dictating | 1,228K | 408K | $1.06 | $0.54 | 301s | 603s | 4 | 5 |
+| Large Expo app: scroll to the first form error | 6,305K | 1,903K | $19.43 | $1.25 | 44 min | 6 min | 3 | 4 |
+| **Total** | **9,333K** | **2,950K** | **$23.23** | **$2.81** | **54 min** | **20 min** | **3.8** | **4.2** |
+
+Without the last request, where Hermes re-compacted its context many times, the totals
+are $3.80 against $1.57 and 3,028K tokens against 1,047K.
+
+Read these with care:
+
+- **One run per request.** Differences of a grade point or a few seconds are noise.
+- **The grades understate Hermes' reports.** Its console output was captured with diffs
+  mixed in, and the grader marked that down. On the code itself the two were close: the
+  dictation fix was the same change in both, and on the last request mote covered every
+  form variant where Hermes covered two.
+- **Hermes' tokens are undercounted, if anything.** Calls it makes to a helper model for
+  compression are not in its session totals.
+- **The grade of mote's "share" answer is low by a fault of the run.** A search in it was blocked, and the
+  grader faulted the answer for that.
+- **Where mote's tokens went.** The list of 103 skills is 6.5K of the 8.2K tokens of fixed cost per
+  request, and after that it is accumulated shell output.
+- Cost is at list prices: $4 in, $20 out, $0.20 cache read, $5 cache write per million.
+
+## At a glance
+
+| | |
+|---|---|
+| Code | 2,303 lines of Python, without blank lines and comments (`python3 scripts/loc.py`; a test and CI fail past 2,700) |
+| Tools the model sees | 4: `bash`, `read`, `edit`, `mcp` |
+| Commands | 15 |
+| Settings in `config.json` | 20 |
+| Fixed part of every request | About 3,800 characters in a new home, about 950 tokens (see below) |
+| Tests | 182, with no model call |
+
+Counted on 2026-12-02.
+
+The fixed part of every request, in a new home:
+
+- The system prompt is 2,700 characters and the three tool schemas 1,100. The `mcp` tool adds 300 when a server is named.
+- That is about 950 tokens at 4 characters each. A real tokenizer counts more, and a provider adds its own text when
+  tools are sent.
+- On a real home, with 4,000 characters of memory in the prompt, the smallest ask was 3,791 tokens (#104).
 
 ## Development
 
@@ -773,14 +867,30 @@ uv venv && uv pip install -e .                  # installs mote and nothing else
 MOTE_HOME=/tmp/scratch mote "hello"             # a throwaway home
 ```
 
-The loop speaks plain messages. Two files talk to a model API, over HTTPS with `urllib`:
-`mote/providers/anthropic.py` and `mote/providers/openai.py`. The first reads the key from `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) and honours `ANTHROPIC_BASE_URL`.
-Vertex signs in with Google's application default credentials and runs no other program: the file named by
-`GOOGLE_APPLICATION_CREDENTIALS`, else the one `gcloud auth application-default login` writes, else the
-metadata server of a Google Cloud machine. A user login works; other credential types are refused.
-`tests/test_replay.py` runs the whole loop against `tests/fake.py`, a provider that plays back scripted replies.
-`tests/test_anthropic.py` checks that provider's request, stream reading and retries against recorded
-event streams in `tests/streams/`, and `tests/test_openai.py` does the same for the other one with streams
-written by hand. `tests/test_calendar.py` covers the calendar, `mote serve`, the senses and a home with no git.
-`tests/test_adapter.py` runs the example in `examples/adapter/`, and `tests/test_budget.py` checks the count of lines.
-181 tests, about 55 seconds. One of them fails when mote grows past 2,700 lines, and so does `python3 scripts/loc.py` in CI.
+182 tests, about 55 seconds. One of them fails when mote grows past 2,700 lines, and so does `python3 scripts/loc.py`
+in CI.
+
+Where the model is called. The loop speaks plain messages, and two files talk to a model API, over HTTPS with `urllib`:
+
+- `mote/providers/anthropic.py` reads the key from `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) and honours
+  `ANTHROPIC_BASE_URL`. It also serves Vertex.
+- `mote/providers/openai.py` talks to any server with the chat completions API.
+
+How Vertex signs in. It uses Google's application default credentials and runs no other program. It looks, in order, at:
+
+1. the file named by `GOOGLE_APPLICATION_CREDENTIALS`,
+2. the file that `gcloud auth application-default login` writes,
+3. the metadata server of a Google Cloud machine.
+
+A user login works; other credential types are refused.
+
+The tests:
+
+| File | What it covers |
+|---|---|
+| `tests/test_replay.py` | The whole loop, against `tests/fake.py`, a provider that plays back scripted replies |
+| `tests/test_anthropic.py` | That provider's request, stream reading and retries, against recorded event streams in `tests/streams/` |
+| `tests/test_openai.py` | The same for the other provider, with streams written by hand |
+| `tests/test_calendar.py` | The calendar, `mote serve`, the senses and a home with no git |
+| `tests/test_adapter.py` | The example in `examples/adapter/` |
+| `tests/test_budget.py` | The count of lines |
