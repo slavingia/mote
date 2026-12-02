@@ -721,7 +721,9 @@ results of the current tool calls, as a message does. A reply with no tool call 
 that is stopped kills it),
 `tools` (the tools the model gets, all four by default. A shorter list takes tools away: `["bash", "mcp"]` has no file
 tools, and `[]` is a model that can only answer, with `SOUL.md` as its whole prompt. A client uses a home with `[]` for
-text it does not trust, and for a person who gets no shell),
+text it does not trust, and for a person who gets no shell. `mote --tools bash,mcp` gives one run fewer of the home's
+tools, and never more: a client whose checks stand in the shell uses it, so that every file the agent touches goes
+through a command),
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time),
 `whisper` (the command of whisper.cpp, for `mote listen`),
 `to` (the URL that gets what a calendar event said).
