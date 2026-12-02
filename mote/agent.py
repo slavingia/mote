@@ -141,8 +141,8 @@ class Agent:
     def note(self, text):
         if self.sink:
             self.sink({"type": "note", "text": text.strip()})
-        else:
-            print(f"\033[2m{text}\033[0m", file=sys.stderr, flush=True)
+        else:  # dim for a person at a terminal; plain in a file, a pipe or the shell of another mote, and with NO_COLOR
+            print(f"\033[2m{text}\033[0m" if sys.stderr.isatty() and not os.environ.get("NO_COLOR") else text, file=sys.stderr, flush=True)
 
     def _state(self, replace=(), **patch):
         """Change the state of the session, and tell a client what changed."""

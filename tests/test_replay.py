@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
 
@@ -58,6 +59,18 @@ class Replay(unittest.TestCase):
         self.assertEqual(lines[1:], [{"role": "user", "content": "hi"},
                                      {"role": "assistant", "content": [{"type": "text", "text": "hello"}]}])
         self.assertEqual(len(a.path.with_suffix(".usage").read_text().splitlines()), 1)
+
+    def test_a_note_is_dim_only_for_a_person_at_a_terminal(self):
+        class Stderr(io.StringIO):
+            def isatty(self):
+                return self.tty
+        agent = self.agent([])
+        for tty, no_color, dim in ((True, "", True), (True, "1", False), (False, "", False)):
+            err = Stderr()
+            err.tty = tty
+            with contextlib.redirect_stderr(err), mock.patch.dict(os.environ, {"NO_COLOR": no_color}):
+                agent.note("  done")
+            self.assertEqual(err.getvalue(), "\033[2m  done\033[0m\n" if dim else "  done\n")
 
     def test_a_turn_on_a_later_day_tells_the_model_the_date(self):
         from datetime import date
