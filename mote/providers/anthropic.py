@@ -44,7 +44,7 @@ class Provider:
         body = {
             "model": cfg["model"],
             "max_tokens": cfg["max_tokens"],
-            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            **({"system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]} if system else {}),  # a home with no tools and no soul has no prompt
             **({"tools": tools} if tools else {}),
             "messages": messages,
             "cache_control": {"type": "ephemeral"},  # moves the cache point to the end of the conversation
