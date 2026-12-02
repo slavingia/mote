@@ -96,6 +96,20 @@ class Replay(unittest.TestCase):
         self.assertEqual(a.messages[-1], {"role": "assistant", "content": [{"type": "text", "text": "done"}]})
         self.assertEqual((a.calls, spent["in"]), (1, 20))
 
+    def test_a_home_with_no_tools_is_a_model_that_can_only_answer(self):
+        a = self.agent([reply(call("bash", {"cmd": "touch made"})), reply(text("I can only answer."))], cfg={**CFG, "tools": []})
+        self.turn(a, "make a file")
+        self.assertEqual(self.fake.requests[0]["tools"], [])
+        self.assertEqual(self.fake.requests[0]["system"], home.read("SOUL.md"))  # no harness text: it is about tools
+        self.assertFalse(os.path.exists(os.path.join(self.cwd, "made")))  # a call the model wrote anyway is not run
+        self.assertIn("Unknown tool", self.result(self.fake.requests[1])["content"])
+
+    def test_a_shorter_list_of_tools_takes_the_others_away(self):
+        a = self.agent([reply(call("edit", {"path": "made", "new": "x"})), reply(text("done"))], cfg={**CFG, "tools": ["bash"]})
+        self.turn(a, "make a file")
+        self.assertEqual([t["name"] for t in self.fake.requests[0]["tools"]], ["bash"])
+        self.assertFalse(os.path.exists(os.path.join(self.cwd, "made")))
+
     def test_time_is_split_between_the_model_and_the_tools(self):
         a = self.agent([reply(call("bash", {"cmd": "sleep 0.6"})), reply(text("done"))])
         self.turn(a, "wait")

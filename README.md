@@ -10,11 +10,11 @@ About 2,300 lines of Python in 17 files. No dependencies: only the standard libr
 | Code | 2,286 lines of Python, without blank lines and comments (`python3 scripts/loc.py`; a test and CI fail past 2,700) |
 | Tools the model sees | 4: `bash`, `read`, `edit`, `mcp` |
 | Commands | 15 |
-| Settings in `config.json` | 19 |
+| Settings in `config.json` | 20 |
 | Fixed part of every request | About 3,800 characters in a new home: the system prompt (2,700) and three tool schemas (1,100). The `mcp` tool adds 300 when a server is named. That is about 950 tokens at 4 characters each; a real tokenizer counts more, and a provider adds its own text when tools are sent. On a real home, with 4,000 characters of memory in the prompt, the smallest ask was 3,791 tokens (#104) |
-| Tests | 175, with no model call |
+| Tests | 180, with no model call |
 
-Counted on 2026-12-01.
+Counted on 2026-12-02.
 
 ## What it has
 
@@ -719,6 +719,9 @@ profile 50` picks 50 sessions at random, replays them, and lists each part with 
 returns its output so far and its pid. When it ends, its output and exit code go to the model in the same turn, after the
 results of the current tool calls, as a message does. A reply with no tool call waits for it, with no model call. A turn
 that is stopped kills it),
+`tools` (the tools the model gets, all four by default. A shorter list takes tools away: `["bash", "mcp"]` has no file
+tools, and `[]` is a model that can only answer, with `SOUL.md` as its whole prompt. A client uses a home with `[]` for
+text it does not trust, and for a person who gets no shell),
 `parallel` (`false` runs the tool calls of one reply in the order written, not at the same time),
 `whisper` (the command of whisper.cpp, for `mote listen`),
 `to` (the URL that gets what a calendar event said).

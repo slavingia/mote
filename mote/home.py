@@ -28,6 +28,7 @@ DEFAULTS = {
     "body_in_prompt": 4000,  # chars of BODY.md carried in every request; the rest is recalled by search
     "output_cap": 8000,  # max chars of one tool result
     "background_after": 120,  # seconds after which a shell command goes on in the background; the turn gets its result when it ends
+    "tools": ["bash", "read", "edit", "mcp"],  # the tools the model gets. [] is a model that can only answer: no shell, no files, no memory to write
     "parallel": True,  # run the tool calls of one reply at the same time; false runs them in the order written
     "whisper": "",  # the command of whisper.cpp with its model, for `mote listen`: "whisper-cli -m ~/models/ggml-base.en.bin"
     "to": "",  # the URL that gets what a calendar event said; an event's own `to:` wins
@@ -143,6 +144,8 @@ def system_prompt(cfg, cwd, servers):
     for 2.87M): the steps of the long tasks grew by a half and their results by a third, and a step sends all before
     it again. So what is there is what keeps the steps few and their results small. A line leaves when a benchmark of
     whole tasks says that it costs nothing to take it out, and not before."""
+    if not cfg["tools"]:  # the harness text is about tools; with none, the soul is the whole prompt
+        return read("SOUL.md")
     values = {"home": HOME, "src": SRC, "git": tracked(), "body_in_prompt": cfg["body_in_prompt"],
               "memory": memory(cfg["body_in_prompt"]), "connectors": ", ".join(servers) or "(none)", "cwd": cwd,
               "skills": sum("SKILL.md" in files for _, _, files in os.walk(HOME / "skills")),

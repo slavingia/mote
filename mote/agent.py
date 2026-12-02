@@ -260,7 +260,7 @@ class Agent:
 
         started = time.monotonic()
         try:
-            reply = self.provider.request(self.system, self.messages + list(more), tools.schemas(), self.cfg, on_text)
+            reply = self.provider.request(self.system, self.messages + list(more), tools.schemas(self.cfg), self.cfg, on_text)
         except providers.StatusError as e:
             if not refused_thought(e, self.messages):
                 raise
@@ -271,7 +271,7 @@ class Agent:
             self.note("  the server refused the earlier thoughts; sent again without them")
             self.messages = drop_thoughts(self.messages)
             self._write({"refused": str(e)})
-            reply = self.provider.request(self.system, self.messages + list(more), tools.schemas(), self.cfg, on_text)
+            reply = self.provider.request(self.system, self.messages + list(more), tools.schemas(self.cfg), self.cfg, on_text)
         think(now=True)
         took = time.monotonic() - started
         self.secs["model"] += took
