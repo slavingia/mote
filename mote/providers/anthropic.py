@@ -118,18 +118,33 @@ class Provider:
 
     def stream(self, body, on_text, retries=RETRIES):
         """One streamed request, joined into the final message (a plain dict)."""
-        try:
-            resp = self.send(*self.post(body), retries)
-        except AuthError:
-            if not (self.vertex and self.token):
-                raise
-            self.token = None  # revoked or expired early: one more try with a new token
-            resp = self.send(*self.post(body), retries)
-        with resp:
+        shown = False
+
+        def show(piece, thinking=False):
+            nonlocal shown
+            shown = True
+            on_text(piece, thinking)
+
+        for attempt in range(retries + 1):
             try:
-                return accumulate(resp, on_text)
-            except (OSError, http.client.HTTPException) as e:  # never retried: text may have been shown
-                raise Unreachable(f"the stream broke off: {e}") from e
+                resp = self.send(*self.post(body), retries)
+            except AuthError:
+                if not (self.vertex and self.token):
+                    raise
+                self.token = None  # revoked or expired early: one more try with a new token
+                resp = self.send(*self.post(body), retries)
+            with resp:
+                try:
+                    return accumulate(resp, show)
+                except (OSError, http.client.HTTPException) as e:  # never retried: text may have been shown
+                    raise Unreachable(f"the stream broke off: {e}") from e
+                except (StatusError, RateLimited) as e:
+                    # An error event inside the stream (a gateway's "upstream stream ended", an
+                    # overloaded_error) is the failure a 5xx at connect time is, and takes the same
+                    # retries: but only while nothing has been handed to the caller to read.
+                    if shown or attempt == retries or not recoverable(e):
+                        raise
+                    self.sleep(pause(attempt, {}))
 
     def send(self, url, headers, data, retries):
         """The open response. Like the SDK: two retries on 408, 409, 429, 5xx or a lost connection."""
@@ -167,6 +182,11 @@ def failure(status, message):
     """The SDK's sorting: 401 is a sign-in failure, 429 a rate limit, anything else a plain status."""
     kind = {401: AuthError, 429: RateLimited}.get(status)
     return kind(message) if kind else StatusError(status, message)
+
+
+def recoverable(e):
+    """A mid-stream error worth another request: the same statuses send() retries."""
+    return isinstance(e, RateLimited) or e.status in (408, 409, 429) or e.status >= 500
 
 
 def api_error(e):

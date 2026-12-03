@@ -25,6 +25,11 @@ def sse(*events):
     return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events)
 
 
+def error_event(kind, message):
+    """A stream whose only event is an error: what a gateway sends when it gives up mid-request."""
+    return sse({"type": "error", "error": {"type": kind, "message": message}})
+
+
 def message(blocks, stop="tool_use", usage=None):
     """A stream that sends each block whole in its start event, but text as a delta, as the API does."""
     usage = usage or {"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 30,
@@ -190,9 +195,26 @@ class AnthropicProvider(unittest.TestCase):
 
     def test_error_event_in_the_stream_raises(self):
         with self.assertRaises(providers.StatusError) as e:
-            self.request((STREAMS / "error.sse").read_text())
+            self.request((STREAMS / "error.sse").read_text(), message(BLOCKS))
         self.assertEqual((e.exception.status, e.exception.message), (529, "Overloaded"))
-        self.assertEqual((len(self.opener.requests), self.sleeps), (1, []))
+        self.assertEqual((len(self.opener.requests), self.sleeps), (1, []))  # half a sentence was shown
+
+    def test_an_error_before_any_text_is_retried(self):
+        r, streamed = self.request(error_event("api_error", "Upstream stream ended before terminal chunk"),
+                                   message(BLOCKS))
+        self.assertEqual((r.stop, streamed), ("tool_use", ["Reading it."]))
+        self.assertEqual((len(self.opener.requests), len(self.sleeps)), (2, 1))
+
+    def test_a_repeated_error_before_any_text_gives_up_after_the_retries(self):
+        err = error_event("overloaded_error", "Overloaded")
+        with self.assertRaises(providers.StatusError) as e:
+            self.request(err, err, err, message(BLOCKS))
+        self.assertEqual((e.exception.status, len(self.opener.requests)), (529, 3))
+
+    def test_an_error_before_any_text_that_is_not_recoverable_is_not_retried(self):
+        with self.assertRaises(providers.StatusError) as e:
+            self.request(error_event("invalid_request_error", "bad request"), message(BLOCKS))
+        self.assertEqual((e.exception.status, len(self.opener.requests)), (400, 1))
 
     def test_a_stream_that_ends_early_is_not_a_finished_reply(self):
         raw = (STREAMS / "tool.sse").read_text()
