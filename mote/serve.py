@@ -80,7 +80,7 @@ def answer(text, images, user, provider=None, on_text=None, cfg=None, name=""):
     with TURN:  # the session is looked up here, not before the wait: a write of the client may have made its files meanwhile
         path = session(user)
         agent = Agent(cfg or home.config(), resume=path if path.exists() else None, provider=provider)
-        agent.path = path
+        agent.path, agent.user = path, name or user
         if user:
             agent._state(user=str(user), **({"users": {name: round(time.time(), 2)}} if name else {}))  # who the session is with, so the agent can list its sessions and write to one
         agent.sink = lambda e: notes.append(e["text"]) if e["type"] == "note" else on_text and e["type"] == "text" and on_text(e["text"])

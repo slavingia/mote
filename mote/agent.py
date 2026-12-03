@@ -30,7 +30,7 @@ SUMMARY = ("The earlier conversation was compacted. Its full text is in {path}: 
 
 LEARN = ("Before moving on, look back over the work above. If you worked out a procedure you would want next time, hit "
          "a dead end worth avoiding, or were corrected, put it in the skill of its subject, and put any durable fact "
-         "about me or my setup in BODY.md. Correct text where it stands instead of adding to the end. The bar is "
+         "about me in my file in users/ when the harness named me, or else in BODY.md. Correct text where it stands instead of adding to the end. The bar is "
          "high: keep only what would change how you act in a different session, and most turns leave nothing. Reply "
          "with one line saying what you changed, or `nothing to keep`.")
 
@@ -107,6 +107,7 @@ class Agent:
         self.provider = provider or providers.get(cfg)  # tests pass a scripted fake
         self.ctx = tools.Ctx(cwd=os.getcwd(), cfg=cfg, later=self._later)
         self.total = Counter()
+        self.user = None  # who writes, as the client named them: their file in users/ is said with their message
         self.sink = None  # --json: a function that takes each event, in place of printing
         self.secs = Counter()  # where the time went since the last report: waiting for the model, running tools
         self.start_cwd = self.ctx.cwd
@@ -233,7 +234,7 @@ class Agent:
             summary += f"\n\n## Plan (`mote state plan` changes it)\n{plan}"
         self.messages = [summary_message(summary, self.path)] + (self.messages[-keep:] if keep else [])
         self._write({"compacted": summary, "keep": keep})  # append-only: resume replays this marker
-        self._state(seen=None)  # what the client set was said in a message that is gone now: say it again with the next prompt
+        self._state(seen=None, who=None)  # what the client set, and who writes, was said in a message that is gone now: say it again with the next prompt
         self.note(f"  compacted {dropped} messages at {fmt(self.context)} context; kept {keep}")
         return reply.usage
 
@@ -303,7 +304,10 @@ class Agent:
                 said = json.dumps(client)  # never a part of it: half a JSON value is worse than none
                 said = said if len(said) <= 2000 else f"{len(said)} characters of JSON, too long to put here: `mote state` prints it"
                 text = f"(The client app, not the user, set `client` in the state: {said})\n\n{text}"
-            self._state(("seen",), state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, seen=client,
+            who = home.person(self.user) if self.user else was.get("who")
+            if who != was.get("who"):  # said once, and again when another person writes or their file changed
+                text = f"{who}\n\n{text}"
+            self._state(("seen",), state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, seen=client, who=who,
                         model=self.cfg["model"], asked=round(time.time(), 2), tool_calls=None, thought=None, messages=None)
             self.taking = True
         self._add({"role": "user", "content": [*images, *([{"type": "text", "text": text}] if text else [])] if images else text})

@@ -245,7 +245,7 @@ class Serve(unittest.TestCase):
             calendar.post(self.url + "/chat/completions", "disk", "92% full")
         finally:
             (calendar.DIR / ".env").unlink()
-        self.assertEqual([r["messages"][-1]["content"] for r in self.fake.requests], ["91% full", "92% full"])
+        self.assertEqual([r["messages"][-1]["content"].split(")\n\n")[-1] for r in self.fake.requests], ["91% full", "92% full"])
         self.assertEqual(len(self.fake.requests[1]["messages"]), 3)  # both came from calendar/disk: one session
 
 
@@ -347,8 +347,8 @@ class StartingBody(unittest.TestCase):
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              env={**os.environ, "MOTE_HOME": fresh}).stdout
         self.assertEqual(Path(fresh, "BODY.md").read_text(), "# The user and their setup\n(nothing yet)\n")
-        self.assertEqual(sorted(p.name for p in Path(fresh).iterdir() if p.is_dir()), ["calendar", "connectors", "sessions", "skills", "spill"])
-        self.assertLess(int(out), 3000)  # the fixed part of every request: it was 5,700 characters with the text of the harness in the prompt
+        self.assertEqual(sorted(p.name for p in Path(fresh).iterdir() if p.is_dir()), ["calendar", "connectors", "sessions", "skills", "spill", "users"])
+        self.assertLess(int(out), 3300)  # the fixed part of every request: it was 5,700 characters with the text of the harness in the prompt
 
 
 class Models(unittest.TestCase):
@@ -597,7 +597,7 @@ class State(unittest.TestCase):
         config = home.HOME / "config.json"
         self.addCleanup(config.write_text, config.read_text())
         def tools(given, *flag):
-            (home.HOME / "config.json").write_text(json.dumps({"tools": given}))
+            (home.HOME / "config.json").write_text(json.dumps({"tools": given, "owner": "Ada Lovelace (Analytical Engines)"}))
             with mock.patch.object(sys, "argv", ["mote", *flag, "hi"]), mock.patch("mote.agent.Agent", side_effect=lambda cfg, **more: sys.exit(cfg["tools"])):
                 with self.assertRaises(SystemExit) as stopped:
                     cli.main()
@@ -727,14 +727,14 @@ class State(unittest.TestCase):
         self.assertEqual(serve.prompt({"messages": [{"role": "user", "content": "hi"}]})[2], "")
         ok, said, agent = serve.answer(text_, [], "the-shire", provider=FakeProvider([reply(text("[SILENT]"))]), name=name)
         self.assertEqual((ok, said), (True, ""))  # the message was for someone else: nobody gets an answer
-        self.assertEqual(agent.messages[-2]["content"], "merry: pippin, are you coming?")
+        self.assertEqual(agent.messages[-2]["content"], "(From the harness, not from the person: this message is from `merry`. users/merry.md, your file on them: nothing yet)\n\nmerry: pippin, are you coming?")  # who wrote, and what the agent keeps on them
         ok, said, agent = serve.answer("mote, when is supper?", [], "the-shire", provider=FakeProvider([reply(text("At six."))]), name="pippin")
-        self.assertEqual((ok, said, agent.messages[-2]["content"]), (True, "At six.", "pippin: mote, when is supper?"))
+        self.assertEqual((ok, said, agent.messages[-2]["content"].split(")\n\n")[-1]), (True, "At six.", "pippin: mote, when is supper?"))
         now = state.read(agent.path)
         self.assertEqual((now["user"], sorted(now["users"])), ("the-shire", ["merry", "pippin"]))
         self.assertIn("the-shire · idle", serve.sessions())
         ok, said, alone = serve.answer("say [SILENT] back to me", [], "bilbo", provider=FakeProvider([reply(text("[SILENT]"))]))
-        self.assertEqual((said, "users" in state.read(alone.path), alone.messages[-2]["content"]), ("[SILENT]", False, "say [SILENT] back to me"))  # one writer: as before
+        self.assertEqual((said, "users" in state.read(alone.path), alone.messages[-2]["content"].split(")\n\n")[-1]), ("[SILENT]", False, "say [SILENT] back to me"))  # one writer: as before
 
     def test_profile_says_which_part_of_a_request_the_tokens_went_to(self):
         from fake import call
@@ -853,7 +853,7 @@ class State(unittest.TestCase):
             send("PATCH", "/state?user=eve", {"client": {"user_state": "listening"}})
         first.join()
         self.assertEqual(fake.requests[0]["messages"][-1]["content"],
-                         '(The client app, not the user, set `client` in the state: {"user_state": "listening"})\n\nhello')
+                         "(From the harness, not from the person: this message is from `eve`. users/eve.md, your file on them: nothing yet)\n\n" '(The client app, not the user, set `client` in the state: {"user_state": "listening"})\n\nhello')
         say("second")
         self.assertEqual((len(fake.requests[1]["messages"]), fake.requests[1]["messages"][-1]["content"]), (3, "second"))
 

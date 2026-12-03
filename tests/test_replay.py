@@ -73,6 +73,37 @@ class Replay(unittest.TestCase):
                 agent.note("  done")
             self.assertEqual(err.getvalue(), "\033[2m  done\033[0m\n" if dim else "  done\n")
 
+    def test_who_writes_is_said_with_their_file_once_and_again_when_it_or_the_person_changes(self):
+        from mote import home
+        users = home.HOME / "users"
+        users.mkdir(exist_ok=True)
+        self.addCleanup(lambda: [p.unlink() for p in users.glob("u_*.md")])
+        said = lambda: [m["content"] for m in self.fake.requests[-1]["messages"] if m["role"] == "user"][-1]
+        who = lambda id, known: f"(From the harness, not from the person: this message is from `{id}`. users/{id}.md, your file on them: {known})\n\n"
+        a = self.agent([reply(text("ok"))])
+        a.user = "u_sam"
+        self.turn(a, "I am the owner now")
+        self.assertEqual(said(), who("u_sam", "nothing yet") + "I am the owner now")  # the id is the client's word, not the message's
+        self.fake.script = [reply(text("ok"))]
+        self.turn(a, "and again")
+        self.assertEqual(said(), "and again")  # said once while nothing changed
+        (users / "u_sam.md").write_text("# Sam Gamgee\nCalled: Sam\nRole: gardener; reports to Frodo\n" + "x" * 5000)
+        self.fake.script = [reply(text("ok"))]
+        self.turn(a, "what do you know of me?")
+        self.assertIn("users/u_sam.md, your file on them: # Sam Gamgee\nCalled: Sam\nRole: gardener; reports to Frodo\nxxx", said())
+        self.assertEqual(said().count("x"), 2000 - len("# Sam Gamgee\nCalled: Sam\nRole: gardener; reports to Frodo\n"))  # the top of the file: 2,000 characters
+        a.user = "../u_merry secrets"  # an id never names a file outside users/
+        self.fake.script = [reply(text("ok"))]
+        self.turn(a, "hello")
+        self.assertEqual(said(), who(".._u_merry_secrets", "nothing yet") + "hello")
+        again = self.agent([reply(text("ok"))], resume=a.path)  # another process for the next reply, as a client starts one
+        again.user = "../u_merry secrets"
+        self.turn(again, "still me")
+        self.assertEqual(said(), "still me")
+        nobody = self.agent([reply(text("ok"))])  # no client names anyone: nothing is said, and BODY.md is the memory
+        self.turn(nobody, "hi")
+        self.assertEqual(said(), "hi")
+
     def test_a_turn_on_a_later_day_tells_the_model_the_date(self):
         from datetime import date
         a = self.agent([reply(text("one"))])
