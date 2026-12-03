@@ -29,7 +29,7 @@ class FakeProvider:
     def __init__(self, script):
         self.script, self.requests = list(script), []
 
-    def request(self, system, messages, tools, cfg, on_text):
+    def request(self, system, messages, tools, cfg, on_text, retry_after_text=False):
         # The loop keeps appending to the same list.
         self.requests.append(copy.deepcopy({"system": system, "messages": messages, "tools": tools}))
         if not self.script:

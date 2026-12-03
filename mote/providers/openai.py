@@ -27,7 +27,9 @@ class Provider:
             urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect).open
         self.sleep = sleep
 
-    def request(self, system, messages, tools, cfg, on_text):
+    def request(self, system, messages, tools, cfg, on_text, retry_after_text=False):
+        # retry_after_text is accepted so the loop calls every provider the same way; this shape has no
+        # mid-stream retry for it to change.
         # No max_tokens and no effort by default: the servers of this shape do not agree on their names or limits.
         body = {"model": cfg["model"], "messages": chat(system, messages), "stream": True,
                 "stream_options": {"include_usage": True}}

@@ -216,6 +216,12 @@ class AnthropicProvider(unittest.TestCase):
             self.request(error_event("invalid_request_error", "bad request"), message(BLOCKS))
         self.assertEqual((e.exception.status, len(self.opener.requests)), (400, 1))
 
+    def test_a_job_retries_an_error_after_text_because_nothing_was_read(self):
+        p = self.provider((STREAMS / "error.sse").read_text(), message(BLOCKS))  # a job reads no text
+        r = p.request("the prompt", [{"role": "user", "content": "hi"}], [{"name": "read"}], CFG,
+                      lambda piece, thinking=False: None, retry_after_text=True)
+        self.assertEqual((r.stop, len(self.opener.requests), len(self.sleeps)), ("tool_use", 2, 1))
+
     def test_a_stream_that_ends_early_is_not_a_finished_reply(self):
         raw = (STREAMS / "tool.sse").read_text()
         with self.assertRaises(providers.Unreachable) as e:  # cut after a text delta: no stop reason yet

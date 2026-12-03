@@ -40,7 +40,7 @@ class Provider:
         self.vertex = cfg["provider"] == "vertex" and (cfg["vertex_project"], cfg["vertex_region"])
         self.token, self.token_until = None, 0.0
 
-    def request(self, system, messages, tools, cfg, on_text):
+    def request(self, system, messages, tools, cfg, on_text, retry_after_text=False):
         body = {
             "model": cfg["model"],
             "max_tokens": cfg["max_tokens"],
@@ -52,7 +52,7 @@ class Provider:
             "output_config": {"effort": cfg["effort"]},
             "stream": True,
         }
-        msg = self.stream(body, on_text)
+        msg = self.stream(body, on_text, retry_after_text=retry_after_text)
         return Reply(msg["content"], STOP.get(msg["stop_reason"], "end"), plain(msg["usage"]))
 
     def post(self, body):
@@ -116,7 +116,7 @@ class Provider:
         except (OSError, ValueError, KeyError) as e:  # the error names the status or the field, never a secret
             raise AuthError(f"{fix} ({e})") from e
 
-    def stream(self, body, on_text, retries=RETRIES):
+    def stream(self, body, on_text, retries=RETRIES, retry_after_text=False):
         """One streamed request, joined into the final message (a plain dict)."""
         shown = False
 
@@ -141,8 +141,9 @@ class Provider:
                 except (StatusError, RateLimited) as e:
                     # An error event inside the stream (a gateway's "upstream stream ended", an
                     # overloaded_error) is the failure a 5xx at connect time is, and takes the same
-                    # retries: but only while nothing has been handed to the caller to read.
-                    if shown or attempt == retries or not recoverable(e):
+                    # retries: but only while nothing has been handed to the caller to read, unless
+                    # the caller reads nothing at all (a job, whose text goes nowhere).
+                    if (shown and not retry_after_text) or attempt == retries or not recoverable(e):
                         raise
                     self.sleep(pause(attempt, {}))
 

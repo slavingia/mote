@@ -680,7 +680,7 @@ class State(unittest.TestCase):
         from mote.cli import run_turn
 
         class Stopped(FakeProvider):  # the person stops while the model is asked to look back
-            def request(self, system, messages, tools, cfg, on_text):
+            def request(self, system, messages, tools, cfg, on_text, retry_after_text=False):
                 if not self.script:
                     raise KeyboardInterrupt
                 return super().request(system, messages, tools, cfg, on_text)
