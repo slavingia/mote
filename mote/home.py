@@ -12,6 +12,7 @@ HOME = Path(os.environ.get("MOTE_HOME", "~/.mote")).expanduser().resolve()
 SRC = Path(__file__).resolve().parent.parent
 
 DEFAULTS = {
+    "owner": "",  # who the agent works for, with their organization: "Ada Lovelace (Analytical Engines)". Required: no turn runs without it
     "learn_after": 8,  # after a turn with this many tool calls, one more turn to put what was learned in skills and memory (0 = never)
     "provider": "anthropic",  # "anthropic", "vertex", or "openai" for any server with the chat completions API
     "base_url": "",  # "openai" only: the server, up to /v1. Empty means api.openai.com
@@ -58,13 +59,32 @@ def init():
     defaults = {
         "SOUL.md": SOUL,
         "BODY.md": (Path(__file__).parent / "BODY.md").read_text(),  # empty: what every mote knows about itself is in HARNESS.md
-        "config.json": json.dumps(DEFAULTS, indent=2) + "\n",
+        "config.json": json.dumps({**DEFAULTS, "owner": ask_owner()}, indent=2) + "\n",
         "mcp.json": json.dumps({"mcpServers": {}}, indent=2) + "\n",
     }
     for name, text in defaults.items():
         if not (HOME / name).exists():
             (HOME / name).write_text(text)
     return True
+
+
+def ask_owner():
+    """The owner at setup: $MOTE_OWNER, or asked at a terminal. Empty leaves the home unable to run until it is set."""
+    if os.environ.get("MOTE_OWNER"):
+        return os.environ["MOTE_OWNER"].strip()
+    if os.isatty(0):
+        try:
+            return input("Who owns this agent? Name and organization: ").strip()
+        except EOFError:
+            pass
+    return ""
+
+
+def owner(cfg):
+    """The owner, or a LookupError that says how to set one: an agent with no owner does not run."""
+    if not str(cfg.get("owner", "")).strip():
+        raise LookupError(f'no owner. Set "owner" in {HOME / "config.json"} to a name and organization, such as "Ada Lovelace (Analytical Engines)"')
+    return cfg["owner"].strip()
 
 
 def tracked():
@@ -144,9 +164,10 @@ def system_prompt(cfg, cwd, servers):
     for 2.87M): the steps of the long tasks grew by a half and their results by a third, and a step sends all before
     it again. So what is there is what keeps the steps few and their results small. A line leaves when a benchmark of
     whole tasks says that it costs nothing to take it out, and not before."""
-    if not cfg["tools"]:  # the harness text is about tools; with none, the soul is the whole prompt
-        return read("SOUL.md")
-    values = {"home": HOME, "src": SRC, "git": tracked(), "body_in_prompt": cfg["body_in_prompt"],
+    who = owner(cfg)
+    if not cfg["tools"]:  # the harness text is about tools; with none, the soul and its owner are the whole prompt
+        return f"{read('SOUL.md')}\n\nYour owner is {who}."
+    values = {"owner": who, "home": HOME, "src": SRC, "git": tracked(), "body_in_prompt": cfg["body_in_prompt"],
               "memory": memory(cfg["body_in_prompt"]), "connectors": ", ".join(servers) or "(none)", "cwd": cwd,
               "skills": sum("SKILL.md" in files for _, _, files in os.walk(HOME / "skills")),
               "system": f"{platform.system()} {platform.machine()}", "date": date.today().isoformat()}

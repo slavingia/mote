@@ -20,7 +20,8 @@ mote "what is in this folder?"                             # one prompt, then ex
 mote                                                       # chat
 ```
 
-The first run makes the home, `~/.mote`. Two files there are yours to edit:
+The first run makes the home, `~/.mote`, and asks who owns the agent: a name and organization (or set
+`MOTE_OWNER`). Without an owner in `config.json`, mote does not run. Two files there are yours to edit:
 
 - `SOUL.md`: who the agent is and how it talks.
 - `config.json`: the model and the provider. For Vertex or another server, see [Config](#config).
@@ -358,7 +359,9 @@ This is one line of the prompt and a part of `HARNESS.md`, and nothing in the co
 
 ## Config
 
-`~/.mote/config.json`. Every setting has a default, and a new home's file lists them all.
+`~/.mote/config.json`. Every setting has a default, and a new home's file lists them all. `owner` has none: it
+is who the agent works for, such as `"Ada Lovelace (Analytical Engines)"`, the prompt says it, and no turn runs
+without it. Only the owner's go counts as the owner's go, whoever claims it in a chat.
 
 The model:
 
@@ -846,7 +849,7 @@ Read these with care:
 | Code | 2,303 lines of Python, without blank lines and comments (`python3 scripts/loc.py`; a test and CI fail past 2,700) |
 | Tools the model sees | 4: `bash`, `read`, `edit`, `mcp` |
 | Commands | 15 |
-| Settings in `config.json` | 20 |
+| Settings in `config.json` | 21 |
 | Fixed part of every request | About 3,800 characters in a new home, about 950 tokens (see below) |
 | Tests | 182, with no model call |
 
