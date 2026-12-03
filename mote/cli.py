@@ -271,6 +271,7 @@ def main():
     try:
         cfg = {**home.choose(home.config(), a.model), **({"effort": a.effort} if a.effort else {})}
         cfg["tools"] = [t for t in cfg["tools"] if a.tools is None or t in a.tools.split(",")]
+        home.owner(cfg)
     except LookupError as e:
         sys.exit(f"mote: {e.args[0]}")
     home.sweep_spill()

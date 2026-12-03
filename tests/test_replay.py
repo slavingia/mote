@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
+os.environ["MOTE_OWNER"] = "Ada Lovelace (Analytical Engines)"
 
 from mote import home, secrets  # noqa: E402
 from mote.agent import ENDED, HEARD, SUMMARY, UPDATE, Agent  # noqa: E402
@@ -100,7 +101,7 @@ class Replay(unittest.TestCase):
         a = self.agent([reply(call("bash", {"cmd": "touch made"})), reply(text("I can only answer."))], cfg={**CFG, "tools": []})
         self.turn(a, "make a file")
         self.assertEqual(self.fake.requests[0]["tools"], [])
-        self.assertEqual(self.fake.requests[0]["system"], home.read("SOUL.md"))  # no harness text: it is about tools
+        self.assertEqual(self.fake.requests[0]["system"], home.read("SOUL.md") + "\n\nYour owner is Ada Lovelace (Analytical Engines).")  # no harness text: it is about tools
         self.assertFalse(os.path.exists(os.path.join(self.cwd, "made")))  # a call the model wrote anyway is not run
         self.assertIn("Unknown tool", self.result(self.fake.requests[1])["content"])
 

@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
+os.environ["MOTE_OWNER"] = "Ada Lovelace (Analytical Engines)"
 
 from mote import home, mcp, secrets, tools  # noqa: E402
 
@@ -247,7 +248,7 @@ class Recall(unittest.TestCase):
         (home.HOME / "BODY.md").write_text("A brace {home} and {nothing} in memory stay as they are.")
         self.addCleanup(lambda: (home.HOME / "BODY.md").write_text(""))
         prompt = home.system_prompt({**CFG, "body_in_prompt": 123}, "/work/dir", ["browser", "servant"])
-        self.assertTrue(prompt.startswith(home.read("SOUL.md") + "\n\n# Harness\nYou run in mote"))
+        self.assertTrue(prompt.startswith(home.read("SOUL.md") + "\n\n# Owner\nYour owner is Ada Lovelace (Analytical Engines)."))
         self.assertIn(f"\n{home.HOME} is your home.", prompt)
         self.assertIn("Its first 123 chars are shown below.", prompt)
         self.assertIn("\n# Body\nA brace {home} and {nothing} in memory stay as they are.\n", prompt)  # one pass: memory is not a template
@@ -280,6 +281,9 @@ class Recall(unittest.TestCase):
         self.assertIn("all I know of one subject", harness)
         self.assertIn("I start a new skill only for a subject that has none", harness)
         self.assertNotIn("skill_index", home.DEFAULTS)
+        self.assertIn("Your owner is Ada Lovelace (Analytical Engines).", prompt)
+        with self.assertRaisesRegex(LookupError, "no owner"):  # an agent with no owner does not run
+            home.system_prompt({**home.config(), "owner": " "}, "/tmp", [])
         self.assertIn("100,000 to 500,000 characters", harness)
         c = tools.Ctx(cwd=str(home.HOME), cfg=CFG)
         thick = tools.run("edit", {"path": "skills/bree/SKILL.md", "new": "---\nname: bree\n---\n# Gates\nSpeak friend and enter.\n" + "a page of lore\n" * 30000}, c)
