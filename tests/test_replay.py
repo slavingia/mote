@@ -285,6 +285,22 @@ class Replay(unittest.TestCase):
         self.assertTrue(self.fake.requests[3]["messages"][-1]["content"][0]["text"].startswith(ENDED))
         self.assertIn({"type": "taken", "id": "m-1"}, events)
 
+    def test_a_turn_that_waits_long_asks_the_model_about_its_own_wait_and_then_waits_twice_as_long(self):
+        # A server: it never ends. The model waits once more, is asked again after twice as long, and then stops it.
+        a = self.agent([reply(call("bash", {"cmd": "echo up; sleep 61.37"})), reply(text("I wait.")), reply(text("Still waiting.")),
+                        reply(call("bash", {"cmd": "pkill -f 'sleep 61.37'; sleep 0.5"})),  # its end comes with this result
+                        reply(text("It was a server. Stopped."))], cfg={**CFG, "background_after": 1, "background_ask": 1})
+        started, real, asked = time.monotonic(), self.fake.request, []
+        self.fake.request = lambda *args: asked.append(time.monotonic() - started) or real(*args)
+        self.turn(a, "serve it")
+        first, second = (self.fake.requests[n]["messages"][-1]["content"] for n in (2, 3))
+        self.assertEqual(len(first), 1)
+        self.assertTrue(first[0]["text"].startswith("(From the harness, not the user: this turn has waited 0 minutes and pid "), first)
+        self.assertIn("still runs", second[0]["text"])
+        self.assertGreater(asked[3] - asked[2], 1.9)  # the second wait was twice the first
+        self.assertLess(asked[2] - asked[1], 1.9)
+        self.assertEqual((a.running, a.answer, a.asked), (set(), "It was a server. Stopped.", 0))
+
     def test_a_stopped_turn_kills_its_commands_in_the_background(self):
         a = self.agent([reply(call("bash", {"cmd": "sleep 30"})), reply(text("waiting"))], cfg={**CFG, "background_after": 1})
         real = self.fake.request

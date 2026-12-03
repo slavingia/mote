@@ -38,6 +38,12 @@ LEARN = ("Before moving on, look back over the work above. If you worked out a p
 HEARD = ("(The user sent this while you work. Nothing was stopped. Answer it in a line or two now, then go on with the "
          "work, unless it asks you to stop or to change course.)\n\n")
 ENDED = "(A command that you left in the background ended. This is its result, not a message of the user.)\n\n"
+# No rule can say whether a command will end, so the wait steps outside itself and asks the one who started it.
+STILL = ("(From the harness, not the user: this turn has waited {mins} minutes and pid {pids} still runs. Nothing can tell "
+         "whether a command will ever end, so you judge. One that ends on its own (a build, a test run): reply with no tool "
+         "call and the turn waits on; it asks you again after twice as long. One that never ends on its own (a server, a "
+         "watcher) would hold this turn for ever: stop it with kill -- -<pid>, and if it must stay up, start it again as "
+         "`command > file 2>&1 &`, which holds nothing.)")
 
 
 def summary_message(text, path):
@@ -119,6 +125,7 @@ class Agent:
         self.telling = threading.Condition()  # notified when a message comes or a command in the background ends
         self.waiting, self.taking = [], False  # --json: messages for the running turn, and whether one runs
         self.running, self.ended = set(), []  # commands of this turn in the background, and the results of those that ended
+        self.waited, self.asked = 0, 0  # seconds this turn waited for them with no model call, and how often it asked the model about that
         if resume:
             # Reuse the stored prompt byte for byte: history is only ever appended to.
             lines = [json.loads(line) for line in resume.read_text().splitlines()]
@@ -191,10 +198,15 @@ class Agent:
     def _wait(self, aside):
         """The model stopped while a command runs in the background: wait, with no model call, for its end or a message."""
         self.note("  waiting for a command in the background")
+        started, limit = time.monotonic(), self.cfg["background_ask"] * 2 ** self.asked  # each wait twice the last
         with self.telling:
-            while self.running and not self.ended and (aside or not self.waiting):
-                self.telling.wait(1)
-        return ([] if aside else self._inbox("taken")) + self._results()
+            while self.running and not self.ended and (aside or not self.waiting) and time.monotonic() - started < limit:
+                self.telling.wait(min(1, limit))
+            still = sorted(p.pid for p in self.running) if time.monotonic() - started >= limit and not self.ended else []
+        self.waited += time.monotonic() - started
+        self.asked += bool(still)
+        ask = [{"type": "text", "text": STILL.format(mins=round(self.waited / 60), pids=", ".join(map(str, still)))}] if still else []
+        return ([] if aside else self._inbox("taken")) + self._results() + ask
 
     def _inbox(self, kind):
         """The messages that came for this turn, each said once to the client: `taken` now, or `left` at its end."""
@@ -376,7 +388,7 @@ class Agent:
         finally:
             if not aside:
                 with self.telling:  # a turn that was stopped leaves no command behind, as with one that runs in front
-                    gone, self.running, self.ended = self.running, set(), []
+                    gone, self.running, self.ended, self.waited, self.asked = self.running, set(), [], 0, 0
                 for proc in gone:
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(proc.pid, signal.SIGKILL)
