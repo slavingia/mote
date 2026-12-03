@@ -29,6 +29,7 @@ DEFAULTS = {
     "body_in_prompt": 4000,  # chars of BODY.md carried in every request; the rest is recalled by search
     "output_cap": 8000,  # max chars of one tool result
     "background_after": 120,  # seconds after which a shell command goes on in the background; the turn gets its result when it ends
+    "background_ask": 600,  # seconds a turn waits for such a command with no model call before it asks the model whether it will ever end; twice as long each time after
     "tools": ["bash", "read", "edit", "mcp"],  # the tools the model gets. [] is a model that can only answer: no shell, no files, no memory to write
     "parallel": True,  # run the tool calls of one reply at the same time; false runs them in the order written
     "whisper": "",  # the command of whisper.cpp with its model, for `mote listen`: "whisper-cli -m ~/models/ggml-base.en.bin"

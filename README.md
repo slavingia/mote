@@ -413,6 +413,7 @@ The tools:
 | `tools` | The tools the model gets: all four by default |
 | `parallel` | `false` runs the tool calls of one reply in the order written, not at the same time |
 | `background_after` | Seconds after which a shell command goes on in the background (120) |
+| `background_ask` | Seconds a turn waits for such a command before it asks the model whether it will ever end (600), then twice as long each time |
 | `whisper` | The command of whisper.cpp, for `mote listen` |
 | `to` | The URL that gets what a calendar event said |
 
@@ -430,6 +431,11 @@ A command that runs long. After `background_after` seconds a shell command is no
 - When the command ends, its output and exit code go to the model in the same turn, after the results of the current
   tool calls, as a message does.
 - A reply with no tool call waits for it, with no model call.
+- No rule can tell a build that takes an hour from a server that never ends, so the wait asks the one who started it.
+  After `background_ask` seconds the model is told what still runs and for how long. It waits on with a reply that has
+  no tool call, or stops the command and starts a server again as `command > file 2>&1 &`, which holds nothing. Each
+  wait is twice the last (10 minutes, 20, 40), so a long build costs a few short model calls and a turn never hangs
+  unseen.
 - A turn that is stopped kills it.
 
 ### Other models

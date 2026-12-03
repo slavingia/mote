@@ -93,7 +93,8 @@ def _path(p, ctx):
 LATER = ("[{secs}s and it still runs, in the background now, as pid {pid}. When it ends, its output and exit code come to "
          "you as a message in this turn. Tell the user what you wait for, then go on with other work. Do not poll or sleep "
          "for it: when nothing else is left, end your reply with no tool call, and the turn waits for the result. "
-         "To stop it: kill -- -{pid}]")
+         "To stop it: kill -- -{pid}. A server or anything else that never ends on its own would hold the turn for ever: "
+         "stop it and start it again as `command > file 2>&1 &`]")
 
 
 # With an agent that takes it (`ctx.later`), a command goes on in the background after `background_after` seconds, and
