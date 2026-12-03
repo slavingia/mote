@@ -45,7 +45,6 @@ from . import home, mcp, providers, secrets, state
 from .recall import recall
 
 
-
 def is_media(word):
     return word.startswith(("http://", "https://")) or os.path.isfile(word)
 
@@ -248,6 +247,8 @@ def repl(agent):
 def main():
     argv = sys.argv[1:]
     created = home.init()
+    if argv and argv[0] in home.config().get("plugins", ()):  # a plugin: `mote telegram` runs plugins/telegram.py of the home when "plugins" in config.json names it
+        os.execv(sys.executable, [sys.executable, str(home.HOME / "plugins" / f"{argv[0]}.py"), *argv[1:]])
     fits, helped = is_command(argv) if argv else None, argv[1:2] in (["-h"], ["--help"])
     if fits is not None and helped or fits is False and (len(argv) == 1 or "MOTE_SESSION" in os.environ):  # typed wrong, asks no model: a name alone, or in the agent's shell, where a task is quoted
         text = "\n".join(("mote " + e).rstrip() for e in (__doc__ or "").split("\nmote ") if e.split()[:1] == argv[:1])  # the command's lines of the help

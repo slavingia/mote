@@ -45,8 +45,7 @@ INERT = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "
 def git(*args, check=False):
     return subprocess.run(
         ["git", "-C", str(HOME), "-c", "user.name=mote", "-c", "user.email=mote@localhost", *INERT, *args],
-        capture_output=True, text=True, check=check,
-    )
+        capture_output=True, text=True, check=check)
 
 
 def init():
