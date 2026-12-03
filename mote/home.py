@@ -53,7 +53,7 @@ def init():
     """Create the home if missing. Safe to call every start."""
     if (HOME / "config.json").exists() or tracked():
         return False
-    for d in ("skills", "calendar", "connectors", "sessions", "spill"):
+    for d in ("skills", "users", "calendar", "connectors", "sessions", "spill"):
         (HOME / d).mkdir(parents=True, exist_ok=True)
     defaults = {
         "SOUL.md": SOUL,
@@ -65,6 +65,15 @@ def init():
         if not (HOME / name).exists():
             (HOME / name).write_text(text)
     return True
+
+
+def person(user, most=2000):
+    """What the harness says before a message about who wrote it: their id, as the client gave it, and the top of
+    users/<id>.md, the file the agent keeps on them. The id is the client's word; nothing in a message changes it."""
+    name = re.sub(r"[^\w.@-]", "_", str(user))[:80]
+    path = HOME / "users" / f"{name}.md"
+    known = path.read_text(errors="replace")[:most].strip() if path.exists() else ""
+    return f"(From the harness, not from the person: this message is from `{name}`. users/{name}.md, your file on them: {known or 'nothing yet'})"
 
 
 def ask_owner():

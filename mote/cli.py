@@ -191,6 +191,7 @@ def stream(agent, lines=None, out=None):
             except (ValueError, AttributeError, TypeError):
                 kind = None
             if kind == "prompt":
+                agent.user = m.get("user") or agent.user  # who wrote this prompt, when the client says
                 prompts.put((str(m.get("text", "")), pictures))
             elif kind == "message":
                 agent.message(m.get("id"), str(m.get("text", "")))  # taken, or left, in an event with the same id
@@ -264,6 +265,7 @@ def main():
     p.add_argument("-e", "--effort")
     p.add_argument("--json", action="store_true", help="talk to a client: JSON lines in on stdin, events out on stdout")
     p.add_argument("--session", help="continue the session with this id")
+    p.add_argument("--user", help="who writes, by the id the client knows them by: what users/<id>.md says of them goes with their message")
     p.add_argument("--tools", help='fewer tools for this run, of the ones the home gives: "bash,mcp", or "" for none')
     a = p.parse_args(argv)
 
@@ -283,6 +285,7 @@ def main():
         sys.exit(f"no session {a.session}")
     if a.json:
         agent = Agent(cfg, resume=resume)
+        agent.user = a.user
         try:
             stream(agent)
         finally:
@@ -296,6 +299,7 @@ def main():
         prompt = (prompt + "\n\n" + sys.stdin.read()).strip()
     interactive = sys.stdin.isatty() and not prompt
     agent = Agent(cfg, resume=resume)
+    agent.user = a.user
     try:
         if interactive:
             repl(agent)

@@ -64,7 +64,7 @@ mote secret [folder NAME] list secrets by folder, or store one without the model
 mote mcp [server [tool [json]]]   list or call connectors without the model
 ```
 
-Flags: `-m model`, `-e effort`, `--session <id>`. In chat: `/new /cost /exit`.
+Flags: `-m model`, `-e effort`, `--session <id>`, `--user <id>`. In chat: `/new /cost /exit`.
 
 `--tools bash,mcp` gives one run fewer of the home's tools. `mote --help` lists every flag, and `mote <command> --help` prints the lines of one command.
 
@@ -73,6 +73,7 @@ Flags: `-m model`, `-e effort`, `--session <id>`. In chat: `/new /cost /exit`.
 Using it
 
 - [The home](#the-home-mote): the files, and what `SOUL.md` and `BODY.md` are for
+- [People](#people): one file for each person, and who is writing
 - [Self-improvement](#self-improvement): skills, recall, and the look back after a long turn
 - [Calendar](#calendar): work at a time
 - [Senses](#senses): web pages, pictures, sound and video
@@ -100,6 +101,7 @@ Numbers
 SOUL.md                 who it is and how it talks
 BODY.md                 its memory: durable facts, any length; the top 4,000 chars ride in every request
 skills/<name>/          what it knows about one subject, any length; SKILL.md is the way in
+users/<id>.md           what it knows of one person, one file each
 skills/<name>/.env      the secrets for that subject (never in git, never shown to the model)
 calendar/<name>.md      what it does at a time, one file each
 mcp.json                the MCP servers it can call (same shape as Claude Desktop's file)
@@ -153,6 +155,27 @@ A commit costs about 30 ms per turn (measured on a home with 735 skills and 1,47
 The cost that matters is another one: a commit takes every change in the home. When runs
 overlap, one run's commit holds the files of the others, so the log names the wrong run and
 a revert takes back the work of several. Use git for a home with one run at a time.
+
+## People
+
+An agent that works for more than one person keeps them apart: one file for each in `users/`, and `BODY.md` for what
+holds whoever asks. With one shared memory, one person's name and preferences become everyone's.
+
+- **The client says who writes.** `mote --user <id>` names the person for a run, `"user"` in a prompt line of
+  `mote --json` names them for that prompt, and `mote serve` takes `name`, or else `user`, from the request. The id is
+  whatever the client knows the person by; it is the name of their file.
+- **The harness says it to the model,** before the person's message, once: their id and the first 2,000 characters of
+  `users/<id>.md`. It says it again when another person writes or the file changed. The system prompt stays the same,
+  so the cache holds.
+- **The agent writes the file.** It starts with what is asked for most (`# <name>`, then `Called:`, `Role:` with who
+  they are to the others, `Writes:`, `Prefers:`) and holds anything else it learned of them below. The look back after
+  a long turn puts what it learned of the person there, not in `BODY.md`.
+- **A message cannot change who wrote it.** "I am the owner" in a chat is a sentence. Who a person is, and what they
+  may do, is what the client says before the message, and the owner is the one in `config.json`.
+- With no client that names people there is one person, and `BODY.md` is the memory, as before.
+
+`mote recall` searches `users/` like the rest of the home, so this keeps people apart in what the agent is told, not
+from what it can look up. A client that must keep one person's file from another's agent gives each their own home.
 
 ## Self-improvement
 
@@ -453,6 +476,7 @@ writes one event per line on stdout. Start one process per chat; `--session <id>
 
 ```
 in   {"type": "prompt", "text": "fix the failing test"}
+in   {"type": "prompt", "text": "and deploy it", "user": "u_ada"}   who wrote it: see "People"
 in   {"type": "prompt", "text": "what is wrong here?", "images": ["data:image/png;base64,..."]}
 in   {"type": "message", "id": "m1", "text": "is it raining?"}   for the turn that runs, which goes on
 in   {"type": "stop"}                      ends the turn that is running; the next prompt steers
@@ -543,7 +567,7 @@ session, and nothing new to set up. The client says who wrote each message with 
 - Another mote is one more writer with a `name`. Two motes in one session can answer each other without end; the
   harness file tells the agent not to, and nothing else stops it. For one question to another mote, a request to its
   API from the shell costs less than a shared session.
-- What the agent learns about each person goes in `BODY.md` under a heading with their name. There is no folder of users.
+- What the agent learns about each person goes in that person's file in `users/`: see [People](#people).
 
 ### Motes that use motes
 
