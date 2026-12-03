@@ -378,6 +378,7 @@ The conversation:
 | `body_in_prompt` | How much of `BODY.md` is in every request (4,000 characters; 0 is none) |
 | `learn_after` | The tool calls in a turn after which the agent looks back (8; 0 is never) |
 | `output_cap` | The most characters of one tool result (8,000); the full text goes to a file |
+| `plugins` | The files in `plugins/` of the home that `mote <name>` runs (none). [`plugins/`](plugins/README.md) has a Telegram bridge |
 
 The tools:
 
@@ -843,7 +844,7 @@ Read these with care:
 
 | | |
 |---|---|
-| Code | 2,303 lines of Python, without blank lines and comments (`python3 scripts/loc.py`; a test and CI fail past 2,700) |
+| Code | 2,304 lines of Python, without blank lines and comments (`python3 scripts/loc.py`; a test and CI fail past 2,700) |
 | Tools the model sees | 4: `bash`, `read`, `edit`, `mcp` |
 | Commands | 15 |
 | Settings in `config.json` | 20 |
@@ -867,7 +868,7 @@ uv venv && uv pip install -e .                  # installs mote and nothing else
 MOTE_HOME=/tmp/scratch mote "hello"             # a throwaway home
 ```
 
-182 tests, about 55 seconds. One of them fails when mote grows past 2,700 lines, and so does `python3 scripts/loc.py`
+188 tests, about 55 seconds. One of them fails when mote grows past 2,700 lines, and so does `python3 scripts/loc.py`
 in CI.
 
 Where the model is called. The loop speaks plain messages, and two files talk to a model API, over HTTPS with `urllib`:
@@ -893,4 +894,5 @@ The tests:
 | `tests/test_openai.py` | The same for the other provider, with streams written by hand |
 | `tests/test_calendar.py` | The calendar, `mote serve`, the senses and a home with no git |
 | `tests/test_adapter.py` | The example in `examples/adapter/` |
+| `tests/test_telegram.py` | The Telegram plugin in `plugins/telegram/`, and that `mote <plugin>` runs a file the config names |
 | `tests/test_budget.py` | The count of lines |
