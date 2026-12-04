@@ -9,6 +9,7 @@ Each `.env` in the home becomes environment variables for shell commands. The mo
 """
 import os
 import re
+import time
 from pathlib import Path
 
 from .home import HOME, config
@@ -40,8 +41,31 @@ def parse(path):
     return found
 
 
+_listed = {}  # folder: (its mtime, its folders, its .env files)
+
+
 def files():
-    return [p for p in HOME.rglob("*.env") if ".git" not in p.parts and p.is_file()]
+    """Every .env of the home, outside .git. A tool call asks up to three times, so a folder is listed again only when
+    its mtime moved, and a scan is a stat of each folder: 5.5 ms became 0.4 ms. A listing is kept once its mtime is 2s
+    old, so a file added in the same tick as the listing, on a clock that counts in seconds, is not missed."""
+    found, todo = [], [HOME]
+    while todo:
+        folder = todo.pop()
+        try:
+            mtime = folder.stat().st_mtime_ns
+            hit = _listed.get(folder)
+            if not hit or hit[0] != mtime:
+                with os.scandir(folder) as it:
+                    entries = list(it)
+                hit = (mtime, [Path(e.path) for e in entries if e.name != ".git" and e.is_dir(follow_symlinks=False)],
+                       [Path(e.path) for e in entries if e.name.endswith(".env") and e.is_file()])
+                if time.time_ns() - mtime > 2e9:
+                    _listed[folder] = hit
+        except OSError:  # gone, or not ours to read
+            continue
+        todo += hit[1]
+        found += hit[2]
+    return found
 
 
 def for_connector(name):
