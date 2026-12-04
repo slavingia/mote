@@ -140,6 +140,19 @@ class SecretsInFolders(unittest.TestCase):
         secrets.store("skills/github", "LATER", "added-mid-session")
         self.assertEqual(self.sh(c, 'echo ${#LATER}'), "17")
 
+    def test_a_folder_listed_before_still_shows_a_secret_added_after(self):
+        old = time.time() - 60
+        for folder in ("", "skills", "skills/github"):  # old enough for their listings to be kept
+            os.utime(home.HOME / folder, (old, old))
+        before = set(secrets.files())
+        self.assertIn(home.HOME / "skills/github/.env", before)
+        self.assertIn(home.HOME / "skills/github", secrets._listed)
+        secrets.store("skills/github/deeper", "DEEPER", "deeper-secret-77")  # a new folder in a kept one
+        secrets.store("skills", "BESIDE", "beside-secret-88")  # a new file in a kept one
+        self.assertEqual(set(secrets.files()) - before, {home.HOME / "skills/github/deeper/.env", home.HOME / "skills/.env"})
+        c = self.ctx()
+        self.assertEqual(self.sh(c, "echo $DEEPER $BESIDE"), "$DEEPER $BESIDE")
+
     def test_values_never_reach_the_model(self):
         c = self.ctx()
         self.assertEqual(self.sh(c, "echo token=$GH_TOKEN"), "token=$GH_TOKEN")
