@@ -11,8 +11,8 @@ import ssl
 import time
 import urllib.request
 
-from . import Reply, Unreachable
-from .anthropic import RETRIES, NoRedirect, Provider as Anthropic, failure
+from . import RateLimited, Reply, StatusError, Unreachable
+from .anthropic import RETRIES, NoRedirect, Provider as Anthropic, failure, pause, recoverable
 
 URL = "https://api.openai.com/v1"
 STOP = {"tool_calls": "tool_use", "length": "max_tokens", "content_filter": "refusal"}  # anything else ends the turn
@@ -28,8 +28,6 @@ class Provider:
         self.sleep = sleep
 
     def request(self, system, messages, tools, cfg, on_text, retry_after_text=False):
-        # retry_after_text is accepted so the loop calls every provider the same way; this shape has no
-        # mid-stream retry for it to change.
         # No max_tokens and no effort by default: the servers of this shape do not agree on their names or limits.
         body = {"model": cfg["model"], "messages": chat(system, messages), "stream": True,
                 "stream_options": {"include_usage": True}}
@@ -42,11 +40,25 @@ class Provider:
         headers = {"content-type": "application/json", "user-agent": "mote",
                    **({"authorization": f"Bearer {key}"} if key else {})}
         url = (cfg.get("base_url") or os.environ.get("OPENAI_BASE_URL") or URL).rstrip("/") + "/chat/completions"
-        with self.send(url, headers, json.dumps(body).encode(), RETRIES) as resp:
-            try:
-                return accumulate(resp, on_text)
-            except (OSError, http.client.HTTPException) as e:  # never retried: text may have been shown
-                raise Unreachable(f"the stream broke off: {e}") from e
+        shown = False
+
+        def show(piece, thinking=False):
+            nonlocal shown
+            shown = shown or bool(piece)
+            on_text(piece, thinking)
+
+        data = json.dumps(body).encode()
+        for attempt in range(RETRIES + 1):
+            with self.send(url, headers, data, RETRIES) as resp:
+                try:
+                    return accumulate(resp, show)
+                except (OSError, http.client.HTTPException) as e:  # never retried: text may have been shown
+                    raise Unreachable(f"the stream broke off: {e}") from e
+                except (StatusError, RateLimited) as e:
+                    # Replaying visible output duplicates it; a quiet job can discard that output.
+                    if (shown and not retry_after_text) or attempt == RETRIES or not recoverable(e):
+                        raise
+            self.sleep(pause(attempt, {}))
 
 
 def chat(system, messages):
