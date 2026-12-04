@@ -44,7 +44,10 @@ class Provider:
 
         def show(piece, thinking=False):
             nonlocal shown
-            shown = shown or bool(piece)
+            # A thought is not the reply: this file sends no thinking back, and the state keeps only the newest one,
+            # so a break inside a thought costs nothing when the request is sent again. Flash models think before
+            # every tool call, which is where their turns used to be lost whole.
+            shown = shown or (bool(piece) and not thinking)
             on_text(piece, thinking)
 
         data = json.dumps(body).encode()

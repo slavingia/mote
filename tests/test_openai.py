@@ -141,12 +141,22 @@ class OpenAIProvider(unittest.TestCase):
                 self.request(error_event(code), stream({"content": "unused"}))
             self.assertEqual((len(self.opener.requests), self.sleeps), (1, []))
 
-    def test_error_events_after_text_or_thinking_are_not_retried(self):
-        for delta in ({"content": "Hello"}, {"reasoning_content": "Thinking"}):
-            raw = f'data: {json.dumps({"choices": [{"delta": delta}]})}\n\n' + error_event()
-            with self.subTest(delta=delta), self.assertRaises(providers.StatusError):
-                self.request(raw, stream({"content": "unused"}))
-            self.assertEqual((len(self.opener.requests), self.sleeps), (1, []))
+    def test_error_events_after_text_are_not_retried(self):
+        raw = f'data: {json.dumps({"choices": [{"delta": {"content": "Hello"}}]})}\n\n' + error_event()
+        with self.assertRaises(providers.StatusError):
+            self.request(raw, stream({"content": "unused"}))
+        self.assertEqual((len(self.opener.requests), self.sleeps), (1, []))
+
+    def test_an_error_event_inside_a_thought_is_retried(self):
+        # A thought is not the reply: it is not sent back and the newest one replaces the rest, so the request can be
+        # sent again whole. Flash models think before every tool call, which is where their whole turns were lost.
+        for delta in ({"reasoning_content": "Thinking"}, {"reasoning": "Thinking"}):
+            with self.subTest(delta=delta):
+                raw = f'data: {json.dumps({"choices": [{"delta": delta}]})}\n\n' + error_event()
+                r, streamed = self.request(raw, stream({"content": "ok"}))
+                self.assertEqual((r.content, streamed), ([{"type": "text", "text": "ok"}], ["ok"]))
+                self.assertEqual((len(self.opener.requests), len(self.sleeps)), (2, 1))
+                self.assertEqual(self.thoughts, ["Thinking"])  # the retry returns text, so the thought is not repeated
 
     def test_a_quiet_job_can_retry_an_error_after_text(self):
         raw = 'data: {"choices": [{"delta": {"content": "discarded"}}]}\n\n' + error_event()
