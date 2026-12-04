@@ -197,5 +197,9 @@ def last_session():
 def sweep_spill(days=7):
     cutoff = time.time() - days * 86400
     for p in (HOME / "spill").glob("*"):
-        if p.stat().st_mtime < cutoff:
+        try:
+            old = p.stat().st_mtime < cutoff
+        except OSError:  # another mote swept this marker between the glob and here
+            continue
+        if old:
             p.unlink(missing_ok=True)

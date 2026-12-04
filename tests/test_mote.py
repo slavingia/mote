@@ -477,6 +477,22 @@ class Home(unittest.TestCase):
         (home.HOME / "sessions/x.jsonl").write_text("{}")
         self.assertEqual(home.commit("sessions are not versioned"), [])
 
+    def test_sweep_spill_ignores_a_marker_that_vanished(self):
+        # One marker per command, and every mote start sweeps the folder: a marker another
+        # mote deleted between the glob and the stat raised FileNotFoundError out of main()
+        # and killed the dispatch before its first turn.
+        spill = home.HOME / "spill"
+        spill.mkdir(parents=True, exist_ok=True)
+        vanished = spill / "cwd-0-0"  # a stat that raises, exactly as a deleted marker does
+        vanished.symlink_to(spill / "never-written")
+        old = spill / "cwd-0-1"
+        old.write_text("")
+        os.utime(old, (time.time() - 30 * 86400,) * 2)
+        self.addCleanup(lambda: [p.unlink() for p in (vanished, old) if p.is_symlink() or p.exists()])
+        home.sweep_spill()
+        self.assertFalse(old.exists())
+        self.assertTrue(vanished.is_symlink())
+
 
 CONNECTOR = USE + '''
 @tool
