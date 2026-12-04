@@ -6,7 +6,7 @@ from unittest import mock
 
 from mote import providers
 from mote.providers.openai import Provider, chat
-from test_anthropic import Opener, http_error
+from test_anthropic import Broken, Opener, http_error
 
 CFG = {"provider": "openai", "model": "gpt-test", "base_url": "", "compaction": "own", "max_tokens": 32000,
        "effort": "medium"}
@@ -25,13 +25,18 @@ def tool_call(index, id=None, name=None, arguments=""):
                             "function": {**({"name": name} if name else {}), "arguments": arguments}}]}
 
 
+def error_event(code=500):
+    return f'data: {json.dumps({"error": {"code": code, "message": "Upstream stream ended before terminal chunk"}})}\n\n'
+
+
 @mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test", "OPENAI_BASE_URL": ""})
 class OpenAIProvider(unittest.TestCase):
-    def request(self, *answers, messages=None, cfg=CFG):
+    def request(self, *answers, messages=None, cfg=CFG, retry_after_text=False):
         self.opener, self.sleeps, streamed, self.thoughts = Opener(*answers), [], [], []
         p = Provider(cfg, opener=self.opener, sleep=self.sleeps.append)
         on_text = lambda piece, thinking=False: (self.thoughts if thinking else streamed).append(piece)
-        return p.request("the prompt", messages or [{"role": "user", "content": "hi"}], TOOLS, cfg, on_text), streamed
+        return p.request("the prompt", messages or [{"role": "user", "content": "hi"}], TOOLS, cfg, on_text,
+                         retry_after_text=retry_after_text), streamed
 
     def test_request_goes_out_as_chat_messages_with_function_tools(self):
         self.request(stream({"content": "ok"}))
@@ -114,7 +119,50 @@ class OpenAIProvider(unittest.TestCase):
         with self.assertRaises(providers.AuthError):
             self.request(http_error(401, "bad key"))
         with self.assertRaises(providers.StatusError):
-            self.request('data: {"error": {"message": "boom", "code": "server_error"}}\n\n')
+            self.request(*[error_event("server_error")] * 3)
+
+    def test_recoverable_error_events_before_text_are_retried(self):
+        for code in (408, 409, 429, 500, 529, "server_error"):
+            with self.subTest(code=code):
+                r, streamed = self.request(error_event(code), stream({"content": "ok"}))
+                self.assertEqual((r.content, streamed), ([{"type": "text", "text": "ok"}], ["ok"]))
+                self.assertEqual((len(self.opener.requests), len(self.sleeps)), (2, 1))
+                self.assertEqual(self.opener.requests[0], self.opener.requests[1])
+
+    def test_repeated_error_events_stop_after_two_retries(self):
+        with self.assertRaises(providers.StatusError) as error:
+            self.request(error_event(), error_event(), error_event(), stream({"content": "unused"}))
+        self.assertEqual(error.exception.status, 500)
+        self.assertEqual((len(self.opener.requests), len(self.sleeps)), (3, 2))
+
+    def test_nonrecoverable_error_events_are_not_retried(self):
+        for code, kind in ((400, providers.StatusError), (401, providers.AuthError), (403, providers.StatusError)):
+            with self.subTest(code=code), self.assertRaises(kind):
+                self.request(error_event(code), stream({"content": "unused"}))
+            self.assertEqual((len(self.opener.requests), self.sleeps), (1, []))
+
+    def test_error_events_after_text_or_thinking_are_not_retried(self):
+        for delta in ({"content": "Hello"}, {"reasoning_content": "Thinking"}):
+            raw = f'data: {json.dumps({"choices": [{"delta": delta}]})}\n\n' + error_event()
+            with self.subTest(delta=delta), self.assertRaises(providers.StatusError):
+                self.request(raw, stream({"content": "unused"}))
+            self.assertEqual((len(self.opener.requests), self.sleeps), (1, []))
+
+    def test_a_quiet_job_can_retry_an_error_after_text(self):
+        raw = 'data: {"choices": [{"delta": {"content": "discarded"}}]}\n\n' + error_event()
+        r, _ = self.request(raw, stream({"content": "ok"}), retry_after_text=True)
+        self.assertEqual(r.content, [{"type": "text", "text": "ok"}])
+        self.assertEqual((len(self.opener.requests), len(self.sleeps)), (2, 1))
+
+    def test_partial_tool_calls_from_a_failed_attempt_are_discarded(self):
+        raw = f'data: {json.dumps({"choices": [{"delta": tool_call(0, "old", "read", "{")}]})}\n\n' + error_event()
+        r, _ = self.request(raw, stream(tool_call(0, "new", "read", '{"path": "a"}'), finish="tool_calls"))
+        self.assertEqual(r.content, [{"type": "tool_use", "id": "new", "name": "read", "input": {"path": "a"}}])
+
+    def test_a_broken_connection_is_not_retried(self):
+        with self.assertRaises(providers.Unreachable):
+            self.request(Broken(stream({"content": "Hello"}).encode()), stream({"content": "unused"}))
+        self.assertEqual((len(self.opener.requests), self.sleeps), (1, []))
 
     def test_get_picks_the_provider(self):
         self.assertEqual(providers.get(CFG).name, "openai")
