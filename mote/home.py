@@ -11,6 +11,17 @@ from pathlib import Path
 HOME = Path(os.environ.get("MOTE_HOME", "~/.mote")).expanduser().resolve()
 SRC = Path(__file__).resolve().parent.parent
 
+
+def sessions():
+    """The folder of this run's sessions: MOTE_SESSIONS, so that a run can be confined to its own files."""
+    return Path(os.environ["MOTE_SESSIONS"]).expanduser().resolve() if os.environ.get("MOTE_SESSIONS") else HOME / "sessions"
+
+
+def spill():
+    """The folder of this run's spill files: MOTE_SPILL."""
+    return Path(os.environ["MOTE_SPILL"]).expanduser().resolve() if os.environ.get("MOTE_SPILL") else HOME / "spill"
+
+
 DEFAULTS = {
     "owner": "",  # who the agent works for, with their organization: "Ada Lovelace (Analytical Engines)". Required: no turn runs without it
     "learn_after": 8,  # after a turn with this many tool calls, one more turn to put what was learned in skills and memory (0 = never)
@@ -186,17 +197,17 @@ def system_prompt(cfg, cwd, servers):
 
 
 def new_session_path():
-    return HOME / "sessions" / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.urandom(2).hex()}.jsonl"
+    return sessions() / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.urandom(2).hex()}.jsonl"
 
 
 def last_session():
-    paths = sorted((HOME / "sessions").glob("*-*.jsonl"))  # a session has a time and a mark; calendar.jsonl is not one
+    paths = sorted(sessions().glob("*-*.jsonl"))  # a session has a time and a mark; calendar.jsonl is not one
     return paths[-1] if paths else None
 
 
 def sweep_spill(days=7):
     cutoff = time.time() - days * 86400
-    for p in (HOME / "spill").glob("*"):
+    for p in spill().glob("*"):
         try:
             old = p.stat().st_mtime < cutoff
         except OSError:  # another mote swept this marker between the glob and here
