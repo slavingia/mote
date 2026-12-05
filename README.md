@@ -29,6 +29,10 @@ The first run makes the home, `~/.mote`, and asks who owns the agent: a name and
 Everything else in the home the agent writes itself: its memory (`BODY.md`) and its skills (`skills/`).
 `MOTE_HOME=/tmp/scratch mote "hello"` tries it in a throwaway home.
 
+`MOTE_SESSIONS` and `MOTE_SPILL` name the folders of one run's session files and spill files. They default to
+`sessions/` and `spill/` in the home. A host that serves several people can give each run its own folders, so the
+run reads, lists and writes only those. The calendar's record stays in `sessions/` of the home.
+
 ## How it works
 
 - **One loop.** The model answers or calls tools; mote runs the calls (those of one reply at the same time) and

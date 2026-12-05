@@ -28,15 +28,15 @@ def session(user):
     if not user:
         return home.new_session_path()
     mark = hashlib.sha256(str(user).encode()).hexdigest()[:12]
-    found = sorted((home.HOME / "sessions").glob(f"*-{mark}.*"))  # also the state a client wrote before the first prompt
+    found = sorted(home.sessions().glob(f"*-{mark}.*"))  # also the state a client wrote before the first prompt
     name = found[-1].name.split(".")[0] if found else f"{time.strftime('%Y%m%d-%H%M%S')}-{mark}"
-    return home.HOME / "sessions" / f"{name}.jsonl"
+    return home.sessions() / f"{name}.jsonl"
 
 
 def sessions():
     """One line for each session with a person: who, how long it has been quiet, who spoke last and what was said."""
     rows = []
-    for path in (home.HOME / "sessions").glob("*.state.json"):
+    for path in home.sessions().glob("*.state.json"):
         now = state.read(path.with_suffix(""))  # the state is named after its session
         said = max((now.get("messages") or {}).values(), key=lambda m: m.get("at", 0), default={})
         if now.get("user"):
@@ -136,7 +136,7 @@ def handler(key, provider=None):
             if url.path.rstrip("/") != "/v1/state" or not (ask.get("user") or ask.get("session")):
                 return self.fail(404, "not_found_error", f"{self.command} /v1/state?user=... or ?session=..."), ask
             name = os.path.basename(ask.get("session", ""))
-            return home.HOME / "sessions" / f"{name}.jsonl" if name else session(ask["user"]), ask
+            return home.sessions() / f"{name}.jsonl" if name else session(ask["user"]), ask
 
         def do_GET(self):
             """GET /v1/state?user=<the user of the chat> or ?session=<id>: the state, whole. With `at` (the `at` of the
