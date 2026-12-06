@@ -592,6 +592,13 @@ class State(unittest.TestCase):
         first = json.loads(run("--json", "-c", input="").stdout.splitlines()[0])  # was ignored with --json
         self.assertEqual((first["type"], first["id"]), ("session", newest))
 
+    def test_a_run_can_keep_its_sessions_and_its_spill_in_folders_of_its_own(self):
+        own = Path(tempfile.mkdtemp(prefix="mote-own-"))
+        self.assertEqual((home.sessions(), home.spill()), (home.HOME / "sessions", home.HOME / "spill"))
+        with mock.patch.dict(os.environ, {"MOTE_SESSIONS": str(own / "s"), "MOTE_SPILL": str(own / "p")}):
+            self.assertEqual((home.new_session_path().parent, home.spill()), (own.resolve() / "s", own.resolve() / "p"))
+            self.assertIsNone(home.last_session())  # the sessions of the home are not this run's
+
     def test_a_run_can_be_given_fewer_of_the_homes_tools_and_never_more(self):
         from mote import cli
         config = home.HOME / "config.json"

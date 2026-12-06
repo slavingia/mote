@@ -8,7 +8,7 @@ import re
 import time
 from collections import Counter
 
-from .home import HOME
+from . import home
 
 SHELL = re.compile(r"(?:^|[\s;&|(])mote (\w+)")  # `mote see ...` anywhere in a shell command of the agent
 
@@ -24,7 +24,7 @@ def lines(path):
 def usage(days=0):
     since = time.strftime("%Y%m%d", time.localtime(time.time() - days * 86400)) if days else ""
     n, tokens, tools, commands, servers, models = Counter(), Counter(), Counter(), Counter(), Counter(), Counter()
-    for path in sorted((HOME / "sessions").glob("*-*.jsonl")):
+    for path in sorted(home.sessions().glob("*-*.jsonl")):
         if path.name[:8] < since:  # the name of a session starts with its day
             continue
         calls = list(lines(path.with_suffix(".usage")))
@@ -66,7 +66,7 @@ def profile(sample=20, paths=None):
     import random
 
     from . import tools
-    paths = paths or sorted((HOME / "sessions").glob("*-*.jsonl"))
+    paths = paths or sorted(home.sessions().glob("*-*.jsonl"))
     sent, once, requests, tokens = Counter(), Counter(), 0, 0
     for path in random.sample(paths, min(sample, len(paths))):
         fixed, live, calls = [("tools", len(json.dumps(tools.SCHEMAS)))], [], {}

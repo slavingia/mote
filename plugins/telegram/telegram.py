@@ -147,7 +147,7 @@ class Chat:
     def turn(self, text, images):
         if not self.proc or self.proc.poll() is not None:
             session = self.bridge.state["sessions"].get(str(self.id))
-            known = session and (HOME / "sessions" / f"{session}.jsonl").exists()
+            known = session and (HOME / os.path.expanduser(os.environ.get("MOTE_SESSIONS") or "sessions") / f"{session}.jsonl").exists()
             self.proc = subprocess.Popen([self.bridge.mote, "--json", *(["--session", session] if known else [])],
                                          cwd=HOME, env=dict(os.environ, MOTE_HOME=str(HOME)), stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE, text=True, bufsize=1)

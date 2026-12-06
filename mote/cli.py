@@ -73,7 +73,7 @@ def manage(cmd, rest):
             return 1
     elif cmd in ("see", "listen", "watch"):
         from . import senses
-        spill, whisper = home.HOME / "spill", home.config()["whisper"]
+        spill, whisper = home.spill(), home.config()["whisper"]
         try:
             print(senses.see(rest[0], rest[1] if len(rest) > 1 else spill / f"see-{os.getpid()}.png") if cmd == "see"
                   else senses.listen(rest[0], whisper, spill) if cmd == "listen"
@@ -86,7 +86,7 @@ def manage(cmd, rest):
             print(json.dumps(state.read(os.environ["MOTE_SESSION"]), indent=2))
             return 0
         if not rest:  # for a person: the newest state there is
-            newest = max((home.HOME / "sessions").glob("*.state.json"), key=lambda p: p.stat().st_mtime, default=None)
+            newest = max(home.sessions().glob("*.state.json"), key=lambda p: p.stat().st_mtime, default=None)
             print(json.dumps(json.loads(newest.read_text()), indent=2) if newest else "{}")
             return 0
         session, value = os.environ.get("MOTE_SESSION"), " ".join(rest[1:])
@@ -280,7 +280,7 @@ def main():
     if created:
         print(f"Created {home.HOME}. Edit SOUL.md and config.json there.", file=sys.stderr)
 
-    resume = home.HOME / "sessions" / f"{a.session}.jsonl" if a.session else home.last_session() if a.cont else None
+    resume = home.sessions() / f"{a.session}.jsonl" if a.session else home.last_session() if a.cont else None
     if a.session and not resume.exists():
         sys.exit(f"no session {a.session}")
     if a.json:

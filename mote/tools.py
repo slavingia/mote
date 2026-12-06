@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import mcp, secrets
+from . import home, mcp, secrets
 from .home import HOME
 
 
@@ -78,7 +78,7 @@ def clip(text, ctx):
     cap = ctx.cfg["output_cap"]
     if len(text) <= cap:
         return text
-    path = HOME / "spill" / f"{os.getpid()}-{next(_spills)}.txt"
+    path = home.spill() / f"{os.getpid()}-{next(_spills)}.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
     path.chmod(0o600)
@@ -104,12 +104,12 @@ def bash(ctx, cmd, timeout=None):
     moved = ""
     while not os.path.isdir(ctx.cwd):  # the folder we were in was deleted
         ctx.cwd, moved = os.path.dirname(ctx.cwd), "\n[the working directory no longer exists; now in its parent]"
-    marker = HOME / "spill" / f"cwd-{os.getpid()}-{next(_spills)}"  # one per command: one in the background still writes its own
+    marker = home.spill() / f"cwd-{os.getpid()}-{next(_spills)}"  # one per command: one in the background still writes its own
     marker.parent.mkdir(parents=True, exist_ok=True)
     # The command travels in a variable and is eval'd, so nothing in it (an unclosed heredoc, say)
     # can swallow the lines that record where the shell ended up.
     runner = f'__c=$MOTE_CMD; unset MOTE_CMD; eval "$__c"\n__s=$?; pwd -P > {shlex.quote(str(marker))} 2>/dev/null; exit $__s'
-    env = ctx.vault.env(cmd)
+    env = {**ctx.vault.env(cmd), **{k: str(f()) for k, f in (("MOTE_SESSIONS", home.sessions), ("MOTE_SPILL", home.spill)) if os.environ.get(k)}}  # a child may start elsewhere
     with _starting:
         if _interrupted.is_set():
             return "Interrupted by the user.", True
