@@ -187,7 +187,7 @@ def system_prompt(cfg, cwd, servers):
     who = owner(cfg)
     if not cfg["tools"]:  # the harness text is about tools; with none, the soul and its owner are the whole prompt
         return f"{read('SOUL.md')}\n\nYour owner is {who}."
-    values = {"owner": who, "home": HOME, "src": SRC, "git": tracked(), "body_in_prompt": cfg["body_in_prompt"],
+    values = {"owner": who, "home": HOME, "src": SRC, "sessions": sessions() if os.environ.get("MOTE_SESSIONS") else "sessions", "git": tracked(), "body_in_prompt": cfg["body_in_prompt"],
               "memory": memory(cfg["body_in_prompt"]), "connectors": ", ".join(servers) or "(none)", "cwd": cwd,
               "skills": sum("SKILL.md" in files for _, _, files in os.walk(HOME / "skills")),
               "system": f"{platform.system()} {platform.machine()}", "date": date.today().isoformat()}
@@ -208,6 +208,8 @@ def last_session():
 def sweep_spill(days=7):
     cutoff = time.time() - days * 86400
     for p in spill().glob("*"):
+        if not p.is_file():  # mote writes files; a folder is not its own
+            continue
         try:
             old = p.stat().st_mtime < cutoff
         except OSError:  # another mote swept this marker between the glob and here

@@ -109,7 +109,7 @@ def bash(ctx, cmd, timeout=None):
     # The command travels in a variable and is eval'd, so nothing in it (an unclosed heredoc, say)
     # can swallow the lines that record where the shell ended up.
     runner = f'__c=$MOTE_CMD; unset MOTE_CMD; eval "$__c"\n__s=$?; pwd -P > {shlex.quote(str(marker))} 2>/dev/null; exit $__s'
-    env = ctx.vault.env(cmd)
+    env = {**ctx.vault.env(cmd), **{k: str(f()) for k, f in (("MOTE_SESSIONS", home.sessions), ("MOTE_SPILL", home.spill)) if os.environ.get(k)}}  # a child may start elsewhere
     with _starting:
         if _interrupted.is_set():
             return "Interrupted by the user.", True

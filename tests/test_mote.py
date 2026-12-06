@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -273,6 +274,16 @@ class Recall(unittest.TestCase):
         template = (Path(home.__file__).parent / "PROMPT.md").read_text()
         self.assertIn("{git? " + told, template)
         self.assertEqual(home.system_prompt(CFG, "/tmp", []).count("{"), 2)  # only the two braces of the memory above
+
+    def test_the_prompt_and_a_child_of_bash_name_the_folders_of_the_run(self):
+        shown = lambda: tools.run("bash", {"cmd": "echo S=${MOTE_SESSIONS-unset} P=${MOTE_SPILL-unset}"}, ctx())[0]
+        with unittest.mock.patch.dict(os.environ):  # restored after, whatever the caller had set
+            [os.environ.pop(k, None) for k in ("MOTE_SESSIONS", "MOTE_SPILL")]
+            self.assertIn(" sessions/*.jsonl: past", home.system_prompt(CFG, "/tmp", []))  # unset: as it always was
+            self.assertEqual(shown(), "S=unset P=unset")
+            os.environ.update(MOTE_SESSIONS="rel-s", MOTE_SPILL="rel-p")
+            self.assertIn(f" {Path('rel-s').resolve()}/*.jsonl: past", home.system_prompt(CFG, "/tmp", []))
+            self.assertEqual(shown(), f"S={Path('rel-s').resolve()} P={Path('rel-p').resolve()}")
 
     def test_skills_are_found_by_search_and_never_listed(self):
         """The prompt has the count of the skills and how to search them. It lists none, and nothing finds one for the
