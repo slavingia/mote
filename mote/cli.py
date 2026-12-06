@@ -73,11 +73,11 @@ def manage(cmd, rest):
             return 1
     elif cmd in ("see", "listen", "watch"):
         from . import senses
-        spill, whisper = home.spill(), home.config()["whisper"]
+        tmp, whisper = home.tmp(), home.config()["whisper"]
         try:
-            print(senses.see(rest[0], rest[1] if len(rest) > 1 else spill / f"see-{os.getpid()}.png") if cmd == "see"
-                  else senses.listen(rest[0], whisper, spill) if cmd == "listen"
-                  else senses.watch(rest[0], whisper, spill, *rest[1:]))
+            print(senses.see(rest[0], rest[1] if len(rest) > 1 else tmp / f"see-{os.getpid()}.png") if cmd == "see"
+                  else senses.listen(rest[0], whisper, tmp) if cmd == "listen"
+                  else senses.watch(rest[0], whisper, tmp, *rest[1:]))
         except Exception as e:  # no program for it, no network, a file that is not what it says
             print(f"could not {cmd} {rest[0]}: {e}", file=sys.stderr)
             return 1
@@ -276,7 +276,7 @@ def main():
         home.owner(cfg)
     except LookupError as e:
         sys.exit(f"mote: {e.args[0]}")
-    home.sweep_spill()
+    home.sweep_tmp()
     if created:
         print(f"Created {home.HOME}. Edit SOUL.md and config.json there.", file=sys.stderr)
 

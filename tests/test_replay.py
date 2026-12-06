@@ -434,13 +434,13 @@ class Replay(unittest.TestCase):
         self.assertEqual([r[1:] for r in self.results(self.fake.requests[1])],
                          [("before\n[exit 3]", True), ("Missing argument 'path'.", True), ("after", False)])
 
-    def test_parallel_long_outputs_spill_to_distinct_complete_files(self):
+    def test_parallel_long_outputs_go_to_distinct_complete_files(self):
         a = self.agent([reply(call("bash", {"cmd": "seq 1 20000"}), call("bash", {"cmd": "seq 50001 70000"})),
                         reply(text("ok"))])
         self.turn(a, "go")
-        spilled = [re.search(r"Full output: (\S+) \.\.\.", r[1]).group(1) for r in self.results(self.fake.requests[1])]
-        self.assertNotEqual(spilled[0], spilled[1])
-        for path, first in zip(spilled, (1, 50001)):
+        kept = [re.search(r"Full output: (\S+) \.\.\.", r[1]).group(1) for r in self.results(self.fake.requests[1])]
+        self.assertNotEqual(kept[0], kept[1])
+        for path, first in zip(kept, (1, 50001)):
             self.assertEqual(Path(path).read_text(), "\n".join(str(n) for n in range(first, first + 20000)))
 
     def test_resume_answers_a_dangling_call(self):

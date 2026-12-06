@@ -45,13 +45,13 @@ class Tools(unittest.TestCase):
         self.assertEqual(out, "sub\n[exit 1]")
         self.assertTrue(err)
 
-    def test_long_output_is_cut_and_spilled(self):
+    def test_long_output_is_cut_and_kept_whole_in_a_temporary_file(self):
         c = ctx(output_cap=1000)
         out, _ = tools.run("bash", {"cmd": "seq 1 5000"}, c)
         self.assertLess(len(out), 1200)
         self.assertTrue(out.startswith("1\n2\n") and out.endswith("5000"))
-        spill = Path(out.split("Full output: ")[1].split(" ...]")[0])
-        self.assertEqual(len(spill.read_text().splitlines()), 5000)
+        full = Path(out.split("Full output: ")[1].split(" ...]")[0])
+        self.assertEqual(len(full.read_text().splitlines()), 5000)
 
     def test_a_long_command_goes_on_in_the_background_and_a_quick_one_does_not(self):
         c, later = ctx(background_after=1), []
@@ -276,14 +276,14 @@ class Recall(unittest.TestCase):
         self.assertEqual(home.system_prompt(CFG, "/tmp", []).count("{"), 2)  # only the two braces of the memory above
 
     def test_the_prompt_and_a_child_of_bash_name_the_folders_of_the_run(self):
-        shown = lambda: tools.run("bash", {"cmd": "echo S=${MOTE_SESSIONS-unset} P=${MOTE_SPILL-unset}"}, ctx())[0]
+        shown = lambda: tools.run("bash", {"cmd": "echo S=${MOTE_SESSIONS-unset}"}, ctx())[0]
         with unittest.mock.patch.dict(os.environ):  # restored after, whatever the caller had set
-            [os.environ.pop(k, None) for k in ("MOTE_SESSIONS", "MOTE_SPILL")]
+            os.environ.pop("MOTE_SESSIONS", None)
             self.assertIn(" sessions/*.jsonl: past", home.system_prompt(CFG, "/tmp", []))  # unset: as it always was
-            self.assertEqual(shown(), "S=unset P=unset")
-            os.environ.update(MOTE_SESSIONS="rel-s", MOTE_SPILL="rel-p")
+            self.assertEqual(shown(), "S=unset")
+            os.environ.update(MOTE_SESSIONS="rel-s")
             self.assertIn(f" {Path('rel-s').resolve()}/*.jsonl: past", home.system_prompt(CFG, "/tmp", []))
-            self.assertEqual(shown(), f"S={Path('rel-s').resolve()} P={Path('rel-p').resolve()}")
+            self.assertEqual(shown(), f"S={Path('rel-s').resolve()}")
 
     def test_skills_are_found_by_search_and_never_listed(self):
         """The prompt has the count of the skills and how to search them. It lists none, and nothing finds one for the
@@ -355,7 +355,7 @@ class AuditRegressions(unittest.TestCase):
 
     def test_secrets_never_committed_even_if_gitignore_is_rewritten(self):
         secrets.store("skills/dup", "LEAKY", "supersecretvalue")
-        (home.HOME / ".gitignore").write_text("sessions/\nspill/\n")
+        (home.HOME / ".gitignore").write_text("sessions/\n")
         home.commit("tidy gitignore")
         self.assertEqual(home.git("log", "--all", "-S", "supersecretvalue", "--format=%h").stdout, "")
         self.assertEqual(home.git("ls-files", "*.env").stdout, "")
@@ -374,9 +374,9 @@ class AuditRegressions(unittest.TestCase):
         c = tools.Ctx(cwd="/tmp", cfg={**CFG, "output_cap": 1000})
         out, _ = tools.run("bash", {"cmd": "printf '%0390d' 0; echo SECRETSECRETSECRETSECRET; seq 1 600"}, c)
         self.assertNotIn("SECRET", out.replace("$LONGSECRET", ""))
-        spill = Path(out.split("Full output: ")[1].split(" ...]")[0])
-        self.assertNotIn("SECRETSECRET", spill.read_text())
-        self.assertEqual(spill.stat().st_mode & 0o777, 0o600)
+        full = Path(out.split("Full output: ")[1].split(" ...]")[0])
+        self.assertNotIn("SECRETSECRET", full.read_text())
+        self.assertEqual(full.stat().st_mode & 0o777, 0o600)
 
     def test_bad_arguments_are_errors_not_crashes(self):
         c = tools.Ctx(cwd="/tmp", cfg=CFG)
@@ -488,19 +488,18 @@ class Home(unittest.TestCase):
         (home.HOME / "sessions/x.jsonl").write_text("{}")
         self.assertEqual(home.commit("sessions are not versioned"), [])
 
-    def test_sweep_spill_ignores_a_marker_that_vanished(self):
+    def test_the_sweep_of_the_temporary_files_ignores_a_marker_that_vanished(self):
         # One marker per command, and every mote start sweeps the folder: a marker another
         # mote deleted between the glob and the stat raised FileNotFoundError out of main()
         # and killed the dispatch before its first turn.
-        spill = home.HOME / "spill"
-        spill.mkdir(parents=True, exist_ok=True)
-        vanished = spill / "cwd-0-0"  # a stat that raises, exactly as a deleted marker does
-        vanished.symlink_to(spill / "never-written")
-        old = spill / "cwd-0-1"
+        tmp = home.tmp()
+        vanished = tmp / "cwd-0-0"  # a stat that raises, exactly as a deleted marker does
+        vanished.symlink_to(tmp / "never-written")
+        old = tmp / "cwd-0-1"
         old.write_text("")
         os.utime(old, (time.time() - 30 * 86400,) * 2)
         self.addCleanup(lambda: [p.unlink() for p in (vanished, old) if p.is_symlink() or p.exists()])
-        home.sweep_spill()
+        home.sweep_tmp()
         self.assertFalse(old.exists())
         self.assertTrue(vanished.is_symlink())
 

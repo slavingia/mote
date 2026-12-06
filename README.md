@@ -29,9 +29,10 @@ The first run makes the home, `~/.mote`, and asks who owns the agent: a name and
 Everything else in the home the agent writes itself: its memory (`BODY.md`) and its skills (`skills/`).
 `MOTE_HOME=/tmp/scratch mote "hello"` tries it in a throwaway home.
 
-`MOTE_SESSIONS` and `MOTE_SPILL` name the folders of one run's session files and spill files. They default to
-`sessions/` and `spill/` in the home. A host that serves several people can give each run its own folders, so the
-run reads, lists and writes only those. The calendar's record stays in `sessions/` of the home.
+`MOTE_SESSIONS` names the folder of one run's session files. It defaults to `sessions/` in the home. What a run need
+not keep (the full text of a long tool result, the pictures of a video) goes to `mote-<uid>/` in the temporary folder
+of the system, so `TMPDIR` names that folder for one run. A host that serves several people can give each run its own
+folders, so the run reads, lists and writes only those. The calendar's record stays in `sessions/` of the home.
 
 ## How it works
 

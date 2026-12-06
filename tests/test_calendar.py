@@ -347,7 +347,7 @@ class StartingBody(unittest.TestCase):
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              env={**os.environ, "MOTE_HOME": fresh}).stdout
         self.assertEqual(Path(fresh, "BODY.md").read_text(), "# The user and their setup\n(nothing yet)\n")
-        self.assertEqual(sorted(p.name for p in Path(fresh).iterdir() if p.is_dir()), ["calendar", "connectors", "sessions", "skills", "spill", "users"])
+        self.assertEqual(sorted(p.name for p in Path(fresh).iterdir() if p.is_dir()), ["calendar", "connectors", "sessions", "skills", "users"])
         self.assertLess(int(out), 3300)  # the fixed part of every request: it was 5,700 characters with the text of the harness in the prompt
 
 
@@ -486,7 +486,8 @@ class Senses(unittest.TestCase):
         self.assertEqual(mote("listen", self.video).stdout.strip(), "hello from base.en 16000,1")
         seen = mote("watch", self.video, "2")
         self.assertEqual(seen.returncode, 0, seen.stderr)
-        self.assertIn(os.path.join(fresh, "spill", "watch-"), seen.stdout)
+        self.assertIn(os.path.join(os.path.realpath(tempfile.gettempdir()), f"mote-{os.getuid()}", "watch-"), seen.stdout)
+        self.assertFalse(Path(fresh, "spill").exists())  # nothing that need not be kept is in the home
         from mote import cli
         self.assertFalse(cli.is_command(["listen", "to", "me"]))
         self.assertFalse(cli.is_command(["watch", "the", "door"]))
@@ -592,11 +593,15 @@ class State(unittest.TestCase):
         first = json.loads(run("--json", "-c", input="").stdout.splitlines()[0])  # was ignored with --json
         self.assertEqual((first["type"], first["id"]), ("session", newest))
 
-    def test_a_run_can_keep_its_sessions_and_its_spill_in_folders_of_its_own(self):
+    def test_a_run_can_keep_its_sessions_and_its_temporary_files_in_folders_of_its_own(self):
         own = Path(tempfile.mkdtemp(prefix="mote-own-"))
-        self.assertEqual((home.sessions(), home.spill()), (home.HOME / "sessions", home.HOME / "spill"))
-        with mock.patch.dict(os.environ, {"MOTE_SESSIONS": str(own / "s"), "MOTE_SPILL": str(own / "p")}):
-            self.assertEqual((home.new_session_path().parent, home.spill()), (own.resolve() / "s", own.resolve() / "p"))
+        (own / "p").mkdir()
+        self.assertEqual(home.sessions(), home.HOME / "sessions")
+        self.assertNotIn(home.HOME, home.tmp().parents)  # the temporary files are no part of the home
+        with mock.patch.dict(os.environ, {"MOTE_SESSIONS": str(own / "s"), "TMPDIR": str(own / "p")}), \
+                mock.patch.object(tempfile, "tempdir", None):  # tempfile reads TMPDIR once
+            self.assertEqual((home.new_session_path().parent, home.tmp()), (own.resolve() / "s", own.resolve() / "p" / f"mote-{os.getuid()}"))
+            self.assertEqual(home.tmp().stat().st_mode & 0o777, 0o700)
             self.assertIsNone(home.last_session())  # the sessions of the home are not this run's
 
     def test_a_run_can_be_given_fewer_of_the_homes_tools_and_never_more(self):

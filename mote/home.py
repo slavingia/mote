@@ -4,6 +4,7 @@ import os
 import platform
 import re
 import subprocess
+import tempfile
 import time
 from datetime import date
 from pathlib import Path
@@ -17,9 +18,13 @@ def sessions():
     return Path(os.environ["MOTE_SESSIONS"]).expanduser().resolve() if os.environ.get("MOTE_SESSIONS") else HOME / "sessions"
 
 
-def spill():
-    """The folder of this run's spill files: MOTE_SPILL."""
-    return Path(os.environ["MOTE_SPILL"]).expanduser().resolve() if os.environ.get("MOTE_SPILL") else HOME / "spill"
+def tmp():
+    """Where a run puts what it need not keep: the full text of a tool result that was cut, the marker of a shell
+    command, the pictures of a video. It is a folder of this user in the temporary folder of the system, not a part of
+    the home, so TMPDIR gives a run one of its own."""
+    path = Path(tempfile.gettempdir()).resolve() / f"mote-{os.getuid()}"
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return path
 
 
 DEFAULTS = {
@@ -65,7 +70,7 @@ def init():
     """Create the home if missing. Safe to call every start."""
     if (HOME / "config.json").exists() or tracked():
         return False
-    for d in ("skills", "users", "calendar", "connectors", "sessions", "spill"):
+    for d in ("skills", "users", "calendar", "connectors", "sessions"):
         (HOME / d).mkdir(parents=True, exist_ok=True)
     defaults = {
         "SOUL.md": SOUL,
@@ -117,7 +122,7 @@ def track():
     if tracked():
         return False
     if not (HOME / ".gitignore").exists():
-        (HOME / ".gitignore").write_text("sessions/\nspill/\n__pycache__/\n.env\n*.env\n")
+        (HOME / ".gitignore").write_text("sessions/\n__pycache__/\n.env\n*.env\n")
     git("init", "-q", check=True)
     commit("init")
     return True
@@ -205,9 +210,10 @@ def last_session():
     return paths[-1] if paths else None
 
 
-def sweep_spill(days=7):
+def sweep_tmp(days=7):
+    """Not every system empties its temporary folder: a container never does."""
     cutoff = time.time() - days * 86400
-    for p in spill().glob("*"):
+    for p in tmp().glob("*"):
         if not p.is_file():  # mote writes files; a folder is not its own
             continue
         try:
