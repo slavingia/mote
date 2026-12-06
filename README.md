@@ -283,8 +283,9 @@ mote fetch <url>              read    a web page as plain text
 ```
 
 - A picture that is a file needs no command: the `read` tool shows it to the model.
-- A screenshot of a page, the words of a sound, the pictures of a video: the programs for them
-  (Chrome, whisper.cpp, ffmpeg) are commands of the shell, and the agent runs them there.
+- Seeing a page, hearing a sound, watching a video: that is the work of the app around mote. It
+  senses the world and passes what it found to the agent, as text or as a picture file. The home
+  holds what the agent keeps: memory, skills, credentials, and the files on its users.
 
 There is no tool that clicks or types in a page: that belongs to a connector or to the client.
 
