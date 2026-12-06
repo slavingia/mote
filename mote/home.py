@@ -17,11 +17,6 @@ def sessions():
     return Path(os.environ["MOTE_SESSIONS"]).expanduser().resolve() if os.environ.get("MOTE_SESSIONS") else HOME / "sessions"
 
 
-def spill():
-    """The folder of this run's spill files: MOTE_SPILL."""
-    return Path(os.environ["MOTE_SPILL"]).expanduser().resolve() if os.environ.get("MOTE_SPILL") else HOME / "spill"
-
-
 DEFAULTS = {
     "owner": "",  # who the agent works for, with their organization: "Ada Lovelace (Analytical Engines)". Required: no turn runs without it
     "learn_after": 8,  # after a turn with this many tool calls, one more turn to put what was learned in skills and memory (0 = never)
@@ -65,7 +60,7 @@ def init():
     """Create the home if missing. Safe to call every start."""
     if (HOME / "config.json").exists() or tracked():
         return False
-    for d in ("skills", "users", "calendar", "connectors", "sessions", "spill"):
+    for d in ("skills", "users", "calendar", "connectors", "sessions"):
         (HOME / d).mkdir(parents=True, exist_ok=True)
     defaults = {
         "SOUL.md": SOUL,
@@ -117,6 +112,7 @@ def track():
     if tracked():
         return False
     if not (HOME / ".gitignore").exists():
+        # spill/ is no longer made, but an old home can still have it, and its files must not be committed
         (HOME / ".gitignore").write_text("sessions/\nspill/\n__pycache__/\n.env\n*.env\n")
     git("init", "-q", check=True)
     commit("init")
@@ -203,16 +199,3 @@ def new_session_path():
 def last_session():
     paths = sorted(sessions().glob("*-*.jsonl"))  # a session has a time and a mark; calendar.jsonl is not one
     return paths[-1] if paths else None
-
-
-def sweep_spill(days=7):
-    cutoff = time.time() - days * 86400
-    for p in spill().glob("*"):
-        if not p.is_file():  # mote writes files; a folder is not its own
-            continue
-        try:
-            old = p.stat().st_mtime < cutoff
-        except OSError:  # another mote swept this marker between the glob and here
-            continue
-        if old:
-            p.unlink(missing_ok=True)

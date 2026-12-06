@@ -3,11 +3,11 @@ every word here is paid for on every request."""
 import base64
 import contextlib
 import fcntl
-import itertools
 import os
 import shlex
 import signal
 import subprocess
+import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
@@ -26,7 +26,7 @@ S, I, O = {"type": "string"}, {"type": "integer"}, {"type": "object"}
 
 SCHEMAS = [
     _schema("bash", "Run a shell command. The working directory persists between calls. "
-            "Long output is cut in the middle and saved in full to a file. "
+            "Long output is cut in the middle: filter it, or write it to a file. "
             "Start long-running processes with nohup and a log file. "
             "Calls in one reply run at the same time: chain dependent commands with &&.",
             ["cmd"], cmd=S),
@@ -53,7 +53,6 @@ IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
           ".gif": "image/gif", ".webp": "image/webp"}
 
 
-_spills = itertools.count(1)  # shared by the parallel calls of a batch, so no two spill to one file
 _procs = set()  # shell commands of a parallel batch, killed by the main thread on Ctrl-C
 _starting = threading.Lock()  # held to start a command and to end a batch: after Ctrl-C none starts
 _interrupted = threading.Event()
@@ -73,17 +72,13 @@ class Ctx:
 
 
 def clip(text, ctx):
-    """Mask secrets, then keep the head and tail of long output and park the rest on disk."""
+    """Mask secrets, then keep the head and tail of long output. The middle is gone, and the notice says what to do."""
     text = ctx.vault.scrub(text)
     cap = ctx.cfg["output_cap"]
     if len(text) <= cap:
         return text
-    path = home.spill() / f"{os.getpid()}-{next(_spills)}.txt"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
-    path.chmod(0o600)
     head, tail = cap * 2 // 5, cap * 3 // 5
-    return f"{text[:head]}\n[... {len(text) - cap} chars cut. Full output: {path} ...]\n{text[-tail:]}"
+    return f"{text[:head]}\n[... {len(text) - cap} chars cut. To see more, filter the output or write it to a file ...]\n{text[-tail:]}"
 
 
 def _path(p, ctx):
@@ -104,15 +99,15 @@ def bash(ctx, cmd, timeout=None):
     moved = ""
     while not os.path.isdir(ctx.cwd):  # the folder we were in was deleted
         ctx.cwd, moved = os.path.dirname(ctx.cwd), "\n[the working directory no longer exists; now in its parent]"
-    marker = home.spill() / f"cwd-{os.getpid()}-{next(_spills)}"  # one per command: one in the background still writes its own
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    # The command travels in a variable and is eval'd, so nothing in it (an unclosed heredoc, say)
-    # can swallow the lines that record where the shell ended up.
-    runner = f'__c=$MOTE_CMD; unset MOTE_CMD; eval "$__c"\n__s=$?; pwd -P > {shlex.quote(str(marker))} 2>/dev/null; exit $__s'
-    env = {**ctx.vault.env(cmd), **{k: str(f()) for k, f in (("MOTE_SESSIONS", home.sessions), ("MOTE_SPILL", home.spill)) if os.environ.get(k)}}  # a child may start elsewhere
+    env = {**ctx.vault.env(cmd), **({"MOTE_SESSIONS": str(home.sessions())} if os.environ.get("MOTE_SESSIONS") else {})}  # a child may start elsewhere
     with _starting:
         if _interrupted.is_set():
             return "Interrupted by the user.", True
+        fd, marker = tempfile.mkstemp(prefix="mote-cwd-")  # private to this command; one in the background still writes its own
+        os.close(fd)
+        # The command travels in a variable and is eval'd, so nothing in it (an unclosed heredoc, say)
+        # can swallow the lines that record where the shell ended up.
+        runner = f'__c=$MOTE_CMD; unset MOTE_CMD; eval "$__c"\n__s=$?; pwd -P >| {shlex.quote(marker)} 2>/dev/null; exit $__s'
         proc = subprocess.Popen(["/bin/bash", "-c", runner], cwd=ctx.cwd, stdin=subprocess.DEVNULL,
                                 env={**env, "MOTE_CMD": cmd, "MOTE_SESSION": ctx.session},
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -129,7 +124,7 @@ def bash(ctx, cmd, timeout=None):
 
             def finish():  # in a thread of the agent, until the command ends
                 rest = proc.communicate()[0][len(early):].rstrip()
-                marker.unlink(missing_ok=True)
+                Path(marker).unlink(missing_ok=True)  # the command has written it by now, or never will
                 return clip(f"[`{cmd[:200]}` (pid {proc.pid}) ended with exit {proc.returncode}. Its output after what "
                             f"you saw:]\n{rest or '(none)'}", ctx)
             ctx.later(proc, finish)
@@ -138,13 +133,14 @@ def bash(ctx, cmd, timeout=None):
         os.killpg(proc.pid, signal.SIGKILL)
         out, _ = proc.communicate()
         if isinstance(e, KeyboardInterrupt):
+            Path(marker).unlink(missing_ok=True)
             raise
         note = f"\n[timed out after {timeout}s]"
     finally:
         _procs.discard(proc)
-    if marker.exists():
-        ctx.cwd = marker.read_text().strip() or ctx.cwd
-        marker.unlink()
+    if os.path.exists(marker):  # not after a hand-off to the background: finish() owns it then
+        ctx.cwd = Path(marker).read_text(errors="surrogateescape").removesuffix("\n") or ctx.cwd
+        os.unlink(marker)
     return clip(out.rstrip() + note + moved, ctx) or "(no output)", bool(note)
 
 

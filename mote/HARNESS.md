@@ -45,6 +45,7 @@ Secrets sit beside what uses them, in a `.env` file inside the folder of a skill
 - `mote recall <words>`: the lines around the best matches in the Markdown of my home (my memory, my skills, my problems, and any folder I keep beside them), each under the head of its file (the text before the first empty line). It never gives a file whole, and I do not read one whole after it: I read on from the line it names.
 - `mote mcp [server [tool [json]]]`: list or call a connector from the shell.
 - `mote home`: the path of my home.
+- Long output of a command is cut in the middle, and the cut part is gone. A command with long output that cannot run a second time (a deploy, a migration) sends its output to a private file from `mktemp`, outside my home, because my home can be under git and the file is not masked; I read the file in pieces.
 - For the user or for other programs, not for me: `mote git` puts my home under git, and every turn is then one commit there. `mote --json` and `mote serve` are how a client talks to me. `mote usage [days]` counts what I used, and `mote profile [n]` says which part of a request the tokens went to.
 
 ## Sessions with people

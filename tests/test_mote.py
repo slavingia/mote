@@ -45,13 +45,97 @@ class Tools(unittest.TestCase):
         self.assertEqual(out, "sub\n[exit 1]")
         self.assertTrue(err)
 
-    def test_long_output_is_cut_and_spilled(self):
+    def test_long_output_is_cut_and_names_no_file(self):
         c = ctx(output_cap=1000)
         out, _ = tools.run("bash", {"cmd": "seq 1 5000"}, c)
         self.assertLess(len(out), 1200)
         self.assertTrue(out.startswith("1\n2\n") and out.endswith("5000"))
-        spill = Path(out.split("Full output: ")[1].split(" ...]")[0])
-        self.assertEqual(len(spill.read_text().splitlines()), 5000)
+        self.assertRegex(out, r"\[\.\.\. \d+ chars cut\. To see more, filter the output or write it to a file \.\.\.\]")
+        self.assertNotIn("/", out.split("[...")[1].split("...]")[0])
+
+    def test_a_shell_command_writes_no_file_into_the_home(self):
+        files = lambda: sorted(p for p in home.HOME.rglob("*") if ".git" not in p.parts)
+        before = files()
+        tools.run("bash", {"cmd": "cd /tmp; seq 1 5000"}, ctx(output_cap=1000))
+        self.assertEqual(files(), before)
+        self.assertFalse((home.HOME / "spill").exists())
+
+    def test_bash_keeps_the_cwd_when_a_daemon_of_the_command_holds_the_descriptor(self):
+        c, started = ctx(), time.time()
+        out, _ = tools.run("bash", {"cmd": "sleep 20 >/dev/null 2>&1 & cd /tmp; echo hi"}, c)
+        self.assertEqual((out, c.cwd), ("hi", os.path.realpath("/tmp")))
+        self.assertLess(time.time() - started, 10)  # it did not wait for the daemon
+
+    def test_a_command_that_ends_in_exec_or_exit_leaves_the_cwd_alone(self):
+        c = ctx()
+        start = c.cwd
+        self.assertEqual(tools.run("bash", {"cmd": "cd /tmp; exit 0"}, c), ("(no output)", False))
+        self.assertEqual(tools.run("bash", {"cmd": "cd /tmp; exec echo hi"}, c), ("hi", False))
+        self.assertEqual(c.cwd, start)
+
+    def test_a_command_in_the_background_keeps_the_cwd_and_its_exit_status(self):
+        c, later = ctx(background_after=1), []
+        c.later = lambda proc, finish: later.append(finish)
+        start = c.cwd
+        tools.run("bash", {"cmd": "cd /tmp; sleep 2; exit 3"}, c)
+        tools.run("bash", {"cmd": "cd /tmp; sleep 2; (exit 3)"}, c)
+        self.assertEqual(c.cwd, start)  # its end comes later; where it went is not known
+        for finish in later:  # the late `pwd` changed neither the status nor the output
+            self.assertTrue(finish().endswith("ended with exit 3. Its output after what you saw:]\n(none)"))
+        tools.run("bash", {"cmd": "cd /tmp"}, c)
+        self.assertEqual(c.cwd, os.path.realpath("/tmp"))
+
+    def test_a_command_cannot_take_the_descriptors_of_the_shell_from_mote(self):
+        c = ctx()
+        start = Path(c.cwd)
+        tools.run("bash", {"cmd": "exec 3>a 4>a 200>a; cd /tmp"}, c)
+        self.assertEqual(c.cwd, os.path.realpath("/tmp"))
+        self.assertEqual((start / "a").read_text(), "")  # the last `pwd` did not go into the file
+
+    def test_noclobber_does_not_stop_the_record_of_the_cwd(self):
+        c = ctx()
+        tools.run("bash", {"cmd": "set -C; cd /tmp"}, c)
+        self.assertEqual(c.cwd, os.path.realpath("/tmp"))
+        self.assertEqual(tools.run("bash", {"cmd": "set -eC; true"}, c), ("(no output)", False))
+
+    def test_a_command_that_deletes_its_marker_does_not_fail(self):
+        scratch, c = tempfile.mkdtemp(), ctx()  # its own temp folder: the wildcard must not reach the markers of another mote
+        with unittest.mock.patch.dict(os.environ, {"TMPDIR": scratch}), unittest.mock.patch.object(tempfile, "tempdir", None):
+            self.assertEqual(tools.run("bash", {"cmd": "rm -f $TMPDIR/mote-cwd-*; echo ok; exit 0"}, c), ("ok", False))  # no marker is left when mote looks
+            self.assertEqual(os.listdir(scratch), [])
+
+    def test_set_e_in_a_command_in_the_background_does_not_change_its_status(self):
+        c, later = ctx(background_after=1), []
+        c.later = lambda proc, finish: later.append(finish)
+        tools.run("bash", {"cmd": "set -e; sleep 2; true"}, c)
+        tools.run("bash", {"cmd": "set -e; sleep 2; (exit 3)"}, c)
+        self.assertEqual([f().split("ended with ")[1].split(".")[0] for f in later], ["exit 0", "exit 3"])
+
+    def test_the_cwd_keeps_a_trailing_space_and_a_name_that_is_not_utf8(self):
+        c = ctx()
+        tools.run("bash", {"cmd": "mkdir 'sp '; cd 'sp '"}, c)
+        self.assertTrue(c.cwd.endswith("/sp "), c.cwd)
+        try:
+            os.mkdir(os.path.join(c.cwd, os.fsdecode(b"bad\xff")))
+        except OSError:  # macOS refuses a name that is not UTF-8
+            return
+        tools.run("bash", {"cmd": "cd $'bad\\xff'"}, c)
+        self.assertEqual(os.fsencode(c.cwd)[-4:], b"bad\xff")
+
+    def test_shell_commands_leave_no_marker_file_and_no_descriptor(self):
+        scratch = tempfile.mkdtemp()
+        c, killed = ctx(background_after=1), ctx()  # made first: their folders are not in the scratch folder
+        c.later = lambda proc, finish: finish()
+        fds = lambda: len(os.listdir("/dev/fd"))
+        with unittest.mock.patch.dict(os.environ, {"TMPDIR": scratch}), unittest.mock.patch.object(tempfile, "tempdir", None):
+            tools.run("bash", {"cmd": "true"}, c)
+            before = fds()
+            for _ in range(200):
+                tools.run("bash", {"cmd": "echo hi"}, c)
+            tools.run("bash", {"cmd": "sleep 30", "timeout": 1}, killed)
+            out, err = tools.run("bash", {"cmd": "sleep 2; echo late"}, c)  # to the background; finish() ran at once
+            self.assertTrue(out.startswith("[1s and it still runs, in the background now"), out)  # the call keeps its result
+            self.assertEqual((os.listdir(scratch), fds()), ([], before))
 
     def test_a_long_command_goes_on_in_the_background_and_a_quick_one_does_not(self):
         c, later = ctx(background_after=1), []
@@ -275,15 +359,15 @@ class Recall(unittest.TestCase):
         self.assertIn("{git? " + told, template)
         self.assertEqual(home.system_prompt(CFG, "/tmp", []).count("{"), 2)  # only the two braces of the memory above
 
-    def test_the_prompt_and_a_child_of_bash_name_the_folders_of_the_run(self):
+    def test_the_prompt_and_a_child_of_bash_name_the_sessions_folder_of_the_run(self):
         shown = lambda: tools.run("bash", {"cmd": "echo S=${MOTE_SESSIONS-unset} P=${MOTE_SPILL-unset}"}, ctx())[0]
         with unittest.mock.patch.dict(os.environ):  # restored after, whatever the caller had set
             [os.environ.pop(k, None) for k in ("MOTE_SESSIONS", "MOTE_SPILL")]
             self.assertIn(" sessions/*.jsonl: past", home.system_prompt(CFG, "/tmp", []))  # unset: as it always was
             self.assertEqual(shown(), "S=unset P=unset")
-            os.environ.update(MOTE_SESSIONS="rel-s", MOTE_SPILL="rel-p")
+            os.environ.update(MOTE_SESSIONS="rel-s")
             self.assertIn(f" {Path('rel-s').resolve()}/*.jsonl: past", home.system_prompt(CFG, "/tmp", []))
-            self.assertEqual(shown(), f"S={Path('rel-s').resolve()} P={Path('rel-p').resolve()}")
+            self.assertEqual(shown(), f"S={Path('rel-s').resolve()} P=unset")  # there is no spill folder to name
 
     def test_skills_are_found_by_search_and_never_listed(self):
         """The prompt has the count of the skills and how to search them. It lists none, and nothing finds one for the
@@ -374,9 +458,7 @@ class AuditRegressions(unittest.TestCase):
         c = tools.Ctx(cwd="/tmp", cfg={**CFG, "output_cap": 1000})
         out, _ = tools.run("bash", {"cmd": "printf '%0390d' 0; echo SECRETSECRETSECRETSECRET; seq 1 600"}, c)
         self.assertNotIn("SECRET", out.replace("$LONGSECRET", ""))
-        spill = Path(out.split("Full output: ")[1].split(" ...]")[0])
-        self.assertNotIn("SECRETSECRET", spill.read_text())
-        self.assertEqual(spill.stat().st_mode & 0o777, 0o600)
+        self.assertIn("chars cut", out)
 
     def test_bad_arguments_are_errors_not_crashes(self):
         c = tools.Ctx(cwd="/tmp", cfg=CFG)
@@ -487,22 +569,6 @@ class Home(unittest.TestCase):
         self.assertEqual(prompt, home.system_prompt(CFG, "/tmp", ["servant"]))  # stable bytes -> cacheable
         (home.HOME / "sessions/x.jsonl").write_text("{}")
         self.assertEqual(home.commit("sessions are not versioned"), [])
-
-    def test_sweep_spill_ignores_a_marker_that_vanished(self):
-        # One marker per command, and every mote start sweeps the folder: a marker another
-        # mote deleted between the glob and the stat raised FileNotFoundError out of main()
-        # and killed the dispatch before its first turn.
-        spill = home.HOME / "spill"
-        spill.mkdir(parents=True, exist_ok=True)
-        vanished = spill / "cwd-0-0"  # a stat that raises, exactly as a deleted marker does
-        vanished.symlink_to(spill / "never-written")
-        old = spill / "cwd-0-1"
-        old.write_text("")
-        os.utime(old, (time.time() - 30 * 86400,) * 2)
-        self.addCleanup(lambda: [p.unlink() for p in (vanished, old) if p.is_symlink() or p.exists()])
-        home.sweep_spill()
-        self.assertFalse(old.exists())
-        self.assertTrue(vanished.is_symlink())
 
 
 CONNECTOR = USE + '''

@@ -37,8 +37,10 @@ import json
 import os
 import queue
 import select
+import shutil
 import signal
 import sys
+import tempfile
 import threading
 
 from . import home, mcp, providers, secrets, state
@@ -73,14 +75,19 @@ def manage(cmd, rest):
             return 1
     elif cmd in ("see", "listen", "watch"):
         from . import senses
-        spill, whisper = home.spill(), home.config()["whisper"]
+        whisper = home.config()["whisper"]
+        folder = tempfile.mkdtemp(prefix="mote-") if cmd != "see" or len(rest) < 2 else ""  # kept if it holds files: the agent reads them next
         try:
-            print(senses.see(rest[0], rest[1] if len(rest) > 1 else spill / f"see-{os.getpid()}.png") if cmd == "see"
-                  else senses.listen(rest[0], whisper, spill) if cmd == "listen"
-                  else senses.watch(rest[0], whisper, spill, *rest[1:]))
+            print(senses.see(rest[0], rest[1] if len(rest) > 1 else os.path.join(folder, "see.png")) if cmd == "see"
+                  else senses.listen(rest[0], whisper, folder) if cmd == "listen"
+                  else senses.watch(rest[0], whisper, folder, *rest[1:]))
         except Exception as e:  # no program for it, no network, a file that is not what it says
             print(f"could not {cmd} {rest[0]}: {e}", file=sys.stderr)
+            shutil.rmtree(folder, ignore_errors=True)  # no partial pictures stay
             return 1
+        else:
+            if folder and not os.listdir(folder):  # listen deletes its sound file
+                os.rmdir(folder)
     elif cmd == "state":
         if os.environ.get("MOTE_SESSION") and not rest:  # for the agent, in its shell: the state of its own session
             print(json.dumps(state.read(os.environ["MOTE_SESSION"]), indent=2))
@@ -276,7 +283,6 @@ def main():
         home.owner(cfg)
     except LookupError as e:
         sys.exit(f"mote: {e.args[0]}")
-    home.sweep_spill()
     if created:
         print(f"Created {home.HOME}. Edit SOUL.md and config.json there.", file=sys.stderr)
 

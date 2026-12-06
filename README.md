@@ -29,9 +29,8 @@ The first run makes the home, `~/.mote`, and asks who owns the agent: a name and
 Everything else in the home the agent writes itself: its memory (`BODY.md`) and its skills (`skills/`).
 `MOTE_HOME=/tmp/scratch mote "hello"` tries it in a throwaway home.
 
-`MOTE_SESSIONS` and `MOTE_SPILL` name the folders of one run's session files and spill files. They default to
-`sessions/` and `spill/` in the home. A host that serves several people can give each run its own folders, so the
-run reads, lists and writes only those. The calendar's record stays in `sessions/` of the home.
+`MOTE_SESSIONS` names the folder of one run's session files. It defaults to `sessions/` in the home. A host that
+serves several people can give each run its own folder, so the run reads, lists and writes only that one. The calendar's record stays in `sessions/` of the home.
 
 ## How it works
 
@@ -407,7 +406,7 @@ The conversation:
 | `compact_at`, `keep_recent` | When older context is summarised (100,000 input tokens), and how much of the end is kept word for word |
 | `body_in_prompt` | How much of `BODY.md` is in every request (4,000 characters; 0 is none) |
 | `learn_after` | The tool calls in a turn after which the agent looks back (8; 0 is never) |
-| `output_cap` | The most characters of one tool result (8,000); the full text goes to a file |
+| `output_cap` | The most characters of one tool result (8,000); the middle of a longer one is cut, and mote keeps no copy |
 | `plugins` | The files in `plugins/` of the home that `mote <name>` runs (none). [`plugins/`](plugins/README.md) has a Telegram bridge |
 
 The tools:
@@ -790,7 +789,7 @@ What else keeps the tokens down:
   none is listed, and the agent searches. A list for a home with 734 skills measured 24,910 tokens in every request.
 - The system prompt is frozen for the session and history is append-only, so the prompt
   cache holds from the first request to the last.
-- Long tool output is cut in the middle; the full text goes to a file the agent can grep.
+- Long tool output is cut in the middle; the notice says how much was cut. mote keeps no copy, so the agent runs the command again with a filter, or writes its output to a file.
 - At `compact_at` input tokens (default 100k) older context is summarised. mote asks the model for a structured summary as one more request on the cached conversation, then keeps that summary and the last `keep_recent` tokens word for word, cut only before a
   user message, so no tool call loses its result. The session file gets a marker line and stays append-only.
 - Every turn prints what it used, in tokens: `in · cached · out · context`.

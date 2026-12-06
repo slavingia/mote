@@ -4,7 +4,7 @@ that file, the text before its first empty line, so the part says what it is a p
 
 It searches the Markdown of the whole home, so it knows no memory, skill or problem by name, and a folder that a home
 makes up for itself is searched like the rest. Left out is what is not knowledge: SOUL.md, which the prompt has whole,
-the calendar, which is a list of jobs, the transcripts and the spill."""
+the calendar, which is a list of jobs, and the transcripts."""
 import re
 import subprocess
 

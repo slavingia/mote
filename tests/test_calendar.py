@@ -347,7 +347,7 @@ class StartingBody(unittest.TestCase):
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                              env={**os.environ, "MOTE_HOME": fresh}).stdout
         self.assertEqual(Path(fresh, "BODY.md").read_text(), "# The user and their setup\n(nothing yet)\n")
-        self.assertEqual(sorted(p.name for p in Path(fresh).iterdir() if p.is_dir()), ["calendar", "connectors", "sessions", "skills", "spill", "users"])
+        self.assertEqual(sorted(p.name for p in Path(fresh).iterdir() if p.is_dir()), ["calendar", "connectors", "sessions", "skills", "users"])  # no spill/
         self.assertLess(int(out), 3300)  # the fixed part of every request: it was 5,700 characters with the text of the harness in the prompt
 
 
@@ -479,14 +479,19 @@ class Senses(unittest.TestCase):
 
     def test_the_commands(self):
         fresh = os.path.join(tempfile.mkdtemp(), "home")
-        env = {**os.environ, "MOTE_HOME": fresh}
+        scratch = tempfile.mkdtemp()
+        env = {**os.environ, "MOTE_HOME": fresh, "TMPDIR": scratch}
         mote = lambda *args: subprocess.run([sys.executable, "-m", "mote.cli", *args], capture_output=True, text=True, env=env)
         self.assertIn("set \"whisper\" in config.json", mote("listen", self.video).stderr)
         Path(fresh, "config.json").write_text(json.dumps({"whisper": self.command}))
         self.assertEqual(mote("listen", self.video).stdout.strip(), "hello from base.en 16000,1")
+        self.assertEqual(os.listdir(scratch), [])  # an empty folder is not left behind
         seen = mote("watch", self.video, "2")
+        self.assertEqual(len(os.listdir(scratch)), 1)
         self.assertEqual(seen.returncode, 0, seen.stderr)
-        self.assertIn(os.path.join(fresh, "spill", "watch-"), seen.stdout)
+        paths = [line.split("  ")[0] for line in seen.stdout.splitlines() if line.endswith(".jpg") or ".jpg  " in line]
+        self.assertTrue(paths and all(os.path.exists(p) and not p.startswith(fresh) for p in paths), seen.stdout)  # kept, and not in the home
+        self.assertFalse(os.path.exists(os.path.join(fresh, "spill")))
         from mote import cli
         self.assertFalse(cli.is_command(["listen", "to", "me"]))
         self.assertFalse(cli.is_command(["watch", "the", "door"]))
@@ -592,11 +597,11 @@ class State(unittest.TestCase):
         first = json.loads(run("--json", "-c", input="").stdout.splitlines()[0])  # was ignored with --json
         self.assertEqual((first["type"], first["id"]), ("session", newest))
 
-    def test_a_run_can_keep_its_sessions_and_its_spill_in_folders_of_its_own(self):
+    def test_a_run_can_keep_its_sessions_in_a_folder_of_its_own(self):
         own = Path(tempfile.mkdtemp(prefix="mote-own-"))
-        self.assertEqual((home.sessions(), home.spill()), (home.HOME / "sessions", home.HOME / "spill"))
-        with mock.patch.dict(os.environ, {"MOTE_SESSIONS": str(own / "s"), "MOTE_SPILL": str(own / "p")}):
-            self.assertEqual((home.new_session_path().parent, home.spill()), (own.resolve() / "s", own.resolve() / "p"))
+        self.assertEqual(home.sessions(), home.HOME / "sessions")
+        with mock.patch.dict(os.environ, {"MOTE_SESSIONS": str(own / "s")}):
+            self.assertEqual(home.new_session_path().parent, own.resolve() / "s")
             self.assertIsNone(home.last_session())  # the sessions of the home are not this run's
 
     def test_a_run_can_be_given_fewer_of_the_homes_tools_and_never_more(self):
