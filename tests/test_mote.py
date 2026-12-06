@@ -427,8 +427,8 @@ class AuditRegressions(unittest.TestCase):
             done = mote(*wrong, **env)
             self.assertEqual((done.returncode, done.stderr.split()[:2]), (1, ["mote", wrong[0]]))
         self.assertEqual(sessions(), before)
-        mote("listen", "carefully")  # from a person, a prompt that starts with the name of a command is still a prompt
-        mote("listen carefully", MOTE_SESSION="x")  # and so is a task for another mote, quoted in the agent's shell
+        mote("git", "carefully")  # from a person, a prompt that starts with the name of a command is still a prompt
+        mote("git carefully", MOTE_SESSION="x")  # and so is a task for another mote, quoted in the agent's shell
         self.assertEqual(len(sessions() - before), 2)
 
     def test_http_stream_with_non_json_events(self):
