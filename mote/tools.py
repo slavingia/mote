@@ -26,7 +26,7 @@ S, I, O = {"type": "string"}, {"type": "integer"}, {"type": "object"}
 
 SCHEMAS = [
     _schema("bash", "Run a shell command. The working directory persists between calls. "
-            "Long output is cut in the middle and saved in full to a file. "
+            "Long output is cut in the middle for you, and `mote result` prints all of it. "
             "Start long-running processes with nohup and a log file. "
             "Calls in one reply run at the same time: chain dependent commands with &&.",
             ["cmd"], cmd=S),
@@ -70,11 +70,6 @@ class Ctx:
     vault: object = field(default_factory=secrets.Secrets)
     session: str = ""  # the session file; shell commands get it as MOTE_SESSION, for `mote state`
     later: object = None  # the agent's: takes a command that went on in the background, and a function that waits for its result
-
-
-def clip(text, ctx):
-    """Mask secrets. A result is never cut here: the session file keeps it whole, and `cut` is what the model sees of it."""
-    return ctx.vault.scrub(text)
 
 
 def cut(text, cap, rest):
@@ -128,11 +123,11 @@ def bash(ctx, cmd, timeout=None):
             def finish():  # in a thread of the agent, until the command ends
                 rest = proc.communicate()[0][len(early):].rstrip()
                 marker.unlink(missing_ok=True)
-                return clip(f"[`{cmd[:200]}` (pid {proc.pid}) ended with exit {proc.returncode}. Its output after what "
-                            f"you saw:]\n{rest or '(none)'}", ctx)
+                return ctx.vault.scrub(f"[`{cmd[:200]}` (pid {proc.pid}) ended with exit {proc.returncode}. Its output "  # not through run(), which masks the rest
+                                       f"after what you saw:]\n{rest or '(none)'}")
             ctx.later(proc, finish)
             said = [early.rstrip(), LATER.format(secs=ctx.cfg["background_after"], pid=proc.pid)]
-            return clip("\n".join(filter(None, said)), ctx), False
+            return "\n".join(filter(None, said)), False
         os.killpg(proc.pid, signal.SIGKILL)
         out, _ = proc.communicate()
         if isinstance(e, KeyboardInterrupt):
@@ -143,7 +138,7 @@ def bash(ctx, cmd, timeout=None):
     if marker.exists():
         ctx.cwd = marker.read_text().strip() or ctx.cwd
         marker.unlink()
-    return clip(out.rstrip() + note + moved, ctx) or "(no output)", bool(note)
+    return out.rstrip() + note + moved or "(no output)", bool(note)
 
 
 def read(ctx, path, offset=1, limit=300):
@@ -172,7 +167,7 @@ def read(ctx, path, offset=1, limit=300):
     text = "\n".join(chunk)
     if len(chunk) < len(lines):
         text += f"\n[lines {start + 1}-{start + len(chunk)} of {len(lines)}]"
-    return clip(text, ctx) or "(empty file)", False
+    return text or "(empty file)", False
 
 
 def edit(ctx, path, new, old=None):
@@ -254,7 +249,7 @@ def _run(name, args, ctx):
             return "`server` and `tool` are strings and `args` is an object.", True
         with _mcp:
             text, err = mcp.use(server, tool, call_args)
-        return clip(text, ctx), err
+        return text, err
     except KeyError as e:
         return f"Missing argument {e}.", True
     except Exception as e:  # a bad call is the model's problem to fix, never a crash
