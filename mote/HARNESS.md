@@ -37,6 +37,7 @@ Secrets sit beside what uses them, in a `.env` file inside the folder of a skill
 
 ## Senses
 - `mote fetch <url>`: a web page as plain text, far smaller than what curl returns.
+- `mote result <at>`: all of a tool result that I saw cut. The session file keeps every result whole, and the cut names it: `mote result 5120.0 | grep -n error`.
 - `mote see <url> [file]`: a web page as a picture; I read the file to look at it. Nothing clicks or types in a page.
 - `mote listen <file or url>`: the words in a sound or a video.
 - `mote watch <file or url> [n]`: a video as n pictures with their times, and its words; I read the pictures I need.

@@ -53,7 +53,7 @@ IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
           ".gif": "image/gif", ".webp": "image/webp"}
 
 
-_spills = itertools.count(1)  # shared by the parallel calls of a batch, so no two spill to one file
+_markers = itertools.count(1)  # shared by the parallel calls of a batch, so no two commands write to one marker
 _procs = set()  # shell commands of a parallel batch, killed by the main thread on Ctrl-C
 _starting = threading.Lock()  # held to start a command and to end a batch: after Ctrl-C none starts
 _interrupted = threading.Event()
@@ -73,17 +73,16 @@ class Ctx:
 
 
 def clip(text, ctx):
-    """Mask secrets, then keep the head and tail of long output and park the rest on disk."""
-    text = ctx.vault.scrub(text)
-    cap = ctx.cfg["output_cap"]
+    """Mask secrets. A result is never cut here: the session file keeps it whole, and `cut` is what the model sees of it."""
+    return ctx.vault.scrub(text)
+
+
+def cut(text, cap, rest):
+    """The head and the tail of a long text, and `rest`, which says where all of it is."""
     if len(text) <= cap:
         return text
-    path = home.spill() / f"{os.getpid()}-{next(_spills)}.txt"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
-    path.chmod(0o600)
     head, tail = cap * 2 // 5, cap * 3 // 5
-    return f"{text[:head]}\n[... {len(text) - cap} chars cut. Full output: {path} ...]\n{text[-tail:]}"
+    return f"{text[:head]}\n[... {len(text) - cap} chars cut. {rest} ...]\n{text[-tail:]}"
 
 
 def _path(p, ctx):
@@ -104,12 +103,11 @@ def bash(ctx, cmd, timeout=None):
     moved = ""
     while not os.path.isdir(ctx.cwd):  # the folder we were in was deleted
         ctx.cwd, moved = os.path.dirname(ctx.cwd), "\n[the working directory no longer exists; now in its parent]"
-    marker = home.spill() / f"cwd-{os.getpid()}-{next(_spills)}"  # one per command: one in the background still writes its own
-    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker = home.tmp() / f"cwd-{os.getpid()}-{next(_markers)}"  # one per command: one in the background still writes its own
     # The command travels in a variable and is eval'd, so nothing in it (an unclosed heredoc, say)
     # can swallow the lines that record where the shell ended up.
     runner = f'__c=$MOTE_CMD; unset MOTE_CMD; eval "$__c"\n__s=$?; pwd -P > {shlex.quote(str(marker))} 2>/dev/null; exit $__s'
-    env = {**ctx.vault.env(cmd), **{k: str(f()) for k, f in (("MOTE_SESSIONS", home.sessions), ("MOTE_SPILL", home.spill)) if os.environ.get(k)}}  # a child may start elsewhere
+    env = {**ctx.vault.env(cmd), **({"MOTE_SESSIONS": str(home.sessions())} if os.environ.get("MOTE_SESSIONS") else {})}  # a child may start elsewhere
     with _starting:
         if _interrupted.is_set():
             return "Interrupted by the user.", True

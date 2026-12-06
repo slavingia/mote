@@ -24,6 +24,7 @@ mote git        put the home under git: from then on every turn is one commit, t
 mote mcp [server [tool [json-args]]]   list or call connectors without spending tokens
 mote recall <words>          the lines that best match, in the Markdown of the home: memory, skills and what else it keeps
 mote fetch <url>             a web page as plain text
+mote result <at>             all of a tool result that was cut for the model
 mote see <url> [file.png]    a web page as a picture, made by the Chrome on this machine
 mote listen <file|url>       the words in a sound or a video, by the whisper.cpp on this machine
 mote watch <file|url> [n]    a video as n pictures (default 8) and the words of its sound, by ffmpeg
@@ -53,7 +54,7 @@ def is_command(argv):
     """`mote git` is a command; `mote git push fails, why?` is a prompt. None: no command has that name."""
     n = len(argv) - 1
     return {"home": n == 0,
-            "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1, "see": n in (1, 2), "git": n == 0, "state": n == 0 or argv[1] in (*state.OWN, "diff"),
+            "secret": n in (0, 2), "mcp": True, "recall": n >= 1, "fetch": n == 1, "result": n == 1 and argv[1].replace(".", "").isdigit(), "see": n in (1, 2), "git": n == 0, "state": n == 0 or argv[1] in (*state.OWN, "diff"),
             "listen": n == 1 and is_media(argv[1]), "watch": n in (1, 2) and is_media(argv[1]) and (n == 1 or argv[2].isdigit()),
             "calendar": n == 0 or argv[1:] == ["run"], "usage": n == 0 or n == 1 and argv[1].isdigit(), "profile": n == 0 or n == 1 and argv[1].isdigit(), "sessions": n == 0 or n >= 3 and argv[1] == "say",
             "serve": n == 0 or n == 1 and argv[1].rpartition(":")[2].isdigit()}.get(argv[0])
@@ -71,13 +72,19 @@ def manage(cmd, rest):
         except Exception as e:  # no network, a bad address, an HTTP error
             print(f"could not fetch {rest[0]}: {e}", file=sys.stderr)
             return 1
+    elif cmd == "result":  # all of a tool result that the model saw cut: the line at that byte of its session file
+        at, _, block = rest[0].partition(".")
+        with open(os.environ.get("MOTE_SESSION") or home.last_session(), "rb") as f:
+            f.seek(int(at))
+            found = json.loads(f.readline())["content"][int(block or 0)]
+        print(found.get("content") or found.get("text"))
     elif cmd in ("see", "listen", "watch"):
         from . import senses
-        spill, whisper = home.spill(), home.config()["whisper"]
+        tmp, whisper = home.tmp(), home.config()["whisper"]
         try:
-            print(senses.see(rest[0], rest[1] if len(rest) > 1 else spill / f"see-{os.getpid()}.png") if cmd == "see"
-                  else senses.listen(rest[0], whisper, spill) if cmd == "listen"
-                  else senses.watch(rest[0], whisper, spill, *rest[1:]))
+            print(senses.see(rest[0], rest[1] if len(rest) > 1 else tmp / f"see-{os.getpid()}.png") if cmd == "see"
+                  else senses.listen(rest[0], whisper, tmp) if cmd == "listen"
+                  else senses.watch(rest[0], whisper, tmp, *rest[1:]))
         except Exception as e:  # no program for it, no network, a file that is not what it says
             print(f"could not {cmd} {rest[0]}: {e}", file=sys.stderr)
             return 1
@@ -276,7 +283,6 @@ def main():
         home.owner(cfg)
     except LookupError as e:
         sys.exit(f"mote: {e.args[0]}")
-    home.sweep_spill()
     if created:
         print(f"Created {home.HOME}. Edit SOUL.md and config.json there.", file=sys.stderr)
 

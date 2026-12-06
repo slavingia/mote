@@ -122,7 +122,7 @@ def perform(name, keys, prompt, provider=None):
     if command:
         ctx = tools.Ctx(cwd=str(home.HOME), cfg=cfg)
         said, failed = tools.run("bash", {"cmd": command, "timeout": int(keys.get("timeout") or 600)}, ctx)
-        ok, said = not failed, "" if said == "(no output)" else said
+        ok, said = not failed, "" if said == "(no output)" else tools.cut(said, cfg["output_cap"], "The rest is not kept")
     if ok and prompt and (said or not command):
         notes = []
         agent = Agent(cfg, provider=provider)
