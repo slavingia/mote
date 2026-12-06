@@ -29,9 +29,9 @@ The first run makes the home, `~/.mote`, and asks who owns the agent: a name and
 Everything else in the home the agent writes itself: its memory (`BODY.md`) and its skills (`skills/`).
 `MOTE_HOME=/tmp/scratch mote "hello"` tries it in a throwaway home.
 
-`MOTE_SESSIONS` names the folder of one run's session files. It defaults to `sessions/` in the home. What a run need
-not keep (the full text of a long tool result, the pictures of a video) goes to `mote-<uid>/` in the temporary folder
-of the system, so `TMPDIR` names that folder for one run. A host that serves several people can give each run its own
+`MOTE_SESSIONS` names the folder of one run's session files. It defaults to `sessions/` in the home. A tool result
+is kept whole in the session file, however long: only what the model sees of it is cut. What a run need not keep (the
+pictures of a video) goes to `mote-<uid>/` in the temporary folder of the system, so `TMPDIR` names that folder for one run. A host that serves several people can give each run its own
 folders, so the run reads, lists and writes only those. The calendar's record stays in `sessions/` of the home.
 
 ## How it works
@@ -408,7 +408,7 @@ The conversation:
 | `compact_at`, `keep_recent` | When older context is summarised (100,000 input tokens), and how much of the end is kept word for word |
 | `body_in_prompt` | How much of `BODY.md` is in every request (4,000 characters; 0 is none) |
 | `learn_after` | The tool calls in a turn after which the agent looks back (8; 0 is never) |
-| `output_cap` | The most characters of one tool result (8,000); the full text goes to a file |
+| `output_cap` | The most characters the model sees of one tool result (8,000). The session file keeps all of it, and `mote result` prints it |
 | `plugins` | The files in `plugins/` of the home that `mote <name>` runs (none). [`plugins/`](plugins/README.md) has a Telegram bridge |
 
 The tools:

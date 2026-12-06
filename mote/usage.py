@@ -66,11 +66,13 @@ def profile(sample=20, paths=None):
     import random
 
     from . import tools
+    from .agent import shown
+    cap = home.config()["output_cap"]  # a result is whole in the file, and it was sent cut
     paths = paths or sorted(home.sessions().glob("*-*.jsonl"))
     sent, once, requests, tokens = Counter(), Counter(), 0, 0
     for path in random.sample(paths, min(sample, len(paths))):
         fixed, live, calls = [("tools", len(json.dumps(tools.SCHEMAS)))], [], {}
-        for m in lines(path):
+        for m in map(lambda m: shown(m, cap, 0), lines(path)):
             if "system" in m:
                 for section in re.split(r"\n(?=# )", m["system"]):
                     fixed.append((f"prompt/{section.split(chr(10))[0].lstrip('# ')[:30]}", len(section)))

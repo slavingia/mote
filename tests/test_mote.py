@@ -45,13 +45,15 @@ class Tools(unittest.TestCase):
         self.assertEqual(out, "sub\n[exit 1]")
         self.assertTrue(err)
 
-    def test_long_output_is_cut_and_kept_whole_in_a_temporary_file(self):
+    def test_a_tool_gives_long_output_whole_and_the_cut_is_of_what_the_model_sees(self):
         c = ctx(output_cap=1000)
         out, _ = tools.run("bash", {"cmd": "seq 1 5000"}, c)
-        self.assertLess(len(out), 1200)
-        self.assertTrue(out.startswith("1\n2\n") and out.endswith("5000"))
-        full = Path(out.split("Full output: ")[1].split(" ...]")[0])
-        self.assertEqual(len(full.read_text().splitlines()), 5000)
+        self.assertEqual(len(out.splitlines()), 5000)  # no limit on what is kept
+        seen = tools.cut(out, 1000, "`mote result 7.0` prints all of it")
+        self.assertLess(len(seen), 1200)
+        self.assertTrue(seen.startswith("1\n2\n") and seen.endswith("5000"))
+        self.assertIn(f"[... {len(out) - 1000} chars cut. `mote result 7.0` prints all of it ...]", seen)
+        self.assertEqual(tools.cut("short", 1000, "x"), "short")
 
     def test_a_long_command_goes_on_in_the_background_and_a_quick_one_does_not(self):
         c, later = ctx(background_after=1), []
@@ -369,14 +371,12 @@ class AuditRegressions(unittest.TestCase):
         self.assertEqual(tools.run("mcp", {"server": "envy", "tool": "peek", "args": {}}, c)[0], "$ENVY_KEY|no-root")
         mcp.close_all()
 
-    def test_clipping_never_shows_part_of_a_secret(self):
+    def test_a_long_result_never_holds_part_of_a_secret(self):
         secrets.store("skills/dup", "LONGSECRET", "SECRETSECRETSECRETSECRET")
         c = tools.Ctx(cwd="/tmp", cfg={**CFG, "output_cap": 1000})
         out, _ = tools.run("bash", {"cmd": "printf '%0390d' 0; echo SECRETSECRETSECRETSECRET; seq 1 600"}, c)
-        self.assertNotIn("SECRET", out.replace("$LONGSECRET", ""))
-        full = Path(out.split("Full output: ")[1].split(" ...]")[0])
-        self.assertNotIn("SECRETSECRET", full.read_text())
-        self.assertEqual(full.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("SECRET", out.replace("$LONGSECRET", ""))  # masked in the whole of it, which the session file keeps
+        self.assertNotIn("SECRET", tools.cut(out, 1000, "x").replace("$LONGSECRET", ""))
 
     def test_bad_arguments_are_errors_not_crashes(self):
         c = tools.Ctx(cwd="/tmp", cfg=CFG)
@@ -487,21 +487,6 @@ class Home(unittest.TestCase):
         self.assertEqual(prompt, home.system_prompt(CFG, "/tmp", ["servant"]))  # stable bytes -> cacheable
         (home.HOME / "sessions/x.jsonl").write_text("{}")
         self.assertEqual(home.commit("sessions are not versioned"), [])
-
-    def test_the_sweep_of_the_temporary_files_ignores_a_marker_that_vanished(self):
-        # One marker per command, and every mote start sweeps the folder: a marker another
-        # mote deleted between the glob and the stat raised FileNotFoundError out of main()
-        # and killed the dispatch before its first turn.
-        tmp = home.tmp()
-        vanished = tmp / "cwd-0-0"  # a stat that raises, exactly as a deleted marker does
-        vanished.symlink_to(tmp / "never-written")
-        old = tmp / "cwd-0-1"
-        old.write_text("")
-        os.utime(old, (time.time() - 30 * 86400,) * 2)
-        self.addCleanup(lambda: [p.unlink() for p in (vanished, old) if p.is_symlink() or p.exists()])
-        home.sweep_tmp()
-        self.assertFalse(old.exists())
-        self.assertTrue(vanished.is_symlink())
 
 
 CONNECTOR = USE + '''

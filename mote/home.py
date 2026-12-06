@@ -19,9 +19,8 @@ def sessions():
 
 
 def tmp():
-    """Where a run puts what it need not keep: the full text of a tool result that was cut, the marker of a shell
-    command, the pictures of a video. It is a folder of this user in the temporary folder of the system, not a part of
-    the home, so TMPDIR gives a run one of its own."""
+    """Where a run puts what it need not keep: the marker of a shell command, the pictures of a video. It is a folder
+    of this user in the temporary folder of the system, not a part of the home, so TMPDIR gives a run one of its own."""
     path = Path(tempfile.gettempdir()).resolve() / f"mote-{os.getuid()}"
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     return path
@@ -43,7 +42,7 @@ DEFAULTS = {
     "compact_at": 100000,  # input tokens at which mote asks the model for a summary of the older context
     "keep_recent": 20000,  # tokens of recent conversation kept word for word (estimated as chars/4)
     "body_in_prompt": 4000,  # chars of BODY.md carried in every request; the rest is recalled by search
-    "output_cap": 8000,  # max chars of one tool result
+    "output_cap": 8000,  # max chars the model sees of one tool result; the session file keeps all of it
     "background_after": 120,  # seconds after which a shell command goes on in the background; the turn gets its result when it ends
     "background_ask": 600,  # seconds a turn waits for such a command with no model call before it asks the model whether it will ever end; twice as long each time after
     "tools": ["bash", "read", "edit", "mcp"],  # the tools the model gets. [] is a model that can only answer: no shell, no files, no memory to write
@@ -208,17 +207,3 @@ def new_session_path():
 def last_session():
     paths = sorted(sessions().glob("*-*.jsonl"))  # a session has a time and a mark; calendar.jsonl is not one
     return paths[-1] if paths else None
-
-
-def sweep_tmp(days=7):
-    """Not every system empties its temporary folder: a container never does."""
-    cutoff = time.time() - days * 86400
-    for p in tmp().glob("*"):
-        if not p.is_file():  # mote writes files; a folder is not its own
-            continue
-        try:
-            old = p.stat().st_mtime < cutoff
-        except OSError:  # another mote swept this marker between the glob and here
-            continue
-        if old:
-            p.unlink(missing_ok=True)

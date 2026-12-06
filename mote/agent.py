@@ -92,6 +92,20 @@ def tail(messages, budget, start=0):
     return keep
 
 
+def shown(message, cap, at):
+    """A message as the model sees it. A long result of a tool is cut to `cap` characters; the session file has all of
+    it in the line at byte `at`, and `mote result` prints it from there."""
+    if not isinstance(message.get("content"), list):
+        return message
+    blocks = []
+    for i, b in enumerate(message["content"]):
+        b, key = dict(b), "content" if b.get("type") == "tool_result" else "text"
+        if (b.pop("result", False) or key == "content") and cap and isinstance(b.get(key), str):
+            b[key] = tools.cut(b[key], cap, f"`mote result {at}.{i}` prints all of it: pipe it to grep or sed")
+        blocks.append(b)
+    return {**message, "content": blocks}
+
+
 def view(lines, path):
     """The history the model sees, from a session file's lines: a marker swaps older messages for a summary, or drops
     the thoughts the server refused."""
@@ -128,7 +142,10 @@ class Agent:
         self.waited, self.asked = 0, 0  # seconds this turn waited for them with no model call, and how often it asked the model about that
         if resume:
             # Reuse the stored prompt byte for byte: history is only ever appended to.
-            lines = [json.loads(line) for line in resume.read_text().splitlines()]
+            lines, at = [], 0
+            for line in resume.read_bytes().splitlines(keepends=True):  # each with the byte it starts at, the name of a result that is cut
+                lines.append(shown(json.loads(line), cfg["output_cap"], at))
+                at += len(line)
             self.path, self.system, self.day = resume, lines[0]["system"], lines[0].get("day", date.today().isoformat())
             self.messages, self.summary = view(lines[1:], resume)
             self.context = state.read(resume).get("context", 0)  # so a session over the limit is cut down before its first call
@@ -184,7 +201,7 @@ class Agent:
             with self.telling:
                 if proc in self.running:  # not of a turn that ended
                     self.running.discard(proc)
-                    self.ended.append({"type": "text", "text": ENDED + text})
+                    self.ended.append({"type": "text", "text": ENDED + text, "result": True})
                     self.telling.notify_all()
         with self.telling:
             self.running.add(proc)
@@ -218,8 +235,7 @@ class Agent:
         return [{"type": "text", "text": HEARD + text} for _, text in got]
 
     def _add(self, message):
-        self.messages.append(message)
-        self._write(message)
+        self.messages.append(shown(message, self.cfg["output_cap"], self._write(message)))  # the file has it whole
 
     def _write(self, line):
         if not self.path.exists():
@@ -228,7 +244,9 @@ class Agent:
                                              "provider": self.provider.name, "cwd": self.start_cwd,
                                              "day": self.day}) + "\n")
         with self.path.open("a") as f:
+            at = f.seek(0, 2)
             f.write(json.dumps(line) + "\n")
+        return at
 
     def _compact(self):
         """Ask for a summary on the cached conversation, then keep it and the recent tail. Returns the usage."""

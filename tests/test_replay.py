@@ -434,14 +434,30 @@ class Replay(unittest.TestCase):
         self.assertEqual([r[1:] for r in self.results(self.fake.requests[1])],
                          [("before\n[exit 3]", True), ("Missing argument 'path'.", True), ("after", False)])
 
-    def test_parallel_long_outputs_go_to_distinct_complete_files(self):
+    def test_a_long_result_is_whole_in_the_session_file_and_cut_for_the_model(self):
+        from mote import cli
         a = self.agent([reply(call("bash", {"cmd": "seq 1 20000"}), call("bash", {"cmd": "seq 50001 70000"})),
                         reply(text("ok"))])
         self.turn(a, "go")
-        kept = [re.search(r"Full output: (\S+) \.\.\.", r[1]).group(1) for r in self.results(self.fake.requests[1])]
-        self.assertNotEqual(kept[0], kept[1])
-        for path, first in zip(kept, (1, 50001)):
-            self.assertEqual(Path(path).read_text(), "\n".join(str(n) for n in range(first, first + 20000)))
+        seen = [r[1] for r in self.results(self.fake.requests[1])]
+        names = [re.search(r"`mote result (\d+\.\d)` prints all of it", s).group(1) for s in seen]
+        self.assertNotEqual(names[0], names[1])
+        for name, s, first in zip(names, seen, (1, 50001)):
+            self.assertLess(len(s), CFG["output_cap"] + 200)  # the model sees the head and the tail
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"MOTE_SESSION": str(a.path)}), contextlib.redirect_stdout(out):
+                cli.manage("result", [name])
+            self.assertEqual(out.getvalue(), "\n".join(str(n) for n in range(first, first + 20000)) + "\n")  # and the file has all of it
+        b = self.agent([reply(text("back"))], resume=a.path)
+        self.assertEqual(b.messages, a.messages)  # a resumed session sees the same cut, with the same names
+
+    def test_what_marks_a_result_for_the_cut_is_never_sent(self):
+        from mote.agent import shown
+        ended = {"role": "user", "content": [{"type": "text", "text": "x" * 50, "result": True}, {"type": "text", "text": "y" * 50}]}
+        for cap in (0, 20):  # with no cap too
+            sent = shown(ended, cap, 0)["content"]
+            self.assertTrue(all(set(b) == {"type", "text"} for b in sent))
+            self.assertEqual((len(sent[0]["text"]) > 50, sent[1]["text"]), (bool(cap), "y" * 50))  # the words of a person are never cut
 
     def test_resume_answers_a_dangling_call(self):
         path = home.HOME / "sessions" / "replay-resume.jsonl"
