@@ -1,4 +1,4 @@
-"""The calendar, `mote serve`, `mote see` and a home with no git. Offline: no model calls."""
+"""The calendar, `mote serve` and a home with no git. Offline: no model calls."""
 import json
 import os
 import shutil
@@ -19,7 +19,6 @@ os.environ["MOTE_HOME"] = tempfile.mkdtemp(prefix="mote-test-")
 
 from mote import calendar, home, serve  # noqa: E402
 from mote.calendar import following  # noqa: E402
-from mote.senses import CHROMES, see  # noqa: E402
 from fake import FakeProvider, reply, text  # noqa: E402
 
 home.init()
@@ -277,33 +276,7 @@ class NoGit(unittest.TestCase):
                                         capture_output=True, text=True).stdout, "")
 
 
-CHROME = os.environ.get("MOTE_CHROME") or next((c for c in CHROMES if shutil.which(c)), None)
-
-
-@unittest.skipUnless(CHROME, "no Chrome on this machine")
 class Shot(unittest.TestCase):
-    def test_a_page_becomes_a_png(self):
-        from http.server import BaseHTTPRequestHandler
-
-        class Page(BaseHTTPRequestHandler):
-            def do_GET(self):
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html")
-                self.end_headers()
-                self.wfile.write(b"<h1 style='background:red'>hello</h1>")
-
-            def log_message(self, *args):
-                pass
-
-        server = HTTPServer(("127.0.0.1", 0), Page)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            path = see(f"http://127.0.0.1:{server.server_address[1]}/", os.path.join(tempfile.mkdtemp(), "a/page.png"))
-        finally:
-            server.shutdown()
-            server.server_close()
-        self.assertEqual(Path(path).read_bytes()[:4], b"\x89PNG")
-
     def test_only_web_addresses(self):
         from mote.fetch import address
         self.assertEqual(address("file:///etc/passwd"), "https://file:///etc/passwd")
@@ -429,69 +402,6 @@ class Models(unittest.TestCase):
         code = calendar.run_due(at("2026-11-24 10:01"), FakeProvider([]), lambda *a: None, lines.append)
         self.assertEqual(code, 1)
         self.assertIn("typo  failed  LookupError: no model 'deepsek'", lines[-1])
-
-
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "no ffmpeg on this machine")
-class Senses(unittest.TestCase):
-    """Real ffmpeg, and a stand-in for whisper.cpp that says how long the sound it got is."""
-    @classmethod
-    def setUpClass(cls):
-        cls.dir = tempfile.mkdtemp()
-        cls.video, cls.silent = os.path.join(cls.dir, "clip.mp4"), os.path.join(cls.dir, "silent.mp4")
-        make = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=4:size=1600x900:rate=10"]
-        subprocess.run([*make, "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-shortest", cls.video], check=True)
-        subprocess.run([*make, cls.silent], check=True)
-        cls.whisper = os.path.join(cls.dir, "whisper cli")  # a path with a space in it
-        Path(cls.whisper).write_text('#!/bin/sh\n[ "$1" = -m ] && [ "$3 $4 $5" = "-nt -np -f" ] || exit 2\n'
-                                     'echo "  hello   from"; echo "$2 $(ffprobe -v error -show_entries '
-                                     'stream=sample_rate,channels -of csv=p=0 "$6")"\n')
-        os.chmod(cls.whisper, 0o755)
-        cls.command = f"'{cls.whisper}' -m base.en"
-
-    def test_listen_gives_whisper_a_16k_mono_sound_and_returns_its_words(self):
-        from mote.senses import listen
-        out = tempfile.mkdtemp()
-        self.assertEqual(listen(self.video, self.command, out), "hello from base.en 16000,1")
-        self.assertEqual(os.listdir(out), [])  # the sound it made is gone
-        for source, command, why in ((self.video, "", "whisper"), ("/no/such.mp3", self.command, "no file"),
-                                     ("concat:a|b", self.command, "no file"), (self.silent, self.command, "")):
-            with self.assertRaises(RuntimeError, msg=source) as e:
-                listen(source, command, out)
-            self.assertIn(why, str(e.exception))
-
-    def test_watch_gives_pictures_with_times_and_the_words(self):
-        from mote.senses import watch
-        out = tempfile.mkdtemp()
-        text = watch(self.video, self.command, out, "4")
-        lines = text.splitlines()
-        self.assertEqual(lines[0], "4 pictures of 4 seconds. Read a file to look at it.")
-        self.assertEqual([line.split("  ")[1] for line in lines[1:5]], ["0:00", "0:01", "0:02", "0:03"])  # the middle of each second: 0.5, 1.5, 2.5, 3.5
-        for line in lines[1:5]:
-            data = Path(line.split("  ")[0]).read_bytes()
-            self.assertEqual(data[:2], b"\xff\xd8")  # a JPEG, which the read tool shows
-        self.assertTrue(text.endswith("# sound\nhello from base.en 16000,1"))
-        width = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width", "-of", "csv=p=0",
-                                lines[1].split("  ")[0]], capture_output=True, text=True).stdout.strip()
-        self.assertEqual(width, "1024")
-        quiet = watch(self.silent, "", out)
-        self.assertIn("8 pictures", quiet)
-        self.assertIn("# sound\n(no words: set \"whisper\"", quiet)
-
-    def test_the_commands(self):
-        fresh = os.path.join(tempfile.mkdtemp(), "home")
-        env = {**os.environ, "MOTE_HOME": fresh}
-        mote = lambda *args: subprocess.run([sys.executable, "-m", "mote.cli", *args], capture_output=True, text=True, env=env)
-        self.assertIn("set \"whisper\" in config.json", mote("listen", self.video).stderr)
-        Path(fresh, "config.json").write_text(json.dumps({"whisper": self.command}))
-        self.assertEqual(mote("listen", self.video).stdout.strip(), "hello from base.en 16000,1")
-        seen = mote("watch", self.video, "2")
-        self.assertEqual(seen.returncode, 0, seen.stderr)
-        self.assertIn(os.path.join(os.path.realpath(tempfile.gettempdir()), f"mote-{os.getuid()}", "watch-"), seen.stdout)
-        self.assertFalse(Path(fresh, "spill").exists())  # nothing that need not be kept is in the home
-        from mote import cli
-        self.assertFalse(cli.is_command(["listen", "to", "me"]))
-        self.assertFalse(cli.is_command(["watch", "the", "door"]))
-        self.assertFalse(cli.is_command(["listen", "carefully"]))
 
 
 class State(unittest.TestCase):
@@ -637,8 +547,8 @@ class State(unittest.TestCase):
         from mote.usage import usage
         from mote.cli import is_command as cli_is_command
         before = usage()
-        calls = [call("bash", {"cmd": "cd /tmp && mote see example.com; mote recall deploy | head"}), call("read", {"path": "/no/file"}),
-                 call("mcp", {"server": "browser", "tool": "open", "args": {}}), call("bash", {"cmd": "echo remote see nothing"})]
+        calls = [call("bash", {"cmd": "cd /tmp && mote fetch example.com; mote recall deploy | head"}), call("read", {"path": "/no/file"}),
+                 call("mcp", {"server": "browser", "tool": "open", "args": {}}), call("bash", {"cmd": "echo remote fetch nothing"})]
         agent = Agent(home.config(), provider=FakeProvider([reply(*calls, usage=(100, 7, 40, 3)), reply(text("done"), usage=(200, 9, 0, 0))]))
         agent.turn("look at the page")
         now = usage()
@@ -646,7 +556,7 @@ class State(unittest.TestCase):
         self.assertEqual([now[k] - before[k] for k in ("sessions", "turns", "model_calls")], [1, 1, 2])
         self.assertEqual(grew("tokens"), {"in": 300, "out": 16, "read": 40, "write": 3})
         self.assertEqual(grew("tools"), {"bash": 2, "read": 1, "mcp": 1})
-        self.assertEqual(grew("commands"), {"see": 1, "recall": 1})  # the mote commands in the agent's shell, and no other word
+        self.assertEqual(grew("commands"), {"fetch": 1, "recall": 1})  # the mote commands in the agent's shell, and no other word
         self.assertEqual(grew("servers"), {"browser": 1})
         self.assertEqual(usage(1)["sessions"], now["sessions"] - len(list((home.HOME / "sessions").glob("9999*-*.jsonl"))))
         (home.HOME / "sessions" / "19990101-000000-old1.jsonl").write_text('{"system": "s", "model": "m"}\n{"role": "user", "content": "hi"}\nhalf a li')
@@ -747,37 +657,6 @@ class State(unittest.TestCase):
         self.assertIn("the-shire · idle", serve.sessions())
         ok, said, alone = serve.answer("say [SILENT] back to me", [], "bilbo", provider=FakeProvider([reply(text("[SILENT]"))]))
         self.assertEqual((said, "users" in state.read(alone.path), alone.messages[-2]["content"].split(")\n\n")[-1]), ("[SILENT]", False, "say [SILENT] back to me"))  # one writer: as before
-
-    def test_profile_says_which_part_of_a_request_the_tokens_went_to(self):
-        from fake import call
-        from mote import tools
-        from mote.agent import Agent
-        from mote.cli import is_command as cli_is_command
-        from mote.usage import profile
-        agent = Agent(home.config(), provider=FakeProvider([reply(call("bash", {"cmd": "mote recall deploy"}), usage=(100, 7, 40, 3)),
-                                                            reply(text("done"), usage=(200, 9, 0, 0))]))
-        agent.turn("look at the page")
-        out = profile(paths=[agent.path])
-        self.assertIn("1 sampled: 2 requests, 343 tokens sent", out)  # 100 + 40 + 3, then 200
-        rows = {line.split("  ")[-1].lstrip("# "): line.split() for line in out.splitlines()[3:]}
-        self.assertEqual(rows["tools"][2], "2.0")  # the tools and the prompt went with both requests
-        self.assertEqual(rows["prompt/Skills"][2], "2.0")
-        self.assertEqual(rows["user/text"][2], "2.0")
-        self.assertEqual(rows["call/bash/mote recall"][2], "1.0")  # the call and its result only with the second
-        self.assertEqual(rows["result/bash/mote recall"][2], "1.0")
-        self.assertNotIn("assistant/text", rows)  # the last answer was never sent back
-        self.assertAlmostEqual(sum(float(r[0].rstrip("%")) for r in rows.values()), 100, delta=1)
-        self.assertEqual(sum(int(r[1].replace(",", "")) for r in rows.values()) // 10, 34)  # the shares are of the real tokens
-        old = home.HOME / "sessions" / "19990101-000001-old2.jsonl"
-        self.addCleanup(old.unlink)
-        old.write_text(json.dumps({"system": "# A\naaaa"}) + "\n" + "\n".join(json.dumps(m) for m in [
-            {"role": "user", "content": "x" * 100}, {"role": "assistant", "content": [{"type": "text", "text": "y"}]},
-            {"compacted": "s" * 50, "keep": 0}, {"role": "user", "content": "again"},
-            {"role": "assistant", "content": [{"type": "text", "text": "z"}]}]) + "\nhalf a li")
-        rows = {line.split("  ")[-1].lstrip("# "): line.split() for line in profile(paths=[old]).splitlines()[3:]}
-        self.assertEqual((rows["user/text"][2], rows["summary"][2], rows["prompt/A"][2]), ("1.0", "1.0", "2.0"))  # what a compaction dropped is not sent again
-        self.assertIn(" sampled: ", profile(3))
-        self.assertTrue(cli_is_command(["profile"]) and cli_is_command(["profile", "50"]) and not cli_is_command(["profile", "of", "a", "user"]))
 
     def test_a_cut_of_the_conversation_keeps_the_plan(self):
         from mote import state

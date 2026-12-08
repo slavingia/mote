@@ -58,12 +58,8 @@ mote serve [port]         the agent behind the OpenAI chat completions API
 mote state                what the agent does now, and its plan, as one JSON object
 mote usage [days]         what was used: turns, model calls, tokens, and each tool, command and server
 mote sessions             the sessions with people, and `mote sessions say <who> <text>` to write to one unasked
-mote profile [n]          where the tokens went, by part of the request, from n sessions picked at random
 mote git                  put the home under git: from then on every turn is one commit
 mote fetch <url>          a web page as plain text (standard library only)
-mote see <url> [file]     a web page as a picture, made by the Chrome on the machine
-mote listen <file|url>    the words in a sound or a video, by the whisper.cpp on the machine
-mote watch <file|url> [n] a video as n pictures and the words of its sound, by ffmpeg
 mote recall <words>       the lines around the best matches in the Markdown of the home: memory, skills, all else it keeps
 mote secret [folder NAME] list secrets by folder, or store one without the model seeing it
 mote mcp [server [tool [json]]]   list or call connectors without the model
@@ -81,7 +77,7 @@ Using it
 - [People](#people): one file for each person, and who is writing
 - [Self-improvement](#self-improvement): skills, recall, and the look back after a long turn
 - [Calendar](#calendar): work at a time
-- [Senses](#senses): web pages, pictures, sound and video
+- [Senses](#senses): web pages and pictures
 - [Secrets](#secrets) and [Connectors](#connectors)
 - [No permissions](#no-permissions): what mote leaves to the app and the machine
 - [Problems](#problems): where unfinished work goes
@@ -279,29 +275,17 @@ An event can run any command, so whoever may write a file in `calendar/` can do 
 
 ## Senses
 
-What the agent takes in besides text. Each sense is a shell command and not a tool, so it costs
-no tokens until it is used. Each runs a program that is already on the machine, so nothing goes
-to another service and mote still installs nothing.
+What the agent takes in besides text. It is a shell command and not a tool, so it costs no
+tokens until it is used.
 
 ```
 mote fetch <url>              read    a web page as plain text
-mote see <url> [file]         see     a web page as a picture
-mote listen <file|url>        listen  the words in a sound or a video
-mote watch <file|url> [n]     watch   a video as n pictures with their times, and the words of its sound
 ```
 
-- **See** runs the Chrome or Chromium on the machine, once, with no window (`MOTE_CHROME` names
-  another command). The picture is 1280 pixels wide, the first 2000 down. It prints the path, and
-  the `read` tool shows the picture to the model. A picture that is already a file needs no
-  command: the `read` tool shows it.
-- **Listen** needs [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and ffmpeg. Set
-  `whisper` in `config.json` to the command with its model:
-  `"whisper": "whisper-cli -m ~/models/ggml-base.en.bin"`. ffmpeg first makes the 16 kHz sound
-  that whisper.cpp reads, so any format that ffmpeg knows works, and so does the sound of a video.
-- **Watch** needs ffmpeg. It writes n pictures (8 if you give no number, 60 at most, 1024 pixels
-  wide at most) spread over the length of the video, and prints each path with its time. Then it
-  prints the words of the sound, if `whisper` is set. The model reads only the pictures it needs.
-- A source is a file that exists or a web address. Nothing else reaches ffmpeg.
+- A picture that is a file needs no command: the `read` tool shows it to the model.
+- Seeing a page, hearing a sound, watching a video: that is the work of the app around mote. It
+  senses the world and passes what it found to the agent, as text or as a picture file. The home
+  holds what the agent keeps: memory, skills, credentials, and the files on its users.
 
 There is no tool that clicks or types in a page: that belongs to a connector or to the client.
 
@@ -419,7 +403,6 @@ The tools:
 | `parallel` | `false` runs the tool calls of one reply in the order written, not at the same time |
 | `background_after` | Seconds after which a shell command goes on in the background (120) |
 | `background_ask` | Seconds a turn waits for such a command before it asks the model whether it will ever end (600), then twice as long each time |
-| `whisper` | The command of whisper.cpp, for `mote listen` |
 | `to` | The URL that gets what a calendar event said |
 
 Fewer tools. A shorter `tools` list takes tools away:
@@ -591,7 +574,7 @@ and that one can do the same, as deep as the work needs.
 - Parts that do not depend on each other run at the same time, as calls in one reply.
 - A mote on another machine is a request to its `mote serve`, with its key in a `.env` file.
 - The harness file tells the agent to give away a part and never the whole task, and to do short parts itself.
-  Nothing else limits how deep this goes or what it costs: `mote usage` and `mote profile` count every session.
+  Nothing else limits how deep this goes or what it costs: `mote usage` counts every session.
 
 ## State
 
@@ -733,30 +716,6 @@ Not in mote, and in some of these: a state of the agent as one word beside `runn
   are worth their lines: a command that nobody runs can go.
 - `servers` are the MCP servers the agent called. `turns` are prompts, from a person, a client or
   the calendar. A calendar event with no model has no session and is not counted.
-- The numbers in the example are made up.
-
-`mote profile` says where the tokens went. Every request sends the prompt, the tools and all of
-the conversation before it again, so a part costs its size times the requests it was in. `mote
-profile 50` picks 50 sessions at random, replays them, and lists each part with its share:
-
-```
-1840 sessions, 50 sampled: 1,120 requests, 7,310,000 tokens sent, 27,900,000 characters sent (3.8 per token)
-
- share     tokens  sent x  part
- 31.0%  2,266,100    14.2  ############ result/bash/cat
- 12.4%    906,440    22.4  ##### prompt/Memory
-  9.8%    716,380     9.1  #### result/bash/mote recall
-  7.5%    548,250    22.4  ### tools
-  ...
-```
-
-- `sent x` is how many requests a part went with, on average. A large result early in a long
-  turn is sent many times, and that is where to cut.
-- A part is a section of the prompt, the tools, a kind of message, or a call and its result,
-  named after the tool and the command: `result/bash/cat`, `call/mcp`, `user/text`.
-- It is replayed from the transcripts, like `mote usage`: no session is logged for it, so any
-  session can be in the sample and none costs more. Sizes are in characters, and the tokens of a
-  part are its share of the tokens the model counted.
 - The numbers in the example are made up.
 
 ## Where the tokens go
@@ -930,7 +889,7 @@ The tests:
 | `tests/test_replay.py` | The whole loop, against `tests/fake.py`, a provider that plays back scripted replies |
 | `tests/test_anthropic.py` | That provider's request, stream reading and retries, against recorded event streams in `tests/streams/` |
 | `tests/test_openai.py` | The same for the other provider, with streams written by hand |
-| `tests/test_calendar.py` | The calendar, `mote serve`, the senses and a home with no git |
+| `tests/test_calendar.py` | The calendar, `mote serve` and a home with no git |
 | `tests/test_adapter.py` | The example in `examples/adapter/` |
 | `tests/test_telegram.py` | The Telegram plugin in `plugins/telegram/`, and that `mote <plugin>` runs a file the config names |
 | `tests/test_budget.py` | The count of lines |

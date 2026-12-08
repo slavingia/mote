@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 KINDS = {"search": ("grep", "rg", "find"), "read": ("cat", "head", "tail", "ls", "wc", "less"), "delete": ("rm",),
-         "move": ("mv",), "fetch": ("curl", "wget", "mote fetch", "mote see", "mote listen", "mote watch")}
+         "move": ("mv",), "fetch": ("curl", "wget", "mote fetch")}
 OWN = ("plan", "display")  # the keys the agent sets itself, from a shell command in another process
 
 
