@@ -327,7 +327,7 @@ class Recall(unittest.TestCase):
         self.assertIn("`grep -ril <word> skills`", harness)
         self.assertIn("## Scripts", harness)
         (home.HOME / "skills/moria/SKILL.md").write_text("---\nname: moria\n---\n\n# Gates\nSpeak friend and enter.\n")
-        self.assertEqual(tools.run("bash", {"cmd": "grep -ril 'speak friend' skills | sort"}, c)[0],
+        self.assertEqual(tools.run("bash", {"cmd": "grep -ril 'speak friend' skills | LC_ALL=C sort"}, c)[0],
                          "skills/bree/SKILL.md\nskills/moria/SKILL.md\nskills/moria/gates/SKILL.md")
 
 
