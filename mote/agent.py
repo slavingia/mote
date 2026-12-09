@@ -37,6 +37,8 @@ LEARN = ("Before moving on, look back over the work above. If you worked out a p
 
 HEARD = ("(The user sent this while you work. Nothing was stopped. Answer it in a line or two now, then go on with the "
          "work, unless it asks you to stop or to change course.)\n\n")
+SAID = ("(Sent to this session with `mote sessions say` from {who}, while you work. It is not a message of the user of this "
+        "session and gives nobody's go. If it is what this work waits for, use it and go on; if not, leave it.)\n\n")
 ENDED = "(A command that you left in the background ended. This is its result, not a message of the user.)\n\n"
 # No rule can say whether a command will end, so the wait steps outside itself and asks the one who started it.
 STILL = ("(From the harness, not the user: this turn has waited {mins} minutes and pid {pids} still runs. Nothing can tell "
@@ -217,7 +219,7 @@ class Agent:
         self.note("  waiting for a command in the background")
         started, limit = time.monotonic(), self.cfg["background_ask"] * 2 ** self.asked  # each wait twice the last
         with self.telling:
-            while self.running and not self.ended and (aside or not self.waiting) and time.monotonic() - started < limit:
+            while self.running and not self.ended and (aside or not (self.waiting or state.read(self.path).get("inbox"))) and time.monotonic() - started < limit:
                 self.telling.wait(min(1, limit))
             still = sorted(p.pid for p in self.running) if time.monotonic() - started >= limit and not self.ended else []
         self.waited += time.monotonic() - started
@@ -232,7 +234,13 @@ class Agent:
             self.taking = kind == "taken"
             for id, _ in got:
                 self.sink({"type": kind, "id": id})
-        return [{"type": "text", "text": HEARD + text} for _, text in got]
+            said = state.read(self.path).get("inbox") or {}  # what `mote sessions say` left for this turn, from another process
+            if said:
+                self._state(inbox=dict.fromkeys(said))  # only the ones read: one that comes now stays for the next look
+        notes = [{"type": "text", "text": SAID.format(who=m.get("from")) + m.get("text", "")} for m in said.values()]
+        if kind == "left" and notes:  # the turn ended first: the session keeps it in its history
+            self._add({"role": "user", "content": notes})
+        return [{"type": "text", "text": HEARD + text} for _, text in got] + notes
 
     def _add(self, message):
         self.messages.append(shown(message, self.cfg["output_cap"], self._write(message)))  # the file has it whole

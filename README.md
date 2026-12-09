@@ -529,7 +529,7 @@ Each `user` of `mote serve` is one session, and the agent knows its sessions. Pe
 
 ```
 mote sessions                   who, how long each session has been quiet, who spoke last, and what was said
-mote sessions say <who> <text>  write to a session without being asked: an old one, or a new one by a new name
+mote sessions say <who> <text>  write to a session without being asked: an old one, a new one by a new name, or a run in a turn, by its id
 ```
 
 - The agent runs these in its shell, in a turn or from a calendar event. A calendar file with `when: every 1d` and a
