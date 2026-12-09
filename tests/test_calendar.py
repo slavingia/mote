@@ -637,10 +637,33 @@ class State(unittest.TestCase):
         ok, said, _ = serve.answer("what time?", [], "sam", provider=FakeProvider([reply(text("Eleven."))]))
         self.assertEqual((ok, said), (True, "Eleven."))
         state.change(sam, {"state": "running"})
-        self.assertEqual(serve.say("sam", "again"), "sam is in a turn now: nothing was sent")
-        state.change(sam, {"state": "idle"})
+        self.assertEqual(serve.say("sam", "again"), "sam is in a turn now: it gets this after its next tool calls")
+        state.change(sam, {"state": "idle", "inbox": None})
         self.assertTrue(cli_is_command(["sessions"]) and cli_is_command(["sessions", "say", "sam", "hello", "there"]))
         self.assertFalse(cli_is_command(["sessions", "with", "sam"]) or cli_is_command(["say", "hello", "to", "sam"]))
+
+    def test_a_run_in_a_turn_is_listed_and_gets_what_another_session_says_to_it(self):
+        from mote import serve, state
+        from mote.agent import Agent
+        from fake import call
+        agent = Agent(home.config(), provider=(fake := FakeProvider([reply(text("I wait for the code.")), reply(call("bash", {"cmd": "true"})), reply(text("signed in")), reply(text("done"))])))
+        agent.sink = lambda e: None
+        agent.turn("sign in")
+        self.assertNotIn(agent.path.stem, serve.sessions())  # a run that ended is no session to write to
+        state.change(agent.path, {"state": "running", "since": time.time() - 120, "plan": "wait for the login code"})
+        self.assertIn(f"{agent.path.stem} · running 2m · wait for the login code", serve.sessions())
+        with mock.patch.dict(os.environ, {"MOTE_SESSION": str(agent.path)}):
+            self.assertNotIn(agent.path.stem, serve.sessions())  # not to itself
+        self.assertEqual(serve.say(agent.path.stem, "the code is 1234"), f"{agent.path.stem} is in a turn now: it gets this after its next tool calls")
+        agent.turn("go on")
+        heard = fake.requests[-1]["messages"][-1]["content"][-1]["text"]  # after the result of the tool call, as a message of a client is
+        self.assertTrue(heard.startswith("(Sent to this session with `mote sessions say` from a terminal") and heard.endswith("the code is 1234"), heard)
+        self.assertNotIn("inbox", state.read(agent.path))  # said once
+        state.change(agent.path, {"state": "running"})
+        serve.say(agent.path.stem, "too late")
+        agent.turn("anything else?")  # a turn with no tool call: it ends before it looks
+        self.assertIn("too late", json.dumps(agent.messages[-1]))  # kept in the history, for the next turn
+        self.assertNotIn("inbox", state.read(agent.path))
 
     def test_a_session_of_several_says_who_wrote_and_the_agent_may_stay_silent(self):
         from mote import serve, state

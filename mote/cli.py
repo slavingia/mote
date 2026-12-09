@@ -15,8 +15,8 @@ mote state plan <text>       (for the agent) keep a plan for this session; `disp
 mote usage [days]            what was used, counted from the sessions: turns, model calls, tokens, and how often
                              each tool, each mote command and each MCP server (all time, or the last days)
 
-mote sessions                the sessions with people: who, how long each has been quiet, who spoke last
-mote sessions say <who> <text>  write to a session without being asked: an old one, or a new one by a new name
+mote sessions                the sessions with people: who, how long each has been quiet, who spoke last; and the runs in a turn now, by id
+mote sessions say <who> <text>  write to a session without being asked: an old one, a new one by a new name, or a run in a turn, by its id
 
 mote git        put the home under git: from then on every turn is one commit, to read or revert with git
 mote mcp [server [tool [json-args]]]   list or call connectors without spending tokens

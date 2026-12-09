@@ -16,6 +16,7 @@ import os
 import threading
 import time
 import urllib.parse
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import home, providers, state
@@ -43,16 +44,23 @@ def sessions():
             mine = now.get("state") == "idle" and said.get("at", 0) >= now.get("asked", 0)
             rows.append((now.get("at", 0), f"{now['user']} · {now.get('state', 'idle')} · quiet {max(0, time.time() - now.get('at', 0)) / 3600:.1f}h"
                          f" · last word: {'mine' if mine else 'theirs'} · {' '.join(said.get('text', '').split())[:100]}"))
-    return "\n".join(row for _, row in sorted(rows)) or "no sessions with a person"
+        elif now.get("state") == "running" and time.time() - now.get("at", 0) < 86400 and path != state.file(os.environ.get("MOTE_SESSION") or "-"):
+            # a run with no person, of an event or of another mote: its id, and what it says it does (its plan, or the call it is in)
+            doing = now.get("plan") or next((c.get("title", "") for c in reversed((now.get("tool_calls") or {}).values()) if c.get("status") == "in_progress"), "")
+            rows.append((now.get("at", 0), f"{now.get('session') or path.name.split('.')[0]} · running {max(0, time.time() - now.get('since', 0)) / 60:.0f}m · {' '.join(doing.split())[:100]}"))
+    return "\n".join(row for _, row in sorted(rows)) or "no sessions with a person, and no other run"
 
 
 def say(user, text):
-    """The agent writes to a session without being asked: an old one that went quiet, or a new one. The client of that
-    session gets it as a message in the state, and the session has it in its history as a note."""
+    """The agent writes to a session without being asked: an old one that went quiet, a new one, or one in a turn. The
+    client of that session gets it as a message in the state, and the session has it in its history as a note."""
     from .agent import Agent
-    path, cfg = session(user), home.config()
-    if state.read(path).get("state") == "running":
-        return f"{user} is in a turn now: nothing was sent"
+    named, cfg = home.sessions() / f"{os.path.basename(str(user))}.jsonl", home.config()
+    path = named if named.exists() else session(user)  # a session by its id, as `mote sessions` gives it for a run, or by its person
+    if state.read(path).get("state") == "running":  # the turn takes it from its state after its next tool calls, or keeps it as a note at its end
+        sender = Path(os.environ["MOTE_SESSION"]).stem if os.environ.get("MOTE_SESSION") else "a terminal"
+        state.change(path, {"inbox": {f"said-{time.time_ns()}": {"text": text, "from": sender}}})
+        return f"{user} is in a turn now: it gets this after its next tool calls"
     agent = Agent(cfg, resume=path if path.exists() else None, provider=type("", (), {"name": cfg["provider"]}))
     agent.path = path
     agent._add({"role": "user", "content": f"(You wrote this to this session yourself, with `mote sessions say`, without being asked: {text})"})
