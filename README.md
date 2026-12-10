@@ -752,7 +752,8 @@ What else keeps the tokens down:
   cache holds from the first request to the last.
 - Long tool output is cut in the middle; the full text goes to a file the agent can grep.
 - At `compact_at` input tokens (default 100k) older context is summarised. mote asks the model for a structured summary as one more request on the cached conversation, then keeps that summary and the last `keep_recent` tokens word for word, cut only before a
-  user message, so no tool call loses its result. The session file gets a marker line and stays append-only.
+  user message, so no tool call loses its result. A reply with a thinking block is never kept (the server would refuse
+  it after the cut), so with a model that thinks a cut in the middle of a turn keeps the summary alone. The session file gets a marker line and stays append-only.
 - Every turn prints what it used, in tokens: `in · cached · out · context`.
 
 ## How it differs from Hermes
