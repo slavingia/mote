@@ -768,7 +768,7 @@ good, an agent that improves itself by rewriting its own skills, and drops most 
 | Agents | Subagents and delegation | One agent, one conversation |
 | MCP servers | Every tool schema loaded into the prompt | Server names only; tool lists and schemas fetched when needed |
 | Skills | Loaded whole on every use, however large they have grown | One on each subject, as thick as it needs. Never listed in the prompt and never read whole: found with `grep`, read in pieces of at most 8,000 chars |
-| Self-improvement | Skill and memory updates | The same, while it works: no extra turn asks it to look back. With `mote git`, every change is also a git commit you can read and revert |
+| Self-improvement | Skill and memory updates | The same, while it works, and a look back of its own after a long turn (`learn_after`). With `mote git`, every change is also a git commit you can read and revert |
 | State | SQLite database, config and backups spread over the home | Plain files in one folder; transcripts as JSONL. Git if you ask for it |
 | Approvals | Dangerous-command prompts | None. Every command runs. What may reach the agent, and what the machine lets it do, is set outside mote |
 | Secrets | `.env` and external vaults | A `.env` beside the skill that uses it; values never shown to the model |
