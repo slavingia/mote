@@ -30,7 +30,7 @@ def usage(days=0):
         calls = list(lines(path.with_suffix(".usage")))
         n.update(sessions=1, model_calls=len(calls))
         for call in calls:
-            tokens.update({k: v for k, v in call.items() if k != "secs"})
+            tokens.update({k: v for k, v in call.items() if k not in ("secs", "stop")})
             n["seconds_with_the_model"] += round(call.get("secs", 0))
         for m in lines(path):
             blocks = m.get("content") if isinstance(m.get("content"), list) else []

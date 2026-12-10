@@ -149,7 +149,9 @@ class Replay(unittest.TestCase):
         self.assertLess(a.secs["model"], 0.5)
         self.assertEqual(a.timing(), "model 0s · tools 1s")
         self.assertEqual(a.secs, {})  # each report starts a new count
-        self.assertIn("secs", json.loads(a.path.with_suffix(".usage").read_text().splitlines()[0]))
+        requests = [json.loads(line) for line in a.path.with_suffix(".usage").read_text().splitlines()]
+        self.assertIn("secs", requests[0])
+        self.assertEqual([r["stop"] for r in requests], ["tool_use", "end"])  # why each request stopped, beside what it cost
 
     def test_json_prompt_can_carry_pictures(self):
         from mote import cli
