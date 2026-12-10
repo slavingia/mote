@@ -42,9 +42,10 @@ SCHEMAS = [
 ]
 
 def schemas(cfg):
-    """The tools of one request. `mcp` is sent only when a server is named in mcp.json: a schema is paid for in every
-    request, used or not. The first request after a server appears has it, at the price of one cache miss and of the
-    thoughts before it: the server refuses them now, and the agent sends them no more."""
+    """The tools of a new session. `mcp` is sent only when a server is named in mcp.json: a schema is paid for in every
+    request, used or not. A session keeps the tools it began with, as it keeps its prompt: a change in the middle is a
+    cache miss, and the server refuses the thoughts from before it. A server named later is reached with `mote mcp`
+    in the shell until the next session."""
     return [s for s in SCHEMAS if s["name"] in cfg["tools"] and (s["name"] != "mcp" or mcp.specs())]
 
 

@@ -518,11 +518,16 @@ class Mcp(unittest.TestCase):
         agent.turn("hi")
         self.assertEqual([t["name"] for t in fake.requests[0]["tools"]], ["bash", "read", "edit"])
         config.write_text(json.dumps({"mcpServers": {"calc": {"command": "true"}}}))
-        agent.turn("now there is one")  # in the middle of the session: the next request has the tool
-        self.assertEqual([t["name"] for t in fake.requests[1]["tools"]], ["bash", "read", "edit", "mcp"])
-        config.write_text(json.dumps({"mcpServers": {"calc": {"command": "true", "enabled": False}}}))
-        agent.turn("and it is switched off")
-        self.assertEqual(len(fake.requests[2]["tools"]), 3)
+        agent.turn("now there is one")  # in the middle of the session: the tools stay as the session began with them
+        self.assertEqual(fake.requests[1]["tools"], fake.requests[0]["tools"])
+        again = Agent(home.config(), resume=agent.path, provider=fake)
+        again.turn("and after a restart")  # a resumed session too: they are in its file, as the prompt is
+        self.assertEqual(fake.requests[2]["tools"], fake.requests[0]["tools"])
+        fresh = Agent(home.config(), provider=FakeProvider([reply(text("four"))]))
+        fresh.turn("a new session")  # the next session has the tool
+        self.assertEqual([t["name"] for t in fresh.provider.requests[0]["tools"]], ["bash", "read", "edit", "mcp"])
+        fewer = Agent({**home.config(), "tools": ["bash"]}, resume=agent.path, provider=fake)
+        self.assertEqual([t["name"] for t in fewer.tools], ["bash"])  # a run given fewer tools still gets fewer
 
     def test_connector_roundtrip_over_stdio(self):
         server("calc", CONNECTOR)

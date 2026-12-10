@@ -319,7 +319,8 @@ be masked in every file the agent reads.
 ## Connectors
 
 mote speaks MCP (stdio and plain HTTP, tools only). The `mcp` tool itself is sent to the model only
-when `mcp.json` names a server, so a home with none pays for three tools, not four. No tool schema of a server is put in the prompt:
+when `mcp.json` names a server, so a home with none pays for three tools, not four. A session keeps the tools it began with:
+a server named in the middle of one is reached with `mote mcp` in the shell, and the next session has the tool. No tool schema of a server is put in the prompt:
 the model sees server names, asks for a server's one-line tool list when it needs one,
 and gets a full schema only if it calls a tool without its required arguments.
 

@@ -154,6 +154,10 @@ class Agent:
                 at += len(line)
             self.path, self.system, self.day = resume, lines[0]["system"], lines[0].get("day", date.today().isoformat())
             self.messages, self.summary = view(lines[1:], resume)
+            # The tools as the session began with them, as the prompt: the server binds each thought to them too. A run
+            # that is given fewer tools still gets fewer; a session from before this has none stored.
+            had = lines[0].get("tools")
+            self.tools = tools.schemas(cfg) if had is None else [t for t in had if t["name"] in cfg["tools"]]
             self.context = state.read(resume).get("context", 0)  # so a session over the limit is cut down before its first call
             if os.path.isdir(lines[0].get("cwd", "")):
                 self.ctx.cwd = lines[0]["cwd"]  # the prompt names this folder, so keep working in it
@@ -167,6 +171,7 @@ class Agent:
         else:
             self.path, self.day = home.new_session_path(), date.today().isoformat()
             self.system = home.system_prompt(cfg, self.ctx.cwd, list(mcp.specs()))
+            self.tools = tools.schemas(cfg)
             self.messages = []
 
     def note(self, text):
@@ -254,7 +259,7 @@ class Agent:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps({"system": self.system, "model": self.cfg["model"],
                                              "provider": self.provider.name, "cwd": self.start_cwd,
-                                             "day": self.day}) + "\n")
+                                             "day": self.day, "tools": self.tools}) + "\n")
         with self.path.open("a") as f:
             at = f.seek(0, 2)
             f.write(json.dumps(line) + "\n")
@@ -304,18 +309,18 @@ class Agent:
 
         started = time.monotonic()
         try:
-            reply = self.provider.request(self.system, self.messages + list(more), tools.schemas(self.cfg), self.cfg, on_text, quiet)
+            reply = self.provider.request(self.system, self.messages + list(more), self.tools, self.cfg, on_text, quiet)
         except providers.StatusError as e:
             if not refused_thought(e, self.messages):
                 raise
-            # The server binds a thought to all that came before it, the tools too: after a server was added to
-            # mcp.json, or with a newer mote, it refuses each earlier one, and the session could take no more turns.
+            # The server binds a thought to all that came before it, the tools too: when a run is given other tools
+            # than the session began with, it refuses each earlier one, and the session could take no more turns.
             # They leave what is sent, with any reply that was only a thought. The session file keeps them before a
             # marker that says so, and a resumed session drops them there too, so the thoughts made since still fit.
             self.note("  the server refused the earlier thoughts; sent again without them")
             self.messages = drop_thoughts(self.messages)
             self._write({"refused": str(e)})
-            reply = self.provider.request(self.system, self.messages + list(more), tools.schemas(self.cfg), self.cfg, on_text, quiet)
+            reply = self.provider.request(self.system, self.messages + list(more), self.tools, self.cfg, on_text, quiet)
         think(now=True)
         took = time.monotonic() - started
         self.secs["model"] += took
