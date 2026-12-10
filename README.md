@@ -223,7 +223,7 @@ it belongs to. A script gives the same answer every time and costs no thought. S
 a script sits beside the text that says when to run it.
 
 `skills/` is a tree, not a list: a skill is any folder holding a `SKILL.md`, at any depth, so
-`skills/gumroad/payouts/SKILL.md` is the skill `gumroad/payouts`, and its own parts and scripts sit beside it as
+`skills/billing/payouts/SKILL.md` is the skill `billing/payouts`, and its own parts and scripts sit beside it as
 files. `grep -r` and `mote recall` search all of it.
 
 ## Calendar
@@ -339,7 +339,7 @@ Rules that read the text of each command (`allow`, `ask`, `deny`) are much code,
 from them, and a machine with nobody there runs with `default allow` in any case. So the lines that
 matter are outside mote:
 
-- **Who may talk to the agent** is for the app in front of it (Coconut, Servant, your own client):
+- **Who may talk to the agent** is for the app in front of it (a chat app, a help desk, your own client):
   it decides which user and which prompt reach `mote serve` or `mote --json`. `mote serve` itself
   has one key, `MOTE_KEY`.
 - **What the agent can touch** is for the machine: run mote as its own user, in a container or a
@@ -795,7 +795,7 @@ Hermes (issue #81), not from a reading of the Hermes code.
 ## Benchmark against Hermes
 
 These numbers are one measurement: mote at commit `e891be5`, on 2026-11-23, with the 103 skills listed in its
-prompt. A run of twelve tasks is under [Where the tokens go](#where-the-tokens-go). To run it yourself, on real Gumroad tasks that
+prompt. A run of twelve tasks is under [Where the tokens go](#where-the-tokens-go). To run it yourself, on real tasks from an open-source Rails app that
 anyone can clone, see [benchmarks/](benchmarks/README.md): it has the commands, and a prompt that
 makes a coding agent run them and report.
 
@@ -860,6 +860,11 @@ The fixed part of every request, in a new home:
 - On a real home, with 4,000 characters of memory in the prompt, the smallest ask was 3,791 tokens (#104).
 
 ## Development
+
+mote is a generic harness: it ships software and runs a business, for anyone. So nothing here names one company, one
+product or one app that uses it: not in the code, the tests, the docs or a file name. An example uses a made-up name.
+`python3 scripts/generic.py` checks it, and it runs in three places: the tests, CI, and the commit hook, which you
+turn on once with `git config core.hooksPath .githooks`.
 
 ```
 uv venv && uv pip install -e .                  # installs mote and nothing else

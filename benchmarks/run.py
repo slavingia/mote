@@ -244,7 +244,7 @@ def main():
     if missing:  # a task lives in one file, and the file is chosen by TASKS; say which file has it, not a KeyError
         where = os.environ.get("TASKS", "benchmarks/tasks.py")
         print(f"no task named {', '.join(missing)} in {where}\nthere, the tasks are: {', '.join(sorted(module.TASKS))}\n"
-              f"a task from another file needs TASKS: TASKS=benchmarks/gumroad.py python3 benchmarks/run.py "
+              f"a task from another file needs TASKS: TASKS=benchmarks/rails.py python3 benchmarks/run.py "
               f"{' '.join(missing)}", file=sys.stderr)
         raise SystemExit(2)
     setup()

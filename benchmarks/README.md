@@ -14,7 +14,7 @@ Other forms:
     python benchmarks/run.py slug             # one task
     AGENTS=mote python benchmarks/run.py      # one agent
     EFFORT=low python benchmarks/run.py       # the same effort for both agents
-    TASKS=benchmarks/gumroad.py python benchmarks/run.py --runs 3   # real Gumroad tasks
+    TASKS=benchmarks/rails.py python benchmarks/run.py --runs 3   # real tasks
     PROVIDER=openai MODEL=<model> python benchmarks/run.py   # another provider and model, for both agents
     TASKS=~/private/tasks.py python benchmarks/run.py   # your own tasks
 
@@ -33,7 +33,7 @@ benchmarks/README.md first and follow it.
    model and effort both agents will use. Do not install anything and do not change my Hermes home.
 2. Run the three sample tasks once to prove the setup: python benchmarks/run.py
    If a run fails, show the end of its .log in benchmarks/results/ and stop.
-3. Run the real tasks three times each: TASKS=benchmarks/gumroad.py python benchmarks/run.py --runs 3
+3. Run the real tasks three times each: TASKS=benchmarks/rails.py python benchmarks/run.py --runs 3
    This takes a long time and spends real tokens on both agents. Tell me the count of runs before
    you start, and keep going unless a run fails for a reason of the setup.
 4. Grade and report: python benchmarks/grade.py, then python benchmarks/report.py
@@ -48,7 +48,7 @@ place so that I can read the answers, the diffs and the logs.
 ```
 
 The six requests of the table in the main README are from a private repo, so this prompt runs
-the Gumroad tasks, which anyone can clone. Its table will not be the same one.
+the tasks of `rails.py`, whose repository anyone can clone. Its table will not be the same one.
 
 ## What it needs
 
@@ -66,8 +66,8 @@ the Gumroad tasks, which anyone can clone. Its table will not be the same one.
 - `tasks.py`: three sample tasks that need no other repo: an answer from the prompt alone, an
   answer from a small repo, and a small fix with a test that fails before it. The runner
   builds that repo. Use it to check the setup.
-- `gumroad.py`: eight real tasks from Gumroad, which is open source. Six are pull requests
-  that were merged into antiwork/gumroad, from a 6-line accessibility fix to a new MCP tool
+- `rails.py`: eight real tasks from an open-source Rails app. Six are pull requests
+  that were merged into its repository (`REPO` in the file), from a 6-line accessibility fix to a new MCP tool
   across five files. The agent gets the repo as it was just before the merge and the problem
   in a user's words. The grader also sees what was really merged. Two are questions that
   the repo answers. The first run clones the repo once.

@@ -1,0 +1,4 @@
+#!/bin/sh
+# mote is generic: a commit that names a company, a product or an app stops here.
+# Turn the hook on once: git config core.hooksPath .githooks
+exec python3 "$(git rev-parse --show-toplevel)/scripts/generic.py" --staged

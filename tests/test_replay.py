@@ -596,7 +596,7 @@ class Replay(unittest.TestCase):
                           {"role": "user", "content": "again"}])
 
     def test_thoughts_the_server_refuses_are_sent_no_more(self):
-        # A Coconut chat added a server to mcp.json, which added `mcp` to the tools, and Bedrock refused every earlier
+        # A chat added a server to mcp.json, which added `mcp` to the tools, and Bedrock refused every earlier
         # thought, and with it every later request: the chat could not take another turn.
         refused = StatusError(400, "Bedrock: messages.1.content.0: Invalid `signature` in `thinking` block. The block "
                                    "is bound to a different conversation. The `tools` list differs from the one")
