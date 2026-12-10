@@ -229,7 +229,7 @@ class Replay(unittest.TestCase):
         self.assertEqual(len(self.fake.requests), 3)  # one turn: the message started none
         self.assertEqual(self.fake.requests[1]["messages"][-1]["content"], [
             {"type": "tool_result", "tool_use_id": "toolu_s1", "content": "(no output)", "is_error": False},
-            {"type": "text", "text": HEARD + "is it raining?"}, {"type": "text", "text": HEARD + "and the time?"}])
+            text("is it raining?"), text(HEARD), text("and the time?"), text(HEARD)])  # the words alone, the harness after them
         taken = events.index({"type": "taken", "id": "m-1"})
         idle = next(i for i, e in enumerate(events) if e["type"] == "state" and e["patch"].get("state") == "idle")
         self.assertLess(taken, idle)
@@ -283,7 +283,7 @@ class Replay(unittest.TestCase):
             return real(*args)
         self.fake.request = request
         self.turn(a, "go")
-        self.assertEqual(self.fake.requests[2]["messages"][-1]["content"], [text(HEARD + "is it raining?")])
+        self.assertEqual(self.fake.requests[2]["messages"][-1]["content"], [text("is it raining?"), text(HEARD)])
         self.assertTrue(self.fake.requests[3]["messages"][-1]["content"][0]["text"].startswith(ENDED))
         self.assertIn({"type": "taken", "id": "m-1"}, events)
 
