@@ -121,6 +121,15 @@ class Events(unittest.TestCase):
         self.assertEqual(self.sent, [("http://alerts", "broken", "calendar/broken failed: no disk\n[exit 1]")])
         self.assertIn("failed", lines[0])
 
+    def test_a_run_that_ends_on_a_refusal_or_on_max_tokens_has_failed(self):
+        for name, stop in (("declined", "refusal"), ("cut", "max_tokens")):
+            self.event(name, "when: every 1m\nto: http://team\nfail: http://alerts", "Anything new?")
+            code, lines = self.run_due("2026-11-24 10:01", [reply(text("Half an ans"), stop=stop)])
+            self.assertEqual((code, self.sent.pop()), (1, ("http://alerts", name, f"calendar/{name} failed: the run ended on {stop}")))
+            entry = self.log()[-1]
+            self.assertEqual((entry["ok"], entry["said"], bool(entry["session"])), (False, f"the run ended on {stop}", True))
+            (calendar.DIR / f"{name}.md").unlink()
+
     def test_two_callers_never_start_one_event_twice(self):
         self.event("once", "when: every 1m\nrun: echo x")
         now = at("2026-11-24 10:01")
@@ -308,6 +317,9 @@ class StartingBody(unittest.TestCase):
             self.assertIn(rule, prompt)
         self.assertIn("Calls in one reply run at the same time: chain dependent commands with &&.", tools.SCHEMAS[0]["description"])
         self.assertIn("Long output is cut in the middle", tools.SCHEMAS[0]["description"])
+        self.assertIn("goes on in the background, and its result comes to you when it ends", tools.SCHEMAS[0]["description"])
+        self.assertNotIn("nohup", tools.SCHEMAS[0]["description"])  # the harness puts a long command in the background itself
+        self.assertNotIn("`timeout`", (Path(home.__file__).parent / "HARNESS.md").read_text())  # the bash tool takes none
         self.assertIn("300 lines from `offset`", tools.SCHEMAS[1]["description"])
         self.assertIn("must occur exactly once", tools.SCHEMAS[2]["description"])
         for heading in ("## BODY.md", "## Skills", "## Problems", "## Calendar", "## Plan, display and state", "## Secrets", "## Other motes",

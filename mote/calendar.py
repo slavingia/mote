@@ -18,7 +18,7 @@ import time
 import urllib.request
 from datetime import datetime, timedelta
 
-from . import home, secrets, tools
+from . import home, secrets, state, tools
 
 DIR = home.HOME / "calendar"
 RAN = home.HOME / "sessions" / "calendar"  # one empty file per event; its time is the event's last start
@@ -128,6 +128,9 @@ def perform(name, keys, prompt, provider=None):
         agent = Agent(cfg, provider=provider)
         agent.sink = lambda event: notes.append(event["text"]) if event["type"] == "note" else None
         ok = run_turn(agent, f"{prompt}\n\nOutput of `{command}`:\n{said}" if command else prompt) == 0
+        stop = state.read(agent.path).get("stop")
+        if ok and stop in ("refusal", "max_tokens"):  # the turn ended, and with no answer: nobody is there to see the note
+            ok, notes = False, [f"the run ended on {stop}"]
         said, session = agent.answer if ok else (notes[-1] if notes else "the turn failed"), agent.path.stem
     return ok, "" if ok and SILENT in said else said.strip(), session
 

@@ -320,7 +320,7 @@ class Agent:
         used = reply.usage
         self.total.update(used)
         with self.path.with_suffix(".usage").open("a") as f:  # one line per request, for cost accounting
-            f.write(json.dumps({**used, "secs": round(took, 1)}) + "\n")
+            f.write(json.dumps({**used, "secs": round(took, 1), "stop": reply.stop}) + "\n")
         self.context = used["in"] + used["read"] + used["write"]
         return reply
 
