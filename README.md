@@ -339,7 +339,7 @@ Rules that read the text of each command (`allow`, `ask`, `deny`) are much code,
 from them, and a machine with nobody there runs with `default allow` in any case. So the lines that
 matter are outside mote:
 
-- **Who may talk to the agent** is for the app in front of it (Coconut, Servant, your own client):
+- **Who may talk to the agent** is for the app in front of it (Coconuts, Servant, your own client):
   it decides which user and which prompt reach `mote serve` or `mote --json`. `mote serve` itself
   has one key, `MOTE_KEY`.
 - **What the agent can touch** is for the machine: run mote as its own user, in a container or a
@@ -860,6 +860,13 @@ The fixed part of every request, in a new home:
 - On a real home, with 4,000 characters of memory in the prompt, the smallest ask was 3,791 tokens (#104).
 
 ## Development
+
+The direction. mote is the agent that [Coconuts](https://github.com/antiwork/coconut) has built in, and Coconuts is
+the app to run your business on GitHub, in a natural way, with an agent built in. Next comes a GitHub alternative for
+businesses: code, accounting and support. It is not a consumer tool. Read
+[VISION.md](https://github.com/antiwork/coconut/blob/main/VISION.md) before you start, and check a change to mote
+against it before you merge: does it help an agent do the work of a business? A change that fits a consumer assistant
+better is off track, so say so and stop. Only the owner changes the direction.
 
 ```
 uv venv && uv pip install -e .                  # installs mote and nothing else
