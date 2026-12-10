@@ -15,8 +15,10 @@ def fmt(n):
     return f"{n / 1000:.1f}k" if n >= 1000 else str(n)
 
 
-SUMMARISE = ("Do not call any tool now. The conversation above is about to be cut down to a summary and its most "
-             "recent part, so write the summary you will continue the work from.{update} Use these headings: "
+# With a model that thinks, the cut keeps no reply of the turn that runs (see `tail`): the summary is all that stays
+# of it, the newest tool results too. So the ask does not promise a recent part.
+SUMMARISE = ("Do not call any tool now. The conversation above is about to be cut down to a summary, and the latest "
+             "tool results may go with it, so write the summary you will continue the work from.{update} Use these headings: "
              "## Goal (the user's requests, word for word where short), ## Constraints, ## Progress (done, in "
              "progress, blocked), ## Key decisions, ## Next steps, ## Critical context (facts, values, names and "
              "answers found so far that later work needs), ## Files (read; changed). Be terse but keep exact "
