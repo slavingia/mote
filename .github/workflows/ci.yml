@@ -1,6 +1,7 @@
 name: CI
 
-# The two checks that keep the harness ownable: it stays under 2,700 lines, and its tests pass.
+# The checks that keep the harness ownable and generic: it stays under 2,700 lines, it names no company, product or
+# app (scripts/generic.py), and its tests pass.
 # The budget is the one that matters over time — a harness nobody can read is a harness nobody owns.
 #
 #   python3 scripts/loc.py     # the table, the total, the headroom; exits 1 over budget
@@ -29,6 +30,8 @@ jobs:
         run: |
           set -o pipefail
           python3 scripts/loc.py | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: mote names no company, product or app
+        run: python3 scripts/generic.py
 
   tests:
     name: Tests

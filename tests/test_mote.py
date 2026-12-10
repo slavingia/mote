@@ -263,12 +263,12 @@ class Recall(unittest.TestCase):
         import re
         (home.HOME / "BODY.md").write_text("A brace {home} and {nothing} in memory stay as they are.")
         self.addCleanup(lambda: (home.HOME / "BODY.md").write_text(""))
-        prompt = home.system_prompt({**CFG, "body_in_prompt": 123}, "/work/dir", ["browser", "servant"])
+        prompt = home.system_prompt({**CFG, "body_in_prompt": 123}, "/work/dir", ["browser", "helpdesk"])
         self.assertTrue(prompt.startswith(home.read("SOUL.md") + "\n\n# Owner\nYour owner is Ada Lovelace (Analytical Engines)."))
         self.assertIn(f"\n{home.HOME} is your home.", prompt)
         self.assertIn("Its first 123 chars are shown below.", prompt)
         self.assertIn("\n# Body\nA brace {home} and {nothing} in memory stay as they are.\n", prompt)  # one pass: memory is not a template
-        self.assertIn("\n# Connectors\nbrowser, servant\n", prompt)
+        self.assertIn("\n# Connectors\nbrowser, helpdesk\n", prompt)
         self.assertRegex(prompt, r"\n# Environment\ncwd /work/dir · \w+ \w+ · \d{4}-\d\d-\d\d\n$")
         self.assertEqual(re.findall(r"\{\w+\??", prompt.replace("{home} and {nothing}", "")), [])  # every name of the file was filled
         told = "It is a git repo and the harness commits every change you make there"
@@ -481,10 +481,10 @@ class Home(unittest.TestCase):
         skill.write_text(skill.read_text() + "\n")
         self.assertEqual(home.commit("learned"), ["skills/deploy/SKILL.md"])
         self.assertEqual(home.commit("nothing"), [])
-        prompt = home.system_prompt(CFG, "/tmp", ["servant"])
-        for needle in ("User prefers tabs.", "servant"):
+        prompt = home.system_prompt(CFG, "/tmp", ["helpdesk"])
+        for needle in ("User prefers tabs.", "helpdesk"):
             self.assertIn(needle, prompt)
-        self.assertEqual(prompt, home.system_prompt(CFG, "/tmp", ["servant"]))  # stable bytes -> cacheable
+        self.assertEqual(prompt, home.system_prompt(CFG, "/tmp", ["helpdesk"]))  # stable bytes -> cacheable
         (home.HOME / "sessions/x.jsonl").write_text("{}")
         self.assertEqual(home.commit("sessions are not versioned"), [])
 

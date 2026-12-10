@@ -38,8 +38,8 @@ example fails first.
 - **The home is created by mote** on first run (soul, config, empty calendar), so an app only needs a
   writable directory.
 
-## Reference: upstate
+## Reference: a small app
 
-`antiwork/upstate` is the first app on this shape: `home/` holds two skills and two calendar events (a
+A small app on this shape: `home/` holds two skills and two calendar events (a
 weekly index refresh and a monthly shortlist), the cron calls `mote calendar run`, and the app's own code
 knows nothing about models. That is the pattern to copy.

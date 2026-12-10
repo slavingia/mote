@@ -2,10 +2,10 @@ name: Benchmark
 
 # The ladder: the same harness on each model from the cheapest to the smartest, every task in a file, one run each,
 # every submission graded against the reference diff it was measured on. Weeks run the samples; a dispatch can ask
-# for the Gumroad tasks or a single model.
+# for the real tasks or a single model.
 #
 #   gh workflow run benchmark.yml                                    # the samples, all four arms
-#   gh workflow run benchmark.yml -f file=benchmarks/gumroad.py      # the Gumroad tasks
+#   gh workflow run benchmark.yml -f file=benchmarks/rails.py        # the real tasks
 #   gh workflow run benchmark.yml -f arms='[{"label":"fable","model":"claude-fable-5-2"}]' -f only=vat
 
 on:
@@ -15,7 +15,7 @@ on:
         description: 'JSON list of {"label","model"}: the arms to run'
         default: '[{"label":"haiku","model":"claude-haiku-5-5"},{"label":"sonnet","model":"claude-sonnet-5-5"},{"label":"opus","model":"claude-opus-5-5"},{"label":"fable","model":"claude-fable-5-2"}]'
       file:
-        description: "the task file: benchmarks/tasks.py (samples, no clone) or benchmarks/gumroad.py"
+        description: "the task file: benchmarks/tasks.py (samples, no clone) or benchmarks/rails.py"
         default: benchmarks/tasks.py
       only:
         description: "space separated task names; empty runs every task in the file"
