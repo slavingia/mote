@@ -231,6 +231,12 @@ class AnthropicProvider(unittest.TestCase):
         # Cut after message_delta, before message_stop: the stop reason is in, and the SDK took it too.
         self.assertEqual(self.request(raw[:raw.index("event: message_stop")])[0].stop, "tool_use")
 
+    def test_an_event_that_is_not_json_is_unreachable_not_a_crash(self):
+        raw = (STREAMS / "tool.sse").read_text()
+        with self.assertRaises(providers.Unreachable):  # a proxy's own error page in the middle of the stream
+            self.request(raw[:raw.index("event: content_block_stop")] + "data: <html>502 Bad Gateway</html>\n\n")
+        self.assertEqual(len(self.opener.requests), 1)
+
     def test_a_broken_stream_is_not_retried(self):
         with self.assertRaises(providers.Unreachable):
             self.request(Broken((STREAMS / "tool.sse").read_bytes()), message(BLOCKS))

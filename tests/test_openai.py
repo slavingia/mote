@@ -174,6 +174,13 @@ class OpenAIProvider(unittest.TestCase):
             self.request(Broken(stream({"content": "Hello"}).encode()), stream({"content": "unused"}))
         self.assertEqual((len(self.opener.requests), self.sleeps), (1, []))
 
+    def test_a_line_that_is_not_json_is_unreachable_not_a_crash(self):
+        # A proxy that fails mid-stream can put its own HTML error page on a data line.
+        raw = f'data: {json.dumps({"choices": [{"delta": {"content": "Hel"}}]})}\n\ndata: <html>502 Bad Gateway</html>\n\n'
+        with self.assertRaises(providers.Unreachable):
+            self.request(raw, stream({"content": "unused"}))
+        self.assertEqual((len(self.opener.requests), self.sleeps), (1, []))
+
     def test_get_picks_the_provider(self):
         self.assertEqual(providers.get(CFG).name, "openai")
 
