@@ -225,7 +225,10 @@ def accumulate(lines, on_text):
     """The final message, joined as the SDK joined it. Blocks and deltas of unknown types pass through as sent."""
     msg, tool_json = None, {}
     for data in events(lines):
-        e = json.loads(data)
+        try:
+            e = json.loads(data)
+        except ValueError as err:  # a proxy's own error page, sent in the middle of the stream
+            raise Unreachable("the stream held an event that is not JSON") from err
         kind = e.get("type")
         if kind == "error":
             err = e.get("error") or {}

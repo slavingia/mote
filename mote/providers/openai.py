@@ -106,7 +106,10 @@ def accumulate(lines, on_text):
         line = raw.decode().strip()
         if not line.startswith("data:") or line[5:].strip() == "[DONE]":
             continue
-        e = json.loads(line[5:])
+        try:
+            e = json.loads(line[5:])
+        except ValueError as err:  # a proxy's own error page, sent in the middle of the stream
+            raise Unreachable("the stream held a line that is not JSON") from err
         if e.get("error"):
             err = e["error"]
             raise failure(int(err.get("code")) if str(err.get("code")).isdigit() else 500, err.get("message") or line)
