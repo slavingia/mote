@@ -158,8 +158,10 @@ class TelegramPluginTest(unittest.TestCase):
 
     def test_an_answer_carries_the_message_that_it_answers(self):
         answer = update(1, 7, "yes", chat=-5, kind="group")
-        answer["message"]["reply_to_message"] = {"from": {"username": "TestBot"}, "text": "Send the email?"}
-        self.assertEqual(self.poll(answer), [(-5, "you said Ada: yes\n\n(This message answers: Send the email?)")])
+        answer["message"]["reply_to_message"] = {"from": {"username": "TestBot", "first_name": "Test"},
+                                                 "text": "Send the email?"}
+        self.assertEqual(self.poll(answer),
+                         [(-5, "you said Ada: yes\n\n(This answers the message of Test: Send the email?)")])
 
     def test_nothing_starts_without_the_list_of_users(self):
         run = subprocess.run([sys.executable, str(PLUGIN)], capture_output=True, text=True,

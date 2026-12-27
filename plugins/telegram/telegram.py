@@ -354,7 +354,8 @@ class Bridge:
         # `mote telegram send` writes outside the session, so the agent may not know what "yes" answers.
         before = answered.get("text") or answered.get("caption")
         if before:
-            text = f"{text}\n\n(This message answers: {before})"
+            writer = (answered.get("from") or {}).get("first_name") or "somebody"
+            text = f"{text}\n\n(This answers the message of {writer}: {before})"
         if chat["id"] not in self.chats:
             self.chats[chat["id"]] = Chat(self, chat["id"])
         self.chats[chat["id"]].user = self.allowed[str(sender.get("id"))]
