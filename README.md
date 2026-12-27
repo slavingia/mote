@@ -888,7 +888,7 @@ uv venv && uv pip install -e .                  # installs mote and nothing else
 MOTE_HOME=/tmp/scratch mote "hello"             # a throwaway home
 ```
 
-249 tests, about 50 seconds. One of them fails when mote grows past 2,700 lines, and so does `python3 scripts/loc.py`
+251 tests, about 50 seconds. One of them fails when mote grows past 2,700 lines, and so does `python3 scripts/loc.py`
 in CI.
 
 Where the model is called. The loop speaks plain messages, and two files talk to a model API, over HTTPS with `urllib`:

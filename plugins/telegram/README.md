@@ -35,6 +35,7 @@ Talk to your mote from Telegram. Each chat is one session, and the agent keeps t
 - A message that you send while a turn runs goes to that turn. `/stop` ends the turn. `/new` starts a new session.
 - A photo goes to the model. Any other file is saved in `plugins/telegram-files/` of the home, and the agent gets its path.
 - In a group, the agent gets only the messages that name the bot or answer it, with the name of the writer before the text.
+- An answer to an earlier message carries the text of that message, also when a script or a calendar event sent it.
 - `mote telegram send <chat> <text>` writes to a chat without being asked, for a calendar event or a script. `-` in
   place of the text reads it from stdin.
 - The plugin keeps its place and the session of each chat in `plugins/telegram.json`.

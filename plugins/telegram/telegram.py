@@ -326,9 +326,10 @@ class Bridge:
         if not chat or str(sender.get("id")) not in self.allowed:
             return
         text = message.get("text") or message.get("caption") or ""
+        answered = message.get("reply_to_message") or {}
         if chat.get("type") != "private":
-            answered = ((message.get("reply_to_message") or {}).get("from") or {}).get("username", "").lower()
-            if f"@{self.name}" not in text.lower() and answered != self.name:
+            author = (answered.get("from") or {}).get("username", "").lower()
+            if f"@{self.name}" not in text.lower() and author != self.name:
                 return
         command = text.strip().split("@")[0]
         if command in ("/new", "/stop"):
@@ -350,6 +351,10 @@ class Bridge:
             return
         if chat.get("type") != "private":
             text = f"{sender.get('first_name') or sender.get('username') or sender.get('id')}: {text}"
+        # `mote telegram send` writes outside the session, so the agent may not know what "yes" answers.
+        before = answered.get("text") or answered.get("caption")
+        if before:
+            text = f"{text}\n\n(This message answers: {before})"
         if chat["id"] not in self.chats:
             self.chats[chat["id"]] = Chat(self, chat["id"])
         self.chats[chat["id"]].user = self.allowed[str(sender.get("id"))]
