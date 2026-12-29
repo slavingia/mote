@@ -145,6 +145,32 @@ def bash(ctx, cmd, timeout=None):
     return out.rstrip() + note + moved or "(no output)", bool(note)
 
 
+def _pixels(data, kind):
+    """The width and height that the header of a picture gives, or (0, 0) when it does not say."""
+    def big(i, n=2):
+        return int.from_bytes(data[i:i + n], "big")
+
+    def little(i, n=2):
+        return int.from_bytes(data[i:i + n], "little")
+    if kind == "image/png":
+        return big(16, 4), big(20, 4)
+    if kind == "image/gif":
+        return little(6), little(8)
+    if kind == "image/webp":
+        if data[12:16] == b"VP8X":
+            return little(24, 3) + 1, little(27, 3) + 1
+        if data[12:16] == b"VP8L":
+            return (little(21, 4) & 0x3FFF) + 1, (little(21, 4) >> 14 & 0x3FFF) + 1
+        return little(26) & 0x3FFF, little(28) & 0x3FFF
+    at = 2
+    while at + 9 <= len(data) and data[at] == 0xFF:  # JPEG: from segment to segment, up to the one with the size
+        mark = data[at + 1]
+        if 0xC0 <= mark <= 0xCF and mark not in (0xC4, 0xC8, 0xCC):
+            return big(at + 7), big(at + 5)
+        at += 1 if mark == 0xFF else 2 + big(at + 2)
+    return 0, 0
+
+
 def read(ctx, path, offset=1, limit=READ_LINES):
     p = _path(path, ctx)
     if p.name.endswith(".env") and HOME in p.parents:
@@ -156,6 +182,9 @@ def read(ctx, path, offset=1, limit=READ_LINES):
             return "Image is over 4.5 MB. Shrink it first (sips -Z 1600 on macOS).", True
         if not data.startswith(MAGIC[kind]):
             return f"{p.name} is not a valid {kind.split('/')[1]} file.", True
+        width, height = _pixels(data, kind)
+        if max(width, height) > 8000:  # the API refuses the request, and the picture stays in the history, so the run ends
+            return f"Image is {width}x{height} pixels, and a side can have 8000 at most. Crop it into parts, or shrink it.", True
         return [{"type": "image", "source": {"type": "base64", "media_type": kind,
                                              "data": base64.b64encode(data).decode()}}], False
     lines = ctx.vault.scrub(p.read_text(errors="replace")).splitlines()

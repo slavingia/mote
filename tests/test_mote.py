@@ -127,6 +127,27 @@ class Tools(unittest.TestCase):
         out, _ = tools.run("read", {"path": "p.png"}, c)
         self.assertEqual(out[0]["source"]["media_type"], "image/png")
 
+    def test_a_picture_with_a_side_over_8000_pixels_is_refused(self):  # the API answers 400 to the whole conversation
+        def heads(w, h):
+            big, little = (lambda x, n=2: x.to_bytes(n, "big")), (lambda x, n=2: x.to_bytes(n, "little"))
+            return {
+                "a.png": b"\x89PNG\r\n\x1a\n" + big(13, 4) + b"IHDR" + big(w, 4) + big(h, 4),
+                "a.gif": b"GIF89a" + little(w) + little(h),
+                "a.jpg": b"\xff\xd8\xff\xe0" + big(4) + b"\0\0" + b"\xff\xc2" + big(11) + b"\x08" + big(h) + big(w),
+                "x.webp": b"RIFF\0\0\0\0WEBPVP8X" + bytes(8) + little(w - 1, 3) + little(h - 1, 3),
+                "l.webp": b"RIFF\0\0\0\0WEBPVP8L" + bytes(4) + b"\x2f" + little((w - 1) | (h - 1) << 14, 4),
+                "y.webp": b"RIFF\0\0\0\0WEBPVP8 " + bytes(7) + b"\x9d\x01\x2a" + little(w) + little(h),
+            }
+        c = ctx()
+        for w, h, refused in ((1280, 8895, True), (8001, 10, True), (1280, 8000, False)):
+            for name, data in heads(w, h).items():
+                with self.subTest(name, w=w, h=h):
+                    (Path(c.cwd) / name).write_bytes(data)
+                    out, err = tools.run("read", {"path": name}, c)
+                    self.assertEqual(err, refused)
+                    if refused:
+                        self.assertIn(f"{w}x{h} pixels", out)
+
 
 class SecretsInFolders(unittest.TestCase):
     @classmethod
