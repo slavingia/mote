@@ -122,7 +122,7 @@ class Server:
         self._tools = None
         try:
             self.rpc("initialize", {"protocolVersion": PROTOCOL, "capabilities": {},
-                                    "clientInfo": {"name": "mote", "version": "0.1"}}, timeout=30)
+                                    "clientInfo": {"name": "mote", "version": "2027.1.0"}}, timeout=30)
             self.transport.request({"jsonrpc": "2.0", "method": "notifications/initialized"}, 30)
         except BaseException:
             self.transport.close()  # never leave a half-started server running
