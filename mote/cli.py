@@ -153,8 +153,8 @@ def run_turn(agent, text, images=(), result=""):
         agent.note("\n  interrupted")
     except providers.AuthError as e:
         agent.note(f"  not signed in to the model provider: {e.message}")
-    except providers.RateLimited:
-        agent.note("  rate limited after retries; wait a moment and send again")
+    except providers.RateLimited as e:  # the server's words tell a busy moment from a spent budget
+        agent.note(f"  the model provider refused the request after retries: {e.message}")
     except providers.StatusError as e:
         agent.note(f"  API error {e.status}: {e.message}")
     except providers.Unreachable as e:

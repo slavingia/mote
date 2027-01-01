@@ -195,8 +195,11 @@ def api_error(e):
     with e:  # frees the connection
         raw = e.read().decode(errors="replace")
     try:
-        return failure(e.code, json.loads(raw)["error"]["message"])
-    except (ValueError, KeyError, TypeError):
+        body = json.loads(raw)
+        if isinstance(body.get("detail"), str):  # the shape some gateways use
+            return failure(e.code, body["detail"])
+        return failure(e.code, body["error"]["message"])
+    except (ValueError, KeyError, TypeError, AttributeError):
         return failure(e.code, raw.strip() or f"HTTP {e.code} {e.reason}")
 
 

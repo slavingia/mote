@@ -300,6 +300,17 @@ class AnthropicProvider(unittest.TestCase):
             if kind is providers.StatusError:
                 self.assertEqual(e.exception.status, 500)
 
+    def test_a_refusal_shows_the_servers_reason(self):
+        """A spent budget is a 429 too. "Wait a moment" would be wrong, so the person reads what the server said."""
+        from mote.cli import run_turn
+        said = "Budget limit reached for this billing cycle."
+        body = io.BytesIO(json.dumps({"detail": said}).encode())
+        e = anthropic.api_error(urllib.error.HTTPError("https://example.test", 429, "status", email.message.Message(), body))
+        self.assertEqual((type(e), e.message), (providers.RateLimited, said))
+        agent = mock.Mock(**{"turn.side_effect": e})
+        self.assertEqual(run_turn(agent, "hi"), 1)
+        self.assertIn(said, agent.note.call_args.args[0])
+
     def test_missing_root_certificates_say_so(self):
         err = ssl.SSLCertVerificationError(1, "certificate verify failed: unable to get local issuer certificate")
         err.verify_code = 20
