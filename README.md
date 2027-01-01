@@ -891,6 +891,10 @@ MOTE_HOME=/tmp/scratch mote "hello"             # a throwaway home
 251 tests, about 50 seconds. One of them fails when mote grows past 2,700 lines, and so does `python3 scripts/loc.py`
 in CI.
 
+Versions are dates: `YYYY.M.PATCH`, such as `2027.1.0`. The month has no leading zero, and `PATCH` starts at 0 each
+month. The version is in `pyproject.toml` and `mote/mcp.py`. Never go back to a number like `0.2.0`: it sorts as older.
+The number does not show a breaking change, so the release notes have to say it first.
+
 Where the model is called. The loop speaks plain messages, and two files talk to a model API, over HTTPS with `urllib`:
 
 - `mote/providers/anthropic.py` reads the key from `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) and honours
