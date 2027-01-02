@@ -168,7 +168,7 @@ def stream(agent, lines=None, out=None):
     each line on stdout is one event: a piece of text, a note, or a patch of the state. Nothing ever waits for an answer,
     and a turn is over when the state is "idle": its patch has why it stopped and the usage."""
     out = out or (lambda event: print(json.dumps(event), flush=True))
-    prompts, busy = queue.Queue(), threading.Event()
+    prompts = queue.Queue()
 
     def read():
         for line in lines or sys.stdin:
@@ -184,8 +184,10 @@ def stream(agent, lines=None, out=None):
             elif kind == "message":
                 agent.message(m.get("id"), str(m.get("text", "")))  # taken, or left, in an event with the same id
             elif kind == "stop":
-                if busy.is_set():
-                    os.kill(os.getpid(), signal.SIGINT)  # a real Ctrl-C: it also wakes a wait on a shell command
+                with agent.telling:
+                    if agent.stoppable:
+                        agent.stoppable = False  # a second stop must not interrupt cleanup before idle
+                        os.kill(os.getpid(), signal.SIGINT)  # a real Ctrl-C: it also wakes a wait on a shell command
             elif kind == "state" and state.owned(m.get("patch")):
                 agent._state(**m["patch"])  # the client's own part; the model is told with the next prompt
             elif line.strip():
@@ -200,12 +202,9 @@ def stream(agent, lines=None, out=None):
             prompt = prompts.get()
             if prompt is None:
                 break
-            busy.set()
             run_turn(agent, *prompt)
         except KeyboardInterrupt:  # a stop that came just as the turn ended
             pass
-        finally:
-            busy.clear()
 
 
 def repl(agent):
