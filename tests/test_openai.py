@@ -59,6 +59,11 @@ class OpenAIProvider(unittest.TestCase):
         self.assertEqual(r, providers.Reply([{"type": "text", "text": "Hello"}], "end",
                                             {"in": 20, "out": 20, "read": 100, "write": 0}))
 
+    def test_new_input_is_zero_when_cached_tokens_exceed_the_prompt(self):
+        usage = {"prompt_tokens": 1, "completion_tokens": 3, "prompt_tokens_details": {"cached_tokens": 2}}
+        r, _ = self.request(stream({"content": "ok"}, usage=usage))
+        self.assertEqual(r.usage, {"in": 0, "out": 3, "read": 2, "write": 0})
+
     def test_reasoning_is_streamed_as_thinking_and_is_not_in_the_reply(self):
         r, streamed = self.request(stream({"reasoning_content": "The user "}, {"reasoning_content": "greets."}, {"content": "Hello"}))
         self.assertEqual((self.thoughts, streamed), (["The user ", "greets."], ["Hello"]))
