@@ -179,8 +179,7 @@ def stream(agent, lines=None, out=None):
             except (ValueError, AttributeError, TypeError):
                 kind = None
             if kind == "prompt":
-                agent.user = m.get("user") or agent.user  # who wrote this prompt, when the client says
-                prompts.put((str(m.get("text", "")), pictures))
+                prompts.put((m.get("user"), (str(m.get("text", "")), pictures)))
             elif kind == "message":
                 agent.message(m.get("id"), str(m.get("text", "")))  # taken, or left, in an event with the same id
             elif kind == "stop":
@@ -190,14 +189,15 @@ def stream(agent, lines=None, out=None):
                 agent._state(**m["patch"])  # the client's own part; the model is told with the next prompt
             elif line.strip():
                 out({"type": "error", "message": "expected a JSON line with type prompt, message, stop or state"})
-        prompts.put(None)
+        prompts.put((None, None))
 
     agent.sink = out
     out({"type": "session", "id": agent.path.stem, "model": agent.cfg["model"]})
     threading.Thread(target=read, daemon=True).start()
     while True:
         try:
-            prompt = prompts.get()
+            user, prompt = prompts.get()
+            agent.user = user or agent.user
             if prompt is None:
                 break
             busy.set()

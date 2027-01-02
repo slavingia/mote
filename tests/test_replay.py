@@ -162,6 +162,27 @@ class Replay(unittest.TestCase):
             {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}},
             {"type": "text", "text": "what is this?"}])
 
+    def test_queued_prompts_keep_their_own_authors(self):
+        from mote import cli
+        names = ["Ada", "Bob", "Cat"]
+        a = self.agent([reply(text("ok")) for _ in names])
+        queued = threading.Event()
+        turn = a.turn
+
+        def lines():
+            for name in names:
+                yield json.dumps({"type": "prompt", "text": "Hello " + name, "user": name})
+            queued.set()
+
+        def after_reading(*args, **kwargs):
+            self.assertTrue(queued.wait(5))  # all names have arrived before the first turn reads its author
+            return turn(*args, **kwargs)
+
+        with mock.patch.object(a, "turn", after_reading):
+            cli.stream(a, lines(), lambda event: None)
+        sent = [r["messages"][-1]["content"] for r in self.fake.requests]
+        self.assertEqual(sent, [home.person(name) + "\n\nHello " + name for name in names])
+
     def test_json_stream_gives_a_client_every_event_and_never_waits(self):
         from mote import cli
         a = self.agent([reply(text("on it"), call("bash", {"cmd": "touch never.txt"})), reply(text("blocked")),
