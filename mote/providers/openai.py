@@ -142,5 +142,5 @@ def accumulate(lines, on_text):
     if calls and stop == "end":  # some servers finish a tool call with "stop"
         stop = "tool_use"
     cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
-    return Reply(content, stop, {"in": (usage.get("prompt_tokens") or 0) - cached, "out": usage.get("completion_tokens") or 0,
-                                 "read": cached, "write": 0})
+    uncached = max(0, (usage.get("prompt_tokens") or 0) - cached)
+    return Reply(content, stop, {"in": uncached, "out": usage.get("completion_tokens") or 0, "read": cached, "write": 0})
