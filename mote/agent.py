@@ -149,6 +149,7 @@ class Agent:
         self.shown, self.ids = {}, iter(())  # the state as last sent; ids of the calls to come
         self.telling = threading.Condition()  # notified when a message comes or a command in the background ends
         self.waiting, self.taking = [], False  # --json: messages for the running turn, and whether one runs
+        self.stoppable = False  # --json: one stop per turn, only while the interrupt handler is in scope
         self.running, self.ended = set(), []  # commands of this turn in the background, and the results of those that ended
         self.waited, self.asked = 0, 0  # seconds this turn waited for them with no model call, and how often it asked the model about that
         if resume:
@@ -359,16 +360,18 @@ class Agent:
             who = home.person(self.user) if self.user else was.get("who")
             if who != was.get("who"):  # said once, and again when another person writes or their file changed
                 text = f"{who}\n\n{text}"
-            self._state(("seen",), state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, seen=client, who=who,
-                        model=self.cfg["model"], asked=round(time.time(), 2), tool_calls=None, thought=None, messages=None)
-            self.taking = True
         if result and len(result) <= self.cfg["output_cap"]:
             text, result = text + result, ""
         content = [*images, *([{"type": "text", "text": text}] if text else [])]
         if result:  # the output of a calendar command, kept like a tool result
             content.append({"type": "text", "text": result, "result": True})
-        self._add({"role": "user", "content": content if images or result else text})
         try:
+            with self.telling:  # a stop sent on seeing "running" waits until the prompt is recorded
+                if not aside:
+                    self._state(("seen",), state="running", since=round(time.time(), 2), stop=None, session=self.path.stem, seen=client, who=who,
+                                model=self.cfg["model"], asked=round(time.time(), 2), tool_calls=None, thought=None, messages=None)
+                    self.taking = self.stoppable = True
+                self._add({"role": "user", "content": content if images or result else text})
             while True:
                 compact = self.context >= max(self.cfg["compact_at"], self.retry_at)
                 if compact:
@@ -435,6 +438,7 @@ class Agent:
         finally:
             if not aside:
                 with self.telling:  # a turn that was stopped leaves no command behind, as with one that runs in front
+                    self.stoppable = False
                     gone, self.running, self.ended, self.waited, self.asked = self.running, set(), [], 0, 0
                 for proc in gone:
                     with contextlib.suppress(ProcessLookupError):

@@ -214,6 +214,41 @@ class Replay(unittest.TestCase):
         self.assertIn({"type": "text", "text": "steered"}, events)
         self.assertEqual(self.fake.requests[1]["messages"][-1], {"role": "user", "content": "do this instead"})
 
+    def test_a_second_stop_cannot_interrupt_the_first_turns_cleanup(self):
+        from mote import cli
+        a = self.agent([reply(text("steered"))])
+        started, cleaning, stopped = threading.Event(), threading.Event(), threading.Event()
+        request, inbox = a._request, a._inbox
+        events = []
+
+        def wait_for_stop(*args, **kwargs):
+            if not started.is_set():
+                started.set()
+                stopped.wait(5)
+                self.fail("first turn was not interrupted")
+            return request(*args, **kwargs)
+
+        def finish(kind):
+            if kind == "left" and not cleaning.is_set():
+                cleaning.set()
+                self.assertTrue(stopped.wait(5))
+            return inbox(kind)
+
+        def lines():
+            yield '{"type":"prompt","text":"wait"}'
+            started.wait(5)
+            yield '{"type":"stop"}'
+            cleaning.wait(5)
+            yield '{"type":"stop"}'
+            stopped.set()
+            yield '{"type":"prompt","text":"try again"}'
+
+        with mock.patch.object(a, "_request", wait_for_stop), mock.patch.object(a, "_inbox", finish):
+            cli.stream(a, lines(), events.append)
+        stops = [e["patch"]["stop"] for e in events if e.get("patch", {}).get("state") == "idle"]
+        self.assertEqual(stops, ["cancelled", "end_turn"])
+        self.assertEqual(self.fake.requests[0]["messages"][-1]["content"], "try again")
+
     def test_json_message_reaches_the_running_turn_after_its_tool_calls(self):
         from mote import cli
         a = self.agent([reply(call("bash", {"cmd": "sleep 1"}, id="toolu_s1")), reply(call("bash", {"cmd": "sleep 1"})),
