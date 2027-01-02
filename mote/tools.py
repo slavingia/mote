@@ -58,7 +58,6 @@ IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 _markers = itertools.count(1)  # shared by the parallel calls of a batch, so no two commands write to one marker
 _procs = set()  # shell commands of a parallel batch, killed by the main thread on Ctrl-C
 _starting = threading.Lock()  # held to start a command and to end a batch: after Ctrl-C none starts
-_interrupted = threading.Event()
 # One stdio pipe and one inbox per server: two requests at once could take each other's replies.
 _mcp = threading.Lock()
 
@@ -72,6 +71,7 @@ class Ctx:
     vault: object = field(default_factory=secrets.Secrets)
     session: str = ""  # the session file; shell commands get it as MOTE_SESSION, for `mote state`
     later: object = None  # the agent's: takes a command that went on in the background, and a function that waits for its result
+    interrupted: threading.Event = field(default_factory=threading.Event)
 
 
 def cut(text, cap, rest):
@@ -108,7 +108,7 @@ def bash(ctx, cmd, timeout=None):
               '__s=$?; pwd -P > "$__mote_cwd" 2>/dev/null; exit $__s')
     env = {**ctx.vault.env(cmd), **({"MOTE_SESSIONS": str(home.sessions())} if os.environ.get("MOTE_SESSIONS") else {})}  # a child may start elsewhere
     with _starting:
-        if _interrupted.is_set():
+        if ctx.interrupted.is_set():
             return "Interrupted by the user.", True
         proc = subprocess.Popen(["/bin/bash", "-c", runner], cwd=ctx.cwd, stdin=subprocess.DEVNULL,
                                 env={**env, "MOTE_CMD": cmd, "MOTE_CWD": str(marker), "MOTE_SESSION": ctx.session},
@@ -245,7 +245,7 @@ def run(name, args, ctx):
 def batch(calls, ctx, before):
     """Run the (name, args) calls of one reply; yields their results in call order. Independent calls
     run at once. A batch with an edit runs as the model wrote it, as a later call may depend on it."""
-    _interrupted.clear()
+    ctx.interrupted = threading.Event()  # old workers keep their batch's event, even after the next turn starts
     if len(calls) < 2 or not ctx.cfg.get("parallel", True) or any(n == "edit" for n, _ in calls):
         for n, a in calls:
             before(n, a)
@@ -255,12 +255,12 @@ def batch(calls, ctx, before):
         before(n, a)
     views = [replace(ctx) for _ in calls]  # every call starts in the batch's folder
     pool = ThreadPoolExecutor(min(8, len(calls)))
-    futures = [pool.submit(run, n, a, v) for (n, a), v in zip(calls, views)]
     try:
+        futures = [pool.submit(run, n, a, v) for (n, a), v in zip(calls, views)]
         wait(futures)
     except KeyboardInterrupt:
+        ctx.interrupted.set()
         with _starting:  # a worker is either before its start, and now won't, or its command is in _procs
-            _interrupted.set()
             for proc in list(_procs):
                 with contextlib.suppress(ProcessLookupError):  # it may have ended meanwhile
                     os.killpg(proc.pid, signal.SIGKILL)
@@ -287,8 +287,9 @@ def _run(name, args, ctx):
         if not all(isinstance(v, (str, type(None))) for v in (server, tool)) or not isinstance(call_args, (dict, type(None))):
             return "`server` and `tool` are strings and `args` is an object.", True
         with _mcp:
-            text, err = mcp.use(server, tool, call_args)
-        return text, err
+            if ctx.interrupted.is_set():  # the turn may have ended while we waited for another call
+                return "Interrupted by the user.", True
+            return mcp.use(server, tool, call_args)
     except KeyError as e:
         return f"Missing argument {e}.", True
     except Exception as e:  # a bad call is the model's problem to fix, never a crash

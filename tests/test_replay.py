@@ -380,14 +380,47 @@ class Replay(unittest.TestCase):
 
     def test_no_command_starts_after_an_interrupt(self):
         a = self.agent([])
-        tools._interrupted.set()
-        try:
-            self.assertEqual(tools.bash(a.ctx, "touch started"), ("Interrupted by the user.", True))
-        finally:
-            tools._interrupted.clear()
+        a.ctx.interrupted.set()
+        self.assertEqual(tools.bash(a.ctx, "touch started"), ("Interrupted by the user.", True))
         self.assertFalse(Path(self.cwd, "started").exists())
-        tools._interrupted.set()  # the next batch starts clean
+        # The next batch starts clean.
         self.assertEqual(list(tools.batch([("bash", {"cmd": "echo hi"})], a.ctx, lambda n, x: None)), [("hi", False)])
+
+    def test_stopped_mcp_waiter_stays_cancelled_across_batches(self):
+        ctx = self.agent([]).ctx
+        active, queued, release = threading.Event(), threading.Event(), threading.Event()
+        lock = threading.Lock()
+
+        class ObservedLock:
+            def __enter__(self):
+                if not lock.acquire(False):
+                    queued.set()
+                    lock.acquire()
+
+            def __exit__(self, *exc):
+                lock.release()
+
+        def use(*args):
+            active.set()
+            return ("ok", False) if release.wait(5) else ("timeout", True)
+
+        def interrupt(futures):
+            self.assertTrue(active.wait(5) and queued.wait(5))
+            raise KeyboardInterrupt
+
+        call = ("mcp", {"server": "test", "tool": "send"})
+        with mock.patch.object(tools, "_mcp", ObservedLock()), mock.patch.object(tools.mcp, "use", side_effect=use) as sent:
+            try:
+                with mock.patch.object(tools, "wait", side_effect=interrupt) as wait, self.assertRaises(KeyboardInterrupt):
+                    list(tools.batch([call, call], ctx, lambda *args: None))
+                # Another turn starts before the first request releases the connector.
+                list(tools.batch([("read", {"path": __file__})], ctx, lambda *args: None))
+            finally:
+                release.set()
+            self.assertFalse(tools.wait(wait.call_args.args[0], timeout=5).not_done)
+            sent.assert_called_once()
+            self.assertEqual(list(tools.batch([call], ctx, lambda *args: None)), [("ok", False)])
+            self.assertEqual(sent.call_count, 2)
 
     def test_parallel_false_runs_the_calls_of_one_reply_in_order(self):
         calls = [call("bash", {"cmd": "sleep 0.3; touch order.txt"}), call("bash", {"cmd": "ls order.txt"})]
